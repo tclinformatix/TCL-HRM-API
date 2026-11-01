@@ -25,6 +25,7 @@ SAMPLE_EMPLOYEE = {
     'employee_id': 'TCL10042',
     'designation': 'Senior Operator',
     'department': 'Production',
+    'working_location': 'Head Office',
     'joining_date': '12 Mar 2019',
     'employee_email': 'rafiqul.islam@example.com',
     'employee_phone': '+8801712345678',

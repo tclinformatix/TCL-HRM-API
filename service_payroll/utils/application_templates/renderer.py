@@ -220,7 +220,12 @@ class ApplicationRenderer:
         resolved = {**block,
                     'name': self.context['placeholders']['employee_name'],
                     'employee_id': self.context['placeholders']['employee_id']}
-        if self.module in ('LOAN', 'SALARY_ADVANCE'):
+        if self.module == 'SALARY_ADVANCE':
+            # The advance letter names only the project the applicant works at.
+            resolved['working_location'] = (
+                getattr(getattr(employee, 'employee_working_location', None),
+                        'name', '') or '—')
+        elif self.module == 'LOAN':
             resolved.update({
                 'designation': (getattr(getattr(employee, 'employee_designation', None),
                                         'title', '') or '—'),
@@ -537,16 +542,11 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         label = Paragraph(self._escape(block['label']), self.applicant_signature_style)
         name = Paragraph(self._escape(f"{block['name']} ({block['employee_id']})"),
                          self.applicant_signature_style)
-        applicant_details = []
-        if 'designation' in block:
-            applicant_details = [
-                Paragraph(self._escape(f"{block['designation']}"),
-                          self.applicant_signature_style),
-                Paragraph(self._escape(f"{block['department']}"),
-                          self.applicant_signature_style),
-                Paragraph(self._escape(f"{block['working_location']}"),
-                          self.applicant_signature_style),
-            ]
+        applicant_details = [
+            Paragraph(self._escape(f"{block[key]}"), self.applicant_signature_style)
+            for key in ('designation', 'department', 'working_location')
+            if key in block
+        ]
         box = Table([[''], [name], *[[detail] for detail in applicant_details], [label]],
                     colWidths=[width * 0.34],
                     rowHeights=[0.32 * inch] + [None] * (len(applicant_details) + 2))

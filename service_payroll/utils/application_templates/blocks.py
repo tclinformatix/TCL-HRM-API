@@ -204,7 +204,8 @@ def default_blocks(module):
         '{{installments}} installments, deducted from my salary.'
         if module == 'LOAN' else
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
-        '{{department}} department, respectfully request a ==salary advance of taka '
+        '{{department}} department ({{working_location}}), '
+        'respectfully request a ==salary advance of taka '
         '**{{amount}}** for the month of **{{advance_month}} {{advance_year}}**==.\n\n'
         '**Reason:** =={{reason}}==\n\n'
         'I agree to the recovery of {{installment_amount}} per pay period over '
