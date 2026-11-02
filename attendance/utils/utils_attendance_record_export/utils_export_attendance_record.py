@@ -3431,7 +3431,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             all_dates  = [start_date + timedelta(days=i) for i in range((end_date - start_date).days + 1)]
             num_dates  = len(all_dates)
-            TOTAL_COLS = 4 + num_dates          # S/N | ID | Name | Designation | date…
+            COUNT_COL_START = 5 + num_dates     # A | L summary columns after the dates
+            TOTAL_COLS = 4 + num_dates + 2      # S/N | ID | Name | Designation | date… | A | L
 
             # ── 3. WORKBOOK & SHEETS ───────────────────────────────────────────────
             wb       = Workbook()
@@ -3523,6 +3524,17 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
                 c2 = ws.cell(row=HDR2, column=col_idx, value=d.strftime('%a'))
                 c2.font = HDR_FONT; c2.fill = DARK_GREY_FILL; c2.alignment = CENTRE; c2.border = FULL_BORDER
+
+            # Count column headers (A = Absent days, L = Late days) – span both header rows
+            for col_idx, label in enumerate(['A', 'L'], COUNT_COL_START):
+                cl = get_column_letter(col_idx)
+                ws.merge_cells(f'{cl}{HDR1}:{cl}{HDR2}')
+                c           = ws[f'{cl}{HDR1}']
+                c.value     = label
+                c.font      = HDR_FONT
+                c.fill      = DARK_GREY_FILL
+                c.alignment = CENTRE
+                c.border    = FULL_BORDER
 
             # ── 8. REGULARIZATION SHEET – TITLE & HEADERS ────────────────────────
             REG_HEADERS = [
@@ -3794,6 +3806,18 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                             bc.alignment = CENTRE
                             bc.border    = SPLIT_BOT_BDR
 
+                # ── Count columns: A (absent days) | L (late days) ────────────────
+                statuses = [a.get('status', '') for a in emp.get('attendance', [])]
+                for col_idx, val in enumerate([statuses.count('A'), statuses.count('Late')], COUNT_COL_START):
+                    cl = get_column_letter(col_idx)
+                    ws.merge_cells(f'{cl}{top_row}:{cl}{bot_row}')
+                    c           = ws[f'{cl}{top_row}']
+                    c.value     = val
+                    c.font      = Font(bold=True, size=9)
+                    c.fill      = row_bg
+                    c.alignment = CENTRE
+                    c.border    = FULL_BORDER
+
                 current_row     += 2   
                 rem_current_row += 2    
 
@@ -3805,6 +3829,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             for col_offset in range(num_dates):
                 ws.column_dimensions[get_column_letter(5 + col_offset)].width = 11
+            ws.column_dimensions[get_column_letter(COUNT_COL_START)].width     = 6   # A
+            ws.column_dimensions[get_column_letter(COUNT_COL_START + 1)].width = 6   # L
 
             reg_widths = [13, 20, 12, 6, 10, 13, 13, 13, 13, 13, 13, 10, 22, 22, 28, 28]
             for col_i, w in enumerate(reg_widths, 1):
@@ -4031,11 +4057,14 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
             # ── 7. COLUMN WIDTH CALCULATIONS ────────────────────────────────────
             #  Fixed columns: SL | ID | Name | Designation
-            FIXED_WIDTHS = [0.27*inch, 0.54*inch, 1.00*inch, 0.85*inch]
+            FIXED_WIDTHS = [0.27*inch, 0.54*inch, 0.90*inch, 0.80*inch]
             fixed_total  = sum(FIXED_WIDTHS)
+            #  Trailing count columns: A (absent days) | L (late days)
+            COUNT_WIDTHS = [0.25*inch, 0.25*inch]
+            count_total  = sum(COUNT_WIDTHS)
             # Each date column gets equal share of whatever is left; minimum 0.26"
-            date_col_w   = max((doc.width - fixed_total) / num_dates, 0.26 * inch)
-            col_widths   = FIXED_WIDTHS + [date_col_w] * num_dates
+            date_col_w   = max((doc.width - fixed_total - count_total) / num_dates, 0.26 * inch)
+            col_widths   = FIXED_WIDTHS + [date_col_w] * num_dates + COUNT_WIDTHS
 
             # ── 8. BUILD TABLE HEADER ROW ────────────────────────────────────────
             header_row = [
@@ -4052,6 +4081,7 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         hdr_date_s,
                     )
                 )
+            header_row += [Paragraph('A', hdr_fix_s), Paragraph('L', hdr_fix_s)]
 
             table_data = [header_row]
 
@@ -4170,6 +4200,12 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         cmd.append(('BACKGROUND',
                                     (col_num, data_row_num),
                                     (col_num, data_row_num), cell_color))
+
+                # trailing count columns: A (absent days) | L (late days)
+                statuses = [a.get('status', '') for a in emp.get('attendance', [])]
+                row += [Paragraph(str(statuses.count('A')), reg_s),
+                        Paragraph(str(statuses.count('Late')), reg_s)]
+                cmd.append(('BACKGROUND', (-2, data_row_num), (-1, data_row_num), row_bg))
 
                 table_data.append(row)
 
