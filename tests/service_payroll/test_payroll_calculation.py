@@ -281,6 +281,7 @@ class OutstandingRecoveryTests(PayrollEngineTestCase):
             OutstandingDeductions, self.employee_a, run,
             Decimal('10000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
         )
+        outstanding_recovery.settle_consumption(run)
 
         arrears.refresh_from_db()
         self.assertEqual(arrears.total_outstanding, Decimal('0.00'))
@@ -304,6 +305,9 @@ class OutstandingRecoveryTests(PayrollEngineTestCase):
 
         self.assertEqual(first['total_deductions'], second['total_deductions'])
         arrears.refresh_from_db()
+        self.assertEqual(len(arrears.payment_history), 1)
+        outstanding_recovery.settle_consumption(run)
+        arrears.refresh_from_db()
         self.assertEqual(arrears.total_outstanding, Decimal('0.00'))
         self.assertEqual(
             arrears.outstanding['Outstanding Mess Fooding'], 0.0,
@@ -318,6 +322,7 @@ class OutstandingRecoveryTests(PayrollEngineTestCase):
             OutstandingDeductions, self.employee_a, run,
             Decimal('1500.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
         )
+        outstanding_recovery.settle_consumption(run)
         arrears.refresh_from_db()
         self.assertEqual(arrears.total_outstanding, Decimal('2500.00'))
 
@@ -361,9 +366,137 @@ class OutstandingRecoveryTests(PayrollEngineTestCase):
             Decimal('1000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
         )
         outstanding_recovery.reverse_consumption(run_two)
+        outstanding_recovery.settle_consumption(run_one)
 
         arrears.refresh_from_db()
         self.assertEqual(arrears.total_outstanding, Decimal('3000.00'))
+
+
+class PendingArrearsTests(PayrollEngineTestCase):
+    """An unapproved run's collection must not move the earlier month's stored balance.
+
+    July's row read 401 owed while the August and September runs that had "collected" the
+    rest were still only CALCULATED. The stored figures are what the debt is; a calculation
+    only proposes, and approval (``settle_consumption``) is what draws them down.
+    """
+
+    _arrears = OutstandingRecoveryTests._arrears
+
+    def _consume(self, run, net_salary):
+        return outstanding_recovery.consume(
+            OutstandingDeductions, self.employee_a, run,
+            Decimal(net_salary), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
+        )
+
+    def test_calculation_leaves_the_stored_balance_alone(self):
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        result = self._consume(run, '1500.00')
+
+        self.assertEqual(result['total_deductions'], Decimal('1500.00'))
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
+        self.assertEqual(arrears.outstanding['Outstanding Mess Fooding'], 4000.0)
+        self.assertEqual(len(arrears.payment_history), 1)
+        self.assertTrue(arrears.payment_history[0]['pending'])
+
+    def test_a_second_unapproved_run_does_not_collect_the_same_arrear(self):
+        arrears = self._arrears(self.employee_a)
+        january = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a], 'Jan')
+        february = self._payroll_run(self.period_feb, [self.location_a], [self.employee_a], 'Feb')
+
+        self._consume(january, '1500.00')
+        owed = outstanding_recovery.arrears_owed(
+            OutstandingDeductions, self.employee_a, self.company, self.period_feb,
+        )
+        result = self._consume(february, '10000.00')
+
+        self.assertEqual(owed, {'Outstanding Mess Fooding': 2500.0})
+        self.assertEqual(result['total_deductions'], Decimal('2500.00'))
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
+
+    def test_approval_settles_once(self):
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        self._consume(run, '1500.00')
+
+        outstanding_recovery.settle_consumption(run)
+        outstanding_recovery.settle_consumption(run)
+
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('2500.00'))
+        self.assertEqual(arrears.outstanding['Outstanding Mess Fooding'], 2500.0)
+        self.assertNotIn('pending', arrears.payment_history[0])
+
+    def test_recalculating_an_unapproved_run_drops_its_proposal(self):
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        self._consume(run, '1500.00')
+
+        restored = outstanding_recovery.reverse_consumption(run)
+
+        self.assertEqual(restored, 0)
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
+        self.assertEqual(arrears.payment_history, [])
+
+    def test_a_cancelled_runs_proposal_is_ignored(self):
+        self._arrears(self.employee_a)
+        january = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a], 'Jan')
+        february = self._payroll_run(self.period_feb, [self.location_a], [self.employee_a], 'Feb')
+        self._consume(january, '1500.00')
+        january.status = 'CANCELLED'
+        january.save(update_fields=['status'])
+
+        owed = outstanding_recovery.arrears_owed(
+            OutstandingDeductions, self.employee_a, self.company, self.period_feb,
+        )
+
+        self.assertEqual(owed, {'Outstanding Mess Fooding': 4000.0})
+
+    def test_unapproving_puts_the_collection_back_to_pending(self):
+        """A rejection sends the run back to CALCULATED with its records intact."""
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        self._consume(run, '1500.00')
+        outstanding_recovery.settle_consumption(run)
+
+        outstanding_recovery.reverse_consumption(run, back_to_pending=True)
+
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
+        self.assertTrue(arrears.payment_history[0]['pending'])
+        outstanding_recovery.settle_consumption(run)
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('2500.00'))
+
+    def test_repair_command_unsettles_an_unapproved_runs_legacy_payment(self):
+        from io import StringIO
+        from django.core.management import call_command
+
+        arrears = self._arrears(self.employee_a)
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+        run.status = 'CALCULATED'
+        run.save(update_fields=['status'])
+        # As the old code left it: drawn down in place, no pending flag.
+        arrears.outstanding = {'Outstanding Mess Fooding': 2500.0}
+        arrears.total_outstanding = Decimal('2500.00')
+        arrears.payment_history = [{
+            'payroll_run_id': run.pk, 'key': 'Outstanding Mess Fooding',
+            'amount_paid': 1500.0, 'old_amount': 4000.0, 'new_amount': 2500.0,
+        }]
+        arrears.save()
+
+        call_command('unsettle_unapproved_arrears_payments', stdout=StringIO())
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('2500.00'), 'dry run wrote')
+
+        call_command('unsettle_unapproved_arrears_payments', '--apply', stdout=StringIO())
+        arrears.refresh_from_db()
+        self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
+        self.assertTrue(arrears.payment_history[0]['pending'])
 
 
 class MessFoodingTests(PayrollEngineTestCase):
@@ -1670,6 +1803,7 @@ class RejectionReversesApprovalTests(PayrollEngineTestCase):
             OutstandingDeductions, self.employee_a, run,
             Decimal('30000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
         )
+        outstanding_recovery.settle_consumption(run)
         arrears.refresh_from_db()
         self.assertEqual(arrears.total_outstanding, Decimal('0.00'))
 
@@ -1744,6 +1878,7 @@ class ReversalRestoresArrearsTests(PayrollEngineTestCase):
             )
         run.status = 'APPROVED'
         run.save(update_fields=['status'])
+        outstanding_recovery.settle_consumption(run)
         return run
 
     def _reverse(self, run, **kwargs):
@@ -2255,6 +2390,7 @@ class ArrearsArePeriodScopedTests(PayrollEngineTestCase):
         )
         # Only enough to settle one of them.
         self._consume(january, '20000.00')
+        outstanding_recovery.settle_consumption(january)
 
         november_arrears.refresh_from_db()
         december.refresh_from_db()
@@ -2271,6 +2407,7 @@ class ArrearsArePeriodScopedTests(PayrollEngineTestCase):
             self.period_jan, [self.location_a], [self.employee_a], 'January',
         )
         result = self._consume(january)
+        outstanding_recovery.settle_consumption(january)
 
         first.refresh_from_db()
         second.refresh_from_db()
@@ -2516,6 +2653,7 @@ class LoanArrearsAreNotReBilledTests(PayrollEngineTestCase):
         self.assertEqual(record.loan_deductions['Personal Loan'], 15000.0)
         self.assertEqual(record.outstanding_deductions_for_current_month[carried_key], 15000.0)
 
+        outstanding_recovery.settle_consumption(february)
         arrears = OutstandingDeductions.objects.get(employee=self.employee_a, payroll_run=january)
         self.assertEqual(arrears.outstanding[carried_key], 0.0)
         # The collected arrear arrives with its loan FK, so approval settles the balance.

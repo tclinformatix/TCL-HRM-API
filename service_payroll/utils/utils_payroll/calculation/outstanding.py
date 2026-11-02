@@ -20,8 +20,24 @@ half-finished earlier attempt actually managed to collect.
 Rows written before this module carry the amount in a display string
 (``"old amount: 500.0, new amount: 200.0"``). Those are still read, so arrears raised by the
 old code reverse correctly too.
+
+**Calculation only proposes; approval settles.** A calculated run's payments are written to
+``payment_history`` stamped ``pending`` and leave the stored ``outstanding`` /
+``total_outstanding`` / ``outstanding_sources`` alone. Those stored figures are what the
+debt *is*, and they used to fall the moment any later month was calculated — July's row
+showed 401 owed while August and September were both still awaiting approval, and the
+9,733 July actually carried was visible nowhere. :func:`settle_consumption` moves a run's
+pending payments into the stored figures when it is approved.
+
+Every reader that decides what a run may still collect (:func:`arrears_owed`,
+:func:`live_arrears_by_source`, :class:`ArrearsLedger`) takes the other live runs' pending
+payments off in memory first (:func:`_take_off_pending`), so two calculated-but-unapproved
+months still cannot both collect the same taka. Entries written before the flag existed
+carry no ``pending`` key and are treated as settled, which is what they were: their amount
+is already out of the stored figures.
 """
 
+import copy
 from decimal import Decimal
 
 from . import waterfall
@@ -36,6 +52,9 @@ from . import waterfall
 #: ``'Personal Loan'`` would be summed as a deduction. Tested before the keyword rules,
 #: never after.
 ARREARS_OWED_PREFIX = 'Owed: '
+
+#: History-entry flag: a calculation collected this, approval has not settled it yet.
+PENDING = 'pending'
 
 
 def _as_decimal(value):
@@ -66,6 +85,8 @@ def _record_payment(outstanding_record, payroll_run, key, old_amount, amount_pai
         'new_amount': float(new_amount),
         f'{key}': f'old amount: {float(old_amount)}, new amount: {float(new_amount)}',
         'remaining_amount': float(new_amount),
+        # Not yet out of the stored balance: approval does that (settle_consumption).
+        PENDING: True,
     }
     if allocations_paid:
         entry['allocations_paid'] = allocations_paid
@@ -116,6 +137,88 @@ def arrears_rows(model, employee, company, pay_period):
     ).order_by('payroll_run__pay_period__start_date', 'created_at', 'pk')
 
 
+def _is_pending(entry):
+    return isinstance(entry, dict) and entry.get(PENDING) is True
+
+
+def _apply_payment(outstanding, sources, key, amount, allocations_paid):
+    """Take ``amount`` off ``outstanding[key]`` and its allocations, in place.
+
+    Clamped to what the key still holds, so a balance someone corrected by hand cannot be
+    driven negative. Returns what was actually taken, for ``total_outstanding``.
+    """
+    held = _as_decimal(outstanding.get(key, 0))
+    taken = min(_as_decimal(amount), max(held, Decimal('0.00')))
+    if taken <= Decimal('0.00'):
+        return Decimal('0.00')
+    outstanding[key] = float(held - taken)
+    _take_allocations(sources, key, allocations_paid)
+    return taken
+
+
+def _take_allocations(sources, key, allocations_paid):
+    """The inverse of :func:`_restore_allocations`: draw a payment off the sources it named."""
+    for paid in allocations_paid or []:
+        amount = _as_decimal(paid.get('amount'))
+        for allocation in (sources or {}).get(key) or []:
+            if (allocation.get('source_type') == paid.get('source_type')
+                    and allocation.get('source_id') == paid.get('source_id')):
+                available = _as_decimal(allocation.get('amount'))
+                allocation['amount'] = float(max(available - amount, Decimal('0.00')))
+                break
+
+
+def _take_off_pending(rows):
+    """``rows`` with every live run's pending payments taken off — in memory only.
+
+    The stored figures hold only what approved runs have collected. A run deciding what it
+    may collect has to see the debt as it will stand once the other calculated runs are
+    approved too, or two unapproved months would each collect the same arrear. So each
+    row's ``outstanding``, ``outstanding_sources`` and ``total_outstanding`` are replaced
+    with copies less those payments.
+
+    **Never save one of these rows whole** — that would write the pending payments into
+    the stored balance, the very thing this exists to stop. :meth:`ArrearsLedger.flush`
+    saves ``payment_history`` alone for that reason.
+
+    A pending entry whose run has since been cancelled or deleted is ignored: cancelling
+    reverses it (``reverse_consumption``), and one that somehow survived is a collection
+    nobody will ever approve.
+    """
+    from service_payroll.models import PayrollRun
+
+    run_ids = {entry.get('payroll_run_id')
+               for row in rows for entry in (row.payment_history or [])
+               if _is_pending(entry)}
+    if not run_ids:
+        return rows
+    live_runs = set(PayrollRun.objects.filter(pk__in=run_ids)
+                    .exclude(status='CANCELLED').values_list('pk', flat=True))
+
+    for row in rows:
+        pending = [entry for entry in (row.payment_history or [])
+                   if _is_pending(entry) and entry.get('payroll_run_id') in live_runs]
+        if not pending:
+            continue
+        outstanding = copy.deepcopy(row.outstanding or {})
+        sources = copy.deepcopy(row.outstanding_sources or {})
+        total = _as_decimal(row.total_outstanding)
+        for entry in pending:
+            key, amount = _entry_payment(entry)
+            if key is not None:
+                total -= _apply_payment(outstanding, sources, key, amount,
+                                        entry.get('allocations_paid'))
+        row.outstanding = outstanding
+        row.outstanding_sources = sources
+        row.total_outstanding = max(total, Decimal('0.00'))
+    return rows
+
+
+def collectable_rows(model, employee, company, pay_period):
+    """:func:`arrears_rows`, evaluated, with other runs' pending payments taken off."""
+    return _take_off_pending(list(arrears_rows(model, employee, company, pay_period)))
+
+
 def arrears_owed(model, employee, company, pay_period):
     """``{key: float}`` this employee owes as arrears at the *start* of ``pay_period``.
 
@@ -133,10 +236,10 @@ def arrears_owed(model, employee, company, pay_period):
     "Paid Outstanding ..." figure line up key for key on the sheet.
     """
     totals = {}
-    rows = arrears_rows(model, employee, company, pay_period).values_list('outstanding', flat=True)
+    rows = collectable_rows(model, employee, company, pay_period)
 
-    for outstanding in rows:
-        for key, amount in (outstanding or {}).items():
+    for row in rows:
+        for key, amount in (row.outstanding or {}).items():
             amount = _as_decimal(amount)
             if amount <= Decimal('0.00'):
                 continue
@@ -205,13 +308,11 @@ def live_arrears_by_source(model, employee, company, pay_period):
     this run cannot collect would suppress a legitimate installment forever.
     """
     totals = {}
-    rows = arrears_rows(model, employee, company, pay_period).values_list(
-        'outstanding', 'outstanding_sources',
-    )
+    rows = collectable_rows(model, employee, company, pay_period)
 
-    for outstanding, sources in rows:
-        outstanding = outstanding or {}
-        for key, allocations in (sources or {}).items():
+    for row in rows:
+        outstanding = row.outstanding or {}
+        for key, allocations in (row.outstanding_sources or {}).items():
             # An allocation is only owed while its key still is. A key already paid down
             # to zero has allocations left in place as history, and counting those would
             # suppress a legitimate installment forever.
@@ -264,6 +365,9 @@ class ArrearsLedger:
     and mutated in memory (re-reading between slots would see a stale copy of a row an
     earlier slot already drew down) and saved once by :meth:`flush`.
 
+    Loaded through :func:`collectable_rows`, so the in-memory figures already have other
+    runs' pending payments off; only ``payment_history`` is ever written back.
+
     ``model`` is ``OutstandingDeductions`` or its system-generated mirror: each copy of the
     record consumes its own rows.
     """
@@ -274,9 +378,9 @@ class ArrearsLedger:
         self.model = model
         self.employee = employee
         self.payroll_run = payroll_run
-        self.rows = list(arrears_rows(
+        self.rows = collectable_rows(
             model, employee, payroll_run.company, payroll_run.pay_period,
-        ))
+        )
         self.classifier = classifier or families.Classifier(company=payroll_run.company)
         self._changed = {}
 
@@ -424,9 +528,14 @@ class ArrearsLedger:
         return line_items
 
     def flush(self):
-        """Save every row a :meth:`consume` drew down."""
+        """Save the pending payments every :meth:`consume` recorded.
+
+        ``payment_history`` only. The balances on these rows are the in-memory view with
+        pending payments taken off, and saving them would settle a calculation nobody has
+        approved — see :func:`_take_off_pending`.
+        """
         for row in self._changed.values():
-            row.save()
+            row.save(update_fields=['payment_history', 'updated_at'])
         self._changed = {}
 
 
@@ -482,9 +591,15 @@ def _source_reference(allocation, advance_model, loan_model):
     return {}
 
 
-def reverse_consumption(payroll_run, employees=None):
+def reverse_consumption(payroll_run, employees=None, back_to_pending=False):
     """
     Give back every arrear this payroll run collected, on both the real and mirror rows.
+
+    With ``back_to_pending`` the settled payments are put back into the stored balance but
+    their entries are kept, flagged pending again: the run is returning to CALCULATED with
+    its records intact, so its collection is once more a proposal awaiting approval rather
+    than something that never happened. Without it the entries are removed — a cancelled
+    run, or one about to be recalculated, collected nothing.
 
     Returns the number of rows money was actually given back to, which the reversal
     workflow reports to whoever cancelled the run — a reversal that silently restored
@@ -526,6 +641,11 @@ def reverse_consumption(payroll_run, employees=None):
                 if not isinstance(entry, dict) or entry.get('payroll_run_id') != payroll_run.pk:
                     kept.append(entry)
                     continue
+                if _is_pending(entry):
+                    # Never reached the stored balance, so there is nothing to give back.
+                    if back_to_pending:
+                        kept.append(entry)
+                    continue
                 key, amount = _entry_payment(entry)
                 if key is not None:
                     outstanding[key] = float(_as_decimal(outstanding.get(key, 0)) + amount)
@@ -534,6 +654,17 @@ def reverse_consumption(payroll_run, employees=None):
                     # installment for it — the very double-bill the attribution prevents.
                     _restore_allocations(sources, key, entry.get('allocations_paid'))
                 restored += amount
+                if back_to_pending:
+                    kept.append({**entry, PENDING: True})
+
+            if back_to_pending and restored > Decimal('0.00'):
+                record.outstanding = outstanding
+                record.outstanding_sources = sources
+                record.total_outstanding = record.total_outstanding + restored
+                record.payment_history = kept
+                record.save()
+                rows_restored += 1
+                continue
 
             if restored > Decimal('0.00') or len(kept) != len(history):
                 record.outstanding = outstanding
@@ -545,6 +676,56 @@ def reverse_consumption(payroll_run, employees=None):
                     rows_restored += 1
 
     return rows_restored
+
+
+def settle_consumption(payroll_run, employees=None):
+    """
+    Move this run's pending arrears payments into the stored balances, on approval.
+
+    The other half of the pending rule (see the module docstring): calculation records what
+    it collected, approval is what makes it collected. Idempotent — only entries still
+    flagged pending are applied, and each is unflagged as it lands, so a repeated approval
+    callback finds nothing left to do. Returns the number of rows settled.
+
+    After this, :func:`reverse_consumption` treats the entries as settled and gives the
+    money back, which is what reversing an approved run needs.
+    """
+    from service_payroll.models import (
+        OutstandingDeductions, OutstandingDeductionsSystemGenerated,
+    )
+
+    if employees is None:
+        employees = list(payroll_run.employees.all())
+
+    rows_settled = 0
+    for model in (OutstandingDeductions, OutstandingDeductionsSystemGenerated):
+        candidates = model.objects.filter(
+            employee__in=employees,
+            payment_history__contains=[{'payroll_run_id': payroll_run.pk, PENDING: True}],
+        ).exclude(payroll_run=payroll_run)
+        for record in candidates:
+            outstanding = record.outstanding or {}
+            sources = record.outstanding_sources or {}
+            taken = Decimal('0.00')
+
+            for entry in record.payment_history or []:
+                if not _is_pending(entry) or entry.get('payroll_run_id') != payroll_run.pk:
+                    continue
+                key, amount = _entry_payment(entry)
+                if key is not None:
+                    taken += _apply_payment(outstanding, sources, key, amount,
+                                            entry.get('allocations_paid'))
+                entry.pop(PENDING, None)
+
+            record.outstanding = outstanding
+            record.outstanding_sources = sources
+            record.total_outstanding = max(
+                _as_decimal(record.total_outstanding) - taken, Decimal('0.00'),
+            )
+            record.save()
+            rows_settled += 1
+
+    return rows_settled
 
 
 def _restore_allocations(sources, key, allocations_paid):
@@ -591,7 +772,7 @@ def _entry_payment(entry):
         return key, amount
 
     reserved = {'payroll_run_id', 'amount_paid', 'remaining_amount',
-                'key', 'old_amount', 'new_amount'}
+                'key', 'old_amount', 'new_amount', PENDING}
     for candidate in entry:
         if candidate not in reserved:
             return candidate, amount

@@ -1563,6 +1563,7 @@ class CancelReversesArrearsThroughTheApiTestCase(BasePayrollTestCase):
             OutstandingDeductions, self.employee1, self.run,
             Decimal('30000.00'), Decimal('0.00'), 'MONTHLY-OUTSTANDING-TEST',
         )
+        outstanding_recovery.settle_consumption(self.run)
         self.arrears.refresh_from_db()
         self.assertEqual(self.arrears.total_outstanding, Decimal('0.00'))
 
