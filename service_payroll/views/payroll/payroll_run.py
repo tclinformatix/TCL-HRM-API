@@ -31,6 +31,9 @@ from signatory_bridge.client import ERPSignatoryError
 from service_payroll.utils.utils_payroll.calculation.outstanding import carried_to_next_period
 from service_payroll.utils.utils_payroll.calculation import families
 from service_payroll.utils.utils_payroll import sheet_layout
+from service_payroll.utils.utils_payroll.run_summary import (
+    build_run_summary, payroll_statement_payment_details,
+)
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from system_manager.utils.error_handler import flatten_error
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -113,25 +116,18 @@ def deduction_category_for(line_item_type, description):
     return None
 
 
-def payroll_statement_payment_details(employee):
-    """Return the bank details used by the payroll disbursement report.
+def requested_location_ids(query_params):
+    """Location ids an export is filtered to, as strings; empty means every location.
 
-    The payroll statement's payment breakdown must classify employees from the
-    same bank information as ``export_main_report``. PaymentMethod can be stale
-    or configured differently, and using it here moved otherwise banked salary
-    into the cash row.
+    Read from ``location_ids``, ``location_ids[]`` or ``locations`` - each repeatable and
+    comma-separated. The export modal sends ``locations``, which these views used to ignore,
+    so a location choice there exported every location regardless.
     """
-    try:
-        bank_info = employee.employeebankinformation
-        bank_name = (bank_info.bank_name or '').strip()
-        account_number = bank_info.account_number or 'Not Available'
-    except Exception:
-        bank_name = ''
-        account_number = 'Not Available'
-
-    if bank_name.lower() in {'', 'not available', 'n/a', 'cash', '-'}:
-        return 'CASH', 'Cash', '-'
-    return 'BANK', bank_name, account_number
+    location_ids = []
+    for key in ('location_ids', 'location_ids[]', 'locations'):
+        for val in query_params.getlist(key):
+            location_ids += [part.strip() for part in str(val or '').split(',') if part.strip()]
+    return location_ids
 
 
 class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
@@ -1012,6 +1008,24 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['view'])
+    @action(detail=True, methods=['get'])
+    def get_run_summary(self, request, pk=None):
+        """The run export's Summary of Salary page as JSON, for the records page's Summary tab.
+
+        Saved records at every location, as an export with no location filter prints it.
+        """
+        payroll_run = get_object_or_404(
+            PayrollRun.objects.select_related('company', 'pay_period'), pk=pk)
+        PrivateUserData.can_action(request, payroll_run.company.pk)
+        try:
+            return Response(build_run_summary(payroll_run), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to build the payroll run summary: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     #TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
@@ -1161,26 +1175,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             # Get query parameters
             export_format = request.query_params.get('type', 'excel').lower()
             company_id = request.query_params.get('company')
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             employee_id = request.query_params.get('employee_id')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             system_generated = request.query_params.get('system_generated',False)
-
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
-
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
 
             # Only an explicit "true" selects the untouched "as calculated" mirror. A missing
             # parameter used to fall through to True, so any caller that left it out was handed
@@ -1920,7 +1920,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -1930,20 +1930,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             export_format = request.query_params.get('type', 'excel').lower()
             system_generated = request.query_params.get('system_generated',False)
             designation_id = request.query_params.get('designation')
-
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
-
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
 
             if not company_id:
                 return Response({'error':'Company Id is required'})
@@ -2589,7 +2575,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -2597,20 +2583,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
             export_format = request.query_params.get('type', '').lower()
             system_generated = request.query_params.get('system_generated', 'false').lower() == 'true'
-
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
-
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
 
             # Validate export format if provided
             if export_format and export_format not in ['csv', 'excel', 'pdf']:
@@ -3131,7 +3103,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -3142,20 +3114,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             include_zero_tax = request.query_params.get('include_zero_tax', 'false').lower() == 'true'
             export_format = request.query_params.get('export_format', 'excel').lower()
             system_generated = request.query_params.get('system_generated',False)
-
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
-
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
 
             # Only an explicit "true" selects the "as calculated" mirror (see export_payroll_run).
             system_generated = str(system_generated).strip().lower() == 'true'

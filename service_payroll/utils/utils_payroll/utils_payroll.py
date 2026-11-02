@@ -57,7 +57,7 @@ from service_payroll.utils.utils_payroll.payroll_location import (
     record_department_name, record_designation_title, record_location, snapshot_fields,
     uncovered_employees, uncovered_message,
 )
-from service_payroll.utils.utils_payroll import sheet_layout
+from service_payroll.utils.utils_payroll import run_summary, sheet_layout
 from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll.utils.utils_payroll.calculation import persistence, waterfall
 from service_payroll.utils.utils_payroll.money import round_amounts, round_taka
@@ -6609,77 +6609,23 @@ class PayrollRunExportUtils:
         if data:
             month_label = totals_data.get('pay_period_month_year', '')
 
-            data_locations = sorted({str(row.get('Location') or 'Unknown') for row in data})
-            payroll_locations = totals_data.get('payroll_locations') or []
-            if payroll_locations:
-                location_names = [loc for loc in payroll_locations if loc in data_locations]
-                for loc in data_locations:
-                    if loc not in location_names:
-                        location_names.append(loc)
-            else:
-                location_names = data_locations
-
+            # Location columns and payment tables: run_summary, shared with the records
+            # page's Summary tab.
             stored_short_names = totals_data.get('payroll_location_short_names') or {}
+            location_names, short_name_map = run_summary.summary_columns(
+                (str(row.get('Location') or run_summary.UNKNOWN_LOCATION) for row in data),
+                totals_data.get('payroll_locations') or [],
+                stored_short_names,
+            )
 
-            used_short_names = {}
-            short_name_map = {}
-            for loc in location_names:
-                short = stored_short_names.get(loc) or PayrollRunExportUtils._shorten_location_name(loc)
-                if short in used_short_names:
-                    used_short_names[short] += 1
-                    short = f"{short}{used_short_names[short]}"
-                else:
-                    used_short_names[short] = 1
-                short_name_map[loc] = short
-
-            # ---- Per-location aggregates for the summary tables ----
-            loc_gross = defaultdict(lambda: Decimal('0.00'))
-            loc_net_payable = defaultdict(lambda: Decimal('0.00'))
-
-            CASH_KEY = 'Cash Payment'
-            # location -> payment key (bank name, or 'Cash Payment') -> amount
-            loc_payment_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
-            loc_paid_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
-            loc_due_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
-
+            payments = run_summary.PaymentAccumulator()
             for record_data in data:
-                loc = str(record_data.get('Location') or 'Unknown')
-                gross = Decimal(str(record_data.get('Gross Salary', 0) or 0))
-                net = Decimal(str(record_data.get('Net Payable', 0) or 0))
-                is_bank = record_data.get('Payment Method') == 'BANK'
-                is_paid = record_data.get('Is Paid') == 'Yes'
-
-                if is_bank:
-                    bank_name = str(record_data.get('Bank Name') or '').strip()
-                    payment_key = bank_name if bank_name and bank_name not in ('Not Available', '-', 'Cash') else CASH_KEY
-                else:
-                    payment_key = CASH_KEY
-
-                loc_gross[loc] += gross
-                loc_net_payable[loc] += net
-                loc_payment_breakdown[loc][payment_key] += net
-
-                if is_paid:
-                    loc_paid_breakdown[loc][payment_key] += net
-                else:
-                    loc_due_breakdown[loc][payment_key] += net
-
-            def payment_keys_from(*breakdowns):
-                keys = set()
-                for breakdown in breakdowns:
-                    for loc_map in breakdown.values():
-                        keys.update(loc_map.keys())
-                bank_keys = sorted(k for k in keys if k != CASH_KEY)
-                return bank_keys + ([CASH_KEY] if CASH_KEY in keys else [])
-
-            def payment_rows_from(breakdown, total_values, total_label):
-                keys = payment_keys_from(breakdown)
-                rows = [
-                    (key, {loc: breakdown.get(loc, {}).get(key, Decimal('0.00')) for loc in location_names}, False, False)
-                    for key in keys
-                ]
-                rows.append((total_label, total_values, True, False))
-                return rows
+                payments.add(
+                    str(record_data.get('Location') or run_summary.UNKNOWN_LOCATION),
+                    Decimal(str(record_data.get('Net Payable', 0) or 0)),
+                    run_summary.payment_key(record_data.get('Payment Method'), record_data.get('Bank Name')),
+                    record_data.get('Is Paid') == 'Yes',
+                )
 
             category_map = totals_data.get('location_wise_deduction_categories', {}) or {}
 
@@ -6794,31 +6740,10 @@ class PayrollRunExportUtils:
             elements.append(build_matrix_table(summary_rows))
             elements.append(Spacer(1, 8))
 
-            elements.append(build_matrix_table(
-                payment_rows_from(loc_payment_breakdown, dict(loc_net_payable), 'Grand Total'),
-                particulars_label='Salary Payment'
-            ))
-            elements.append(Spacer(1, 8))
-
-            loc_total_paid = {
-                loc: sum(loc_paid_breakdown.get(loc, {}).values(), Decimal('0.00'))
-                for loc in location_names
-            }
-            elements.append(build_matrix_table(
-                payment_rows_from(loc_paid_breakdown, loc_total_paid, 'Total Payment'),
-                particulars_label='Salary Already Paid'
-            ))
-            elements.append(Spacer(1, 8))
-
-            loc_total_due = {
-                loc: sum(loc_due_breakdown.get(loc, {}).values(), Decimal('0.00'))
-                for loc in location_names
-            }
-            elements.append(build_matrix_table(
-                payment_rows_from(loc_due_breakdown, loc_total_due, 'Total Payment'),
-                particulars_label='Due Salary'
-            ))
-            elements.append(Spacer(1, 10))
+            payment_tables = payments.tables(location_names)
+            for index, (title, rows, _keys) in enumerate(payment_tables):
+                elements.append(build_matrix_table(rows, particulars_label=title))
+                elements.append(Spacer(1, 10 if index == len(payment_tables) - 1 else 8))
 
             # ---- Signatories (from the ERP signatory-details endpoint, same source PayrollRunSerializer.signatory_details uses) ----
             try:
@@ -7953,58 +7878,22 @@ class PayrollRunExportUtils:
         center = Alignment(horizontal='center', vertical='center', wrap_text=True)
         left = Alignment(horizontal='left', vertical='center', wrap_text=True)
 
-        # ---- Location order & short names (mirrors _export_pdf) ----
-        data_locations = sorted({str(row.get('Location') or 'Unknown') for row in excel_data})
+        # ---- Location columns and payment tables (run_summary, shared with _export_pdf) ----
         payroll_locations = totals_data.get('payroll_locations') or []
-        if payroll_locations:
-            location_names = [loc for loc in payroll_locations if loc in data_locations]
-            for loc in data_locations:
-                if loc not in location_names:
-                    location_names.append(loc)
-        else:
-            location_names = data_locations
+        location_names, short_name_map = run_summary.summary_columns(
+            (str(row.get('Location') or run_summary.UNKNOWN_LOCATION) for row in excel_data),
+            payroll_locations,
+            totals_data.get('payroll_location_short_names') or {},
+        )
 
-        stored_short_names = totals_data.get('payroll_location_short_names') or {}
-        used_short_names = {}
-        short_name_map = {}
-        for loc in location_names:
-            short = stored_short_names.get(loc) or PayrollRunExportUtils._shorten_location_name(loc)
-            if short in used_short_names:
-                used_short_names[short] += 1
-                short = f"{short}{used_short_names[short]}"
-            else:
-                used_short_names[short] = 1
-            short_name_map[loc] = short
-
-        # ---- Per-location aggregates (mirrors _export_pdf) ----
-        CASH_KEY = 'Cash Payment'
-        loc_gross = defaultdict(lambda: Decimal('0.00'))
-        loc_net_payable = defaultdict(lambda: Decimal('0.00'))
-        loc_payment_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
-        loc_paid_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
-        loc_due_breakdown = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
-
+        payments = run_summary.PaymentAccumulator()
         for record_data in excel_data:
-            loc = str(record_data.get('Location') or 'Unknown')
-            gross = Decimal(str(record_data.get('Gross Salary', 0) or 0))
-            net = Decimal(str(record_data.get('Net Payable', 0) or 0))
-            is_bank = record_data.get('Payment Method') == 'BANK'
-            is_paid = record_data.get('Is Paid') == 'Yes'
-
-            if is_bank:
-                bank_name = str(record_data.get('Bank Name') or '').strip()
-                payment_key = bank_name if bank_name and bank_name not in ('Not Available', '-', 'Cash') else CASH_KEY
-            else:
-                payment_key = CASH_KEY
-
-            loc_gross[loc] += gross
-            loc_net_payable[loc] += net
-            loc_payment_breakdown[loc][payment_key] += net
-
-            if is_paid:
-                loc_paid_breakdown[loc][payment_key] += net
-            else:
-                loc_due_breakdown[loc][payment_key] += net
+            payments.add(
+                str(record_data.get('Location') or run_summary.UNKNOWN_LOCATION),
+                Decimal(str(record_data.get('Net Payable', 0) or 0)),
+                run_summary.payment_key(record_data.get('Payment Method'), record_data.get('Bank Name')),
+                record_data.get('Is Paid') == 'Yes',
+            )
 
         category_map = totals_data.get('location_wise_deduction_categories', {}) or {}
         other_descs = set()
@@ -8020,23 +7909,6 @@ class PayrollRunExportUtils:
 
         def category_row(category):
             return {loc: category_value(category, loc) for loc in location_names}
-
-        def payment_keys_from(*breakdowns):
-            keys = set()
-            for breakdown in breakdowns:
-                for loc_map in breakdown.values():
-                    keys.update(loc_map.keys())
-            bank_keys = sorted(k for k in keys if k != CASH_KEY)
-            return bank_keys + ([CASH_KEY] if CASH_KEY in keys else [])
-
-        def payment_rows_from(breakdown, total_values, total_label):
-            keys = payment_keys_from(breakdown)
-            rows = [
-                (key, {loc: breakdown.get(loc, {}).get(key, Decimal('0.00')) for loc in location_names}, False, False)
-                for key in keys
-            ]
-            rows.append((total_label, total_values, True, False))
-            return rows, keys
 
         def sum_formula_builder(component_labels):
             def builder(col_letter, row_lookup):
@@ -8174,23 +8046,9 @@ class PayrollRunExportUtils:
             for label, (plus, minus) in sheet_formulas.items()
         })
 
-        loc_net_payable_map = {loc: loc_net_payable.get(loc, Decimal('0.00')) for loc in location_names}
-        payment_rows, payment_keys = payment_rows_from(loc_payment_breakdown, loc_net_payable_map, 'Grand Total')
-        write_matrix_table(payment_rows, 'Salary Payment', formulas={
-            'Grand Total': sum_formula_builder(payment_keys),
-        })
-
-        loc_total_paid = {loc: sum(loc_paid_breakdown.get(loc, {}).values(), Decimal('0.00')) for loc in location_names}
-        paid_rows, paid_keys = payment_rows_from(loc_paid_breakdown, loc_total_paid, 'Total Payment')
-        write_matrix_table(paid_rows, 'Salary Already Paid', formulas={
-            'Total Payment': sum_formula_builder(paid_keys),
-        })
-
-        loc_total_due = {loc: sum(loc_due_breakdown.get(loc, {}).values(), Decimal('0.00')) for loc in location_names}
-        due_rows, due_keys = payment_rows_from(loc_due_breakdown, loc_total_due, 'Total Payment')
-        write_matrix_table(due_rows, 'Due Salary', formulas={
-            'Total Payment': sum_formula_builder(due_keys),
-        })
+        for title, rows, keys in payments.tables(location_names):
+            total_label = rows[-1][0]
+            write_matrix_table(rows, title, formulas={total_label: sum_formula_builder(keys)})
 
         ws_summary.column_dimensions['A'].width = 26
         for col_idx in range(2, len(location_names) + 3):
