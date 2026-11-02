@@ -256,7 +256,8 @@ class AttendancePayrollRuleViewSet(AuditLogMixin, viewsets.ViewSet):
             return Response({
                 'employee_id': employee.employee_id,
                 'pay_period': pay_period.period_name,
-                'daily_wage': str(daily_rate),
+                # The rate is unrounded; shown at two decimals, as `per_day_rate` stores it.
+                'daily_wage': f'{daily_rate:.2f}',
                 'scope': {
                     'location': location.name if location else None,
                     'department': department.name if department else None,

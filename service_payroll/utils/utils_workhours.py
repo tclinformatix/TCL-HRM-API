@@ -81,7 +81,10 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
     else:
         total_working_days_in_the_current_month = (payroll_run.pay_period.end_date - payroll_run.pay_period.start_date).days + 1
 
-    salary_per_day_this_month = Decimal(employee_salary / total_working_days_in_the_current_month).quantize(Decimal('1'), rounding=ROUND_HALF_UP) if total_working_days_in_the_current_month > 0 else 0
+    # Unrounded, as `attendance_rules.daily_rate`: each amount priced from it is rounded once
+    # where it is made, so 11 days of 29000 / 30 cost 10,633, not 11 x 967 = 10,637.
+    salary_per_day_this_month = (Decimal(str(employee_salary)) / total_working_days_in_the_current_month
+                                 if total_working_days_in_the_current_month > 0 else Decimal('0'))
 
     # Nobody can lose more than a month's pay to not having been there. There was no cap
     # at all before, so a bad absent count (77 days against a 30-day divisor) deducted
@@ -115,14 +118,9 @@ def get_employee_salary_for_the_month(employee,working_data,allow_late_penalty,p
     # (`min(days_absent, total_days - unpaid_days)`) under a salary that does not
     # divide evenly.
     #
-    # ...but never more than the salary actually being paid. `salary_per_day_this_month` is
-    # rounded to whole taka, so days x rate overshoots the real salary by up to half the
-    # divisor - 767 x 30 = 23,010 against a salary of 23,000. That was unreachable in
-    # practice while only absence and lateness could fill the budget; once the `unrecorded`
-    # rule can bill an entire month at once it is the *normal* case for a period with no
-    # attendance imported, and a payslip is not allowed to show a deduction larger than the
-    # pay it is deducted from. Net salary was already clamped at zero, so this changes no
-    # take-home figure - it stops the total from claiming more than it took.
+    # ...but never more than the salary actually being paid. With the rate unrounded the
+    # two agree to within Decimal precision; the clamp stays so a payslip can never show a
+    # deduction larger than the pay it is deducted from.
     remaining_budget = max(
         Decimal('0.00'),
         min(
