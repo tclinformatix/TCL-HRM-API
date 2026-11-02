@@ -6870,7 +6870,7 @@ class PayrollRunExportUtils:
             # One column model for every location, so each page has the same columns
             # (sheet_layout.sheet_columns), and three header rows: the group, the family,
             # and Carried/Current under the families that are split.
-            columns = sheet_layout.sheet_columns(data, compact=True, short_leave=True)
+            columns = sheet_layout.sheet_columns(data, compact=True, short_leave=True, tax_carried_in_tds=True)
             header_rows, header_spans = sheet_layout.header_layout(columns)
             available_width = page_size[0] - 40
 
@@ -8058,7 +8058,7 @@ class PayrollRunExportUtils:
         # ================= Per-location employee-detail sheets =================
         # The PDF's column model (sheet_layout.sheet_columns) with its three header rows,
         # so the two exports cannot drift; computed columns are written as formulas.
-        columns = sheet_layout.sheet_columns(excel_data, compact=True)
+        columns = sheet_layout.sheet_columns(excel_data, compact=True, tax_carried_in_tds=True)
         header_rows, header_spans = sheet_layout.header_layout(columns)
         n_cols = len(columns)
         letter_of = {column.key: get_column_letter(i + 1) for i, column in enumerate(columns)}

@@ -273,20 +273,30 @@ def deduction_columns(rows_deductions):
     return columns
 
 
-def compact_deduction_columns(deduction_cols):
+TAX_CARRIED = f'{families.TAX}:carried'
+
+
+def compact_deduction_columns(deduction_cols, tax_carried_in_tds=False):
     """The compact Other Deductions block (PDF and Excel): one figure per family, no Carried/Current.
 
     ``[(column key, label, value(deductions))]``. TDS, Mess Fooding, Loan and each other
     regular deduction show only this month's amount; Advance shows this month's advance
     plus everything carried from earlier payrolls, of every family — so the block still
     adds up to ``deduction_total``.
+
+    ``tax_carried_in_tds`` moves tax arrears from Advance to TDS, as the payroll run export
+    and the records page's Summary tab print them.
     """
     def current(key):
         return lambda d: d.get(key, ZERO)
 
+    def tds_and_carried(d):
+        return d.get(f'{families.TAX}:current', ZERO) + d.get(TAX_CARRIED, ZERO)
+
     def advance_and_carried(d):
         return d.get(f'{families.ADVANCE}:current', ZERO) + sum(
-            (amount for key, amount in d.items() if key.endswith(':carried')), ZERO)
+            (amount for key, amount in d.items() if key.endswith(':carried')
+             and not (tax_carried_in_tds and key == TAX_CARRIED)), ZERO)
 
     columns = []
     for key, label, sub in deduction_cols:
@@ -294,6 +304,8 @@ def compact_deduction_columns(deduction_cols):
             columns.append((key, label, current(key)))
         elif key == f'{families.ADVANCE}:current':
             columns.append((key, label, advance_and_carried))
+        elif tax_carried_in_tds and key == f'{families.TAX}:current':
+            columns.append((key, label, tds_and_carried))
         elif sub == CURRENT:
             columns.append((key, label, current(key)))
     return columns
@@ -357,7 +369,9 @@ class SummaryAccumulator:
     caller decides. Fed one :func:`sheet_values` dict per record.
     """
 
-    def __init__(self):
+    def __init__(self, tax_carried_in_tds=False):
+        # See summary_lines: tax arrears under TDS rather than Advance.
+        self.tax_carried_in_tds = tax_carried_in_tds
         self.columns = {}
         self.deduction_rows = []  # each row's deductions, to derive the column set
 
@@ -405,7 +419,8 @@ class SummaryAccumulator:
         rows.append((SUMMARY_GROSS, row(lambda b: b['gross']), True))
 
         less_labels = []
-        for label, keys in summary_lines(deduction_columns(self.deduction_rows)):
+        for label, keys in summary_lines(deduction_columns(self.deduction_rows),
+                                         self.tax_carried_in_tds):
             rows.append((label, row(lambda b, keys=keys: sum(
                 (b['deductions'].get(k, ZERO) for k in keys), ZERO)), False))
             less_labels.append(label)
@@ -418,21 +433,25 @@ class SummaryAccumulator:
         return rows, formulas
 
 
-def summary_lines(deduction_cols):
+def summary_lines(deduction_cols, tax_carried_in_tds=False):
     """Ordered ``[(label, (column keys…))]`` of the "Less:" rows after Total Gross Salary.
 
     The same figures as the compact table's Other Deductions columns
     (:func:`compact_deduction_columns`): TDS, Mess Fooding, Loan and each other regular
     deduction at this month's amount, and Advance at this month's advance plus everything
-    carried from earlier payrolls, of every family.
+    carried from earlier payrolls, of every family. ``tax_carried_in_tds`` puts tax arrears
+    under TDS instead, as the compact columns do with the same flag.
     """
-    carried = tuple(key for key, _label, _sub in deduction_cols if key.endswith(':carried'))
+    carried = tuple(key for key, _label, _sub in deduction_cols if key.endswith(':carried')
+                    and not (tax_carried_in_tds and key == TAX_CARRIED))
     lines = []
     for key, label, sub in deduction_cols:
         if key.startswith('other:'):
             lines.append((f'Less: {label}', (key,)))
         elif key == f'{families.ADVANCE}:current':
             lines.append((f'Less: {label}', (key,) + carried))
+        elif tax_carried_in_tds and key == f'{families.TAX}:current':
+            lines.append((f'Less: {label}', (key, TAX_CARRIED)))
         elif sub == CURRENT:
             lines.append((f'Less: {label}', (key,)))
     return lines
@@ -486,13 +505,14 @@ def _sheet(row):
     return row.get('_sheet') or {}
 
 
-def sheet_columns(rows, compact=False, short_leave=False):
+def sheet_columns(rows, compact=False, short_leave=False, tax_carried_in_tds=False):
     """Every column of the employee table for ``rows`` (export row dicts), in sheet order.
 
     ``compact`` gives the layout the PDF and Excel exports print: "Emp.ID", Benefits'
     total as "Total", Other Deductions' total as "Total Adjustment", and one figure per
     deduction family (:func:`compact_deduction_columns`).
     ``short_leave`` abbreviates the leave types ("C.L"), which only the PDF does.
+    ``tax_carried_in_tds`` is :func:`compact_deduction_columns`'.
     """
     sheets = [_sheet(row) for row in rows]
     benefit_labels = benefit_columns(s.get('benefits') or {} for s in sheets)
@@ -535,7 +555,7 @@ def sheet_columns(rows, compact=False, short_leave=False):
                           lambda r: _sheet(r).get('gross_salary', ZERO), width=(42, 55),
                           formula='gross_salary'))
     if compact:
-        for key, label, value in compact_deduction_columns(deduction_cols):
+        for key, label, value in compact_deduction_columns(deduction_cols, tax_carried_in_tds):
             columns.append(Column(
                 f'ded:{key}', label,
                 lambda r, value=value: value(_sheet(r).get('deductions') or {}),

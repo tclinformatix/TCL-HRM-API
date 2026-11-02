@@ -1357,7 +1357,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             # to the run - without this the export falls back to a generated abbreviation.
             export_location_short_names = {}
             sheet_classifier = families.Classifier(company=company)
-            sheet_summary = sheet_layout.SummaryAccumulator()
+            # This export prints tax arrears under TDS, not Advance.
+            sheet_summary = sheet_layout.SummaryAccumulator(tax_carried_in_tds=True)
             s_n = 1
             for record in payroll_records:
                 # Calculate additional fields

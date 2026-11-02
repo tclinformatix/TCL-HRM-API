@@ -181,7 +181,7 @@ def build_run_summary(payroll_run):
     stored_short_names = {loc.name: loc.short_name for loc in run_locations if loc.short_name}
 
     classifier = families.Classifier(company=company)
-    sheet_summary = sheet_layout.SummaryAccumulator()
+    sheet_summary = sheet_layout.SummaryAccumulator(tax_carried_in_tds=True)
     payments = PaymentAccumulator()
     data_locations = set()
     for record in records:

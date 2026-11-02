@@ -179,6 +179,50 @@ class PayrollRunSummaryTests(APITestCase):
         self.assertEqual(self._row(due, 'Total Payment')['values'],
                          {'Site A': '0.00', 'Site B': payable['values']['Site B']})
 
+    def _carry_tax_and_advance_arrears_into_site_a(self):
+        """Site A's record collects 400 of tax arrears and 2,000 of advance arrears on top
+        of this month's 400 tax."""
+        record = PayrollRecord.objects.get(payroll_run=self.run, employee__employee_id='EMP-A')
+        record.tax_deductions = {'Monthly Tax': '400.00'}
+        record.outstanding_deductions = {
+            'Paid Outstanding Monthly Tax Deduction From Salary': 400.0,
+            'Paid Outstanding Advance Recovery': 2000.0,
+        }
+        record.save()
+        record.refresh_from_db()
+        return record
+
+    def test_the_summary_puts_tax_arrears_under_tds(self):
+        self._carry_tax_and_advance_arrears_into_site_a()
+
+        particulars = self._table(self._summary(), 'Particulars')
+
+        self.assertEqual(self._row(particulars, 'Less: TDS')['values']['Site A'], '800.00')
+        self.assertEqual(self._row(particulars, 'Less: Advance')['values']['Site A'], '2000.00')
+        # Moved between rows, not added: the payable still follows from the rows above.
+        values = {row['label']: Decimal(row['values']['Site A'])
+                  for row in particulars['rows'] if not row.get('is_text')}
+        less = sum(v for label, v in values.items()
+                   if label.startswith('Less: ') and 'Deduction' not in label)
+        self.assertEqual(values['Total Gross Salary'] - less, values['Total Salary Payable'])
+
+    def test_only_the_run_export_moves_tax_arrears(self):
+        from service_payroll.utils.utils_payroll import sheet_layout
+
+        record = self._carry_tax_and_advance_arrears_into_site_a()
+        deductions = sheet_layout.sheet_values(record)['deductions']
+        cols = sheet_layout.deduction_columns([deductions])
+
+        def compact(**flag):
+            return {label: value(deductions)
+                    for _key, label, value in sheet_layout.compact_deduction_columns(cols, **flag)}
+
+        moved = compact(tax_carried_in_tds=True)
+        self.assertEqual((moved['TDS'], moved['Advance']), (Decimal('800.00'), Decimal('2000.00')))
+        # The report engine and the pay-period summary keep every arrear under Advance.
+        kept = compact()
+        self.assertEqual((kept['TDS'], kept['Advance']), (Decimal('400.00'), Decimal('2400.00')))
+
     def test_a_run_without_records_has_no_tables(self):
         PayrollRecord.objects.filter(payroll_run=self.run).delete()
 
