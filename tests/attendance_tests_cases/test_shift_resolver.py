@@ -12,8 +12,10 @@ import datetime as dt
 from django.test import TestCase
 from django.utils import timezone
 
-from attendance.models import AttendanceSettings, WorkShift
+from attendance.models import AttendanceSettings, LocationAttendanceSettings, WorkShift
 from attendance.shift_resolver import (
+    build_window,
+    owning_dates_for,
     ownership_window,
     resolve_window,
     resolve_windows,
@@ -210,11 +212,14 @@ class OwnershipWindowTest(ShiftResolverTestBase):
         owners = self._owner_of(self._at(self.date + dt.timedelta(days=1), 6, 0))
         self.assertEqual(owners, [self.date])
 
-    def test_a_punch_well_after_the_shift_is_not_claimed_by_it(self):
-        # 14:00 the following day is neither this night shift nor its successor's
-        # window, so nothing owns it.
-        owners = self._owner_of(self._at(self.date + dt.timedelta(days=1), 14, 0))
-        self.assertNotIn(self.date, owners)
+    def test_a_punch_well_after_the_shift_goes_to_the_next_shift(self):
+        # The 00:00 day start falls inside the night shift, so the handover moves to the
+        # middle of the 06:00-22:00 gap: 14:00 is the next night's, not this one's.
+        self.assertEqual(self._owner_of(self._at(self.date + dt.timedelta(days=1), 13, 59)), [self.date])
+        self.assertEqual(
+            self._owner_of(self._at(self.date + dt.timedelta(days=1), 14, 0)),
+            [self.date + dt.timedelta(days=1)],
+        )
 
     def test_an_early_arrival_still_belongs_to_its_own_shift(self):
         owners = self._owner_of(self._at(self.date, 21, 0))
@@ -260,8 +265,105 @@ class BulkResolutionTest(ShiftResolverTestBase):
 
         dates = [self.date + dt.timedelta(days=i) for i in range(30)]
 
-        with self.assertNumQueries(1):
+        # Schedules, plus the location punch-window overrides.
+        with self.assertNumQueries(2):
             windows = resolve_windows(employees, dates, company=self.company)
 
         self.assertEqual(len(windows), 10 * 30)
         self.assertTrue(all(w.source == 'assigned' for w in windows.values()))
+
+
+class PunchPolicyTest(ShiftResolverTestBase):
+    """
+    Which punches a day owns, from the attendance settings rather than a hardcoded
+    three hours either side of the shift. With nothing configured a punch at any hour
+    belongs to exactly one day.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.days = [self.date + dt.timedelta(days=i) for i in range(-1, 3)]
+
+    def _windows(self):
+        self.employee.refresh_from_db()
+        self.company.refresh_from_db()
+        return resolve_windows([self.employee], self.days, company=self.company)
+
+    def _at(self, day, hour, minute=0):
+        return timezone.make_aware(dt.datetime.combine(day, dt.time(hour, minute)), timezone.get_current_timezone())
+
+    def _owners(self, windows, moment):
+        return [w.date for w in owning_dates_for(moment, windows.values())]
+
+    def test_a_just_after_midnight_punch_belongs_to_its_calendar_day(self):
+        """TCL10032: 00:03 against a 10:00-18:00 shift used to belong to no day at all."""
+        self._schedule(self._shift(dt.time(10, 0), dt.time(18, 0)))
+        windows = self._windows()
+
+        self.assertEqual(self._owners(windows, self._at(self.date, 0, 3)), [self.date])
+
+    def test_a_punch_far_before_the_shift_still_counts(self):
+        """TCL18005: 07:29 against a 20:00-21:00 shift was dropped, and the day marked absent."""
+        self._schedule(self._shift(dt.time(20, 0), dt.time(21, 0)))
+        windows = self._windows()
+
+        self.assertEqual(self._owners(windows, self._at(self.date, 7, 29)), [self.date])
+
+    def test_unlimited_windows_leave_no_gap_and_no_overlap(self):
+        self._schedule(self._shift(dt.time(10, 0), dt.time(18, 0)))
+        windows = self._windows()
+
+        cursor = self._at(self.date, 0, 0)
+        while cursor < self._at(self.date + dt.timedelta(days=2), 0, 0):
+            self.assertEqual(len(self._owners(windows, cursor)), 1, cursor)
+            cursor += dt.timedelta(minutes=10)
+
+    def test_a_later_day_start_moves_early_punches_to_the_previous_day(self):
+        settings_obj = self.company.attendance_settings
+        settings_obj.day_start_time = dt.time(6, 0)
+        settings_obj.save()
+        self._schedule(self._shift(dt.time(10, 0), dt.time(18, 0)))
+        windows = self._windows()
+
+        self.assertEqual(self._owners(windows, self._at(self.date, 5, 0)), [self.date - dt.timedelta(days=1)])
+        self.assertEqual(self._owners(windows, self._at(self.date, 6, 0)), [self.date])
+
+    def test_company_limits_clamp_the_window(self):
+        settings_obj = self.company.attendance_settings
+        settings_obj.punch_before_shift_minutes = 60
+        settings_obj.punch_after_shift_minutes = 120
+        settings_obj.save()
+        self._schedule(self._shift(dt.time(10, 0), dt.time(18, 0)))
+        lower, upper = ownership_window(self._windows()[(self.employee.pk, self.date)])
+
+        self.assertEqual(lower, self._at(self.date, 9, 0))
+        self.assertEqual(upper, self._at(self.date, 20, 0))
+
+    def test_a_location_override_beats_the_company_default(self):
+        settings_obj = self.company.attendance_settings
+        settings_obj.punch_before_shift_minutes = 60
+        settings_obj.save()
+        LocationAttendanceSettings.objects.create(
+            company=self.company, location=self.location,
+            punch_before_shift_minutes=None, punch_after_shift_minutes=30,
+        )
+        self._schedule(self._shift(dt.time(10, 0), dt.time(18, 0)))
+        lower, upper = ownership_window(self._windows()[(self.employee.pk, self.date)])
+
+        # NULL in the override means any time for this location, not "use the company's".
+        self.assertEqual(lower, self._at(self.date, 0, 0))
+        self.assertEqual(upper, self._at(self.date, 18, 30))
+
+    def test_a_24_hour_shift_still_owns_exactly_its_day(self):
+        self._schedule(self._shift(dt.time(9, 0), dt.time(9, 0)))
+        window = self._windows()[(self.employee.pk, self.date)]
+
+        self.assertEqual(ownership_window(window), (window.start_dt, window.end_dt))
+
+    def test_a_bare_window_assumes_the_same_shift_either_side(self):
+        self._schedule(self._shift(dt.time(10, 0), dt.time(18, 0)))
+        resolved = self._windows()[(self.employee.pk, self.date)]
+        bare = build_window(self.employee.pk, self.date, resolved.workshift, timezone.get_current_timezone())
+
+        self.assertEqual(ownership_window(bare), ownership_window(resolved))
+

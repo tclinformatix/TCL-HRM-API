@@ -272,11 +272,16 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
             # The shift has not started (a future day, or later today): nobody is absent yet.
             continue
 
-        if not punches and not mark_absent:
+        moved_away = record is not None and bool(record.source_punch_count)
+        if not punches and not mark_absent and not moved_away:
             # ``mark_absent=False`` means "only rewrite days we can actually see punches
             # for". The `record is not None` clause that used to be here inverted that
             # for days with no record yet: a repair pass over history would *create* an
             # absent row for every un-ingested employee-day it touched.
+            #
+            # A record built from punches that no longer land on this day is the
+            # exception: its punches are on disk, a punch-window change filed them under
+            # another day, and keeping it would count the same punches twice.
             continue
 
         location = employee.employee_working_location

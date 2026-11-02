@@ -278,6 +278,10 @@ class AttendanceRecordUtil:
                 # 'default' means no work schedule was found and a generic shift was
                 # assumed - worth saying out loud rather than presenting as fact.
                 'source': window.source,
+                # The punch times this day accepts, so a punch missing from the list
+                # can be explained by the punch-window settings.
+                'punch_window_start': lower.astimezone(tz).strftime('%d %b %Y %I:%M %p'),
+                'punch_window_end': upper.astimezone(tz).strftime('%d %b %Y %I:%M %p'),
             },
         }
 

@@ -1,7 +1,7 @@
 # signals.py
 from django.db.models.signals import post_save, post_delete, m2m_changed, pre_save
 from django.dispatch import receiver
-from .models import AttendanceSettings, WorkShift
+from .models import AttendanceSettings, LocationAttendanceSettings, WorkShift
 from business_company.models import Holiday
 from celery.utils.log import get_task_logger
 from .celery_beat import update_company_attendance_schedule, disable_company_attendance_schedule,update_company_auto_lock_schedule,disable_company_auto_lock_schedule
@@ -170,6 +170,7 @@ def workshift_invalidates_attendance(sender, instance, created, **kwargs):
 #: saving them used to requeue 62 days of every employee.
 _CALCULATION_SETTINGS = (
     'standard_work_hours', 'overtime_enabled', 'strict_attendance', 'time_zone', 'working_days',
+    'punch_before_shift_minutes', 'punch_after_shift_minutes', 'day_start_time',
 )
 
 
@@ -206,6 +207,17 @@ def attendance_settings_invalidate_attendance(sender, instance, created, **kwarg
     _enqueue_window_for(
         EmployeeBasicInformation.objects.filter(employee_company=instance.company),
         reason='attendance-settings-changed',
+    )
+
+
+@receiver([post_save, post_delete], sender=LocationAttendanceSettings)
+def location_attendance_settings_invalidate_attendance(sender, instance, **kwargs):
+    """A location's punch window decides which day owns each punch, so rebuild its people."""
+    from employee.models import EmployeeBasicInformation
+
+    _enqueue_window_for(
+        EmployeeBasicInformation.objects.filter(employee_working_location_id=instance.location_id),
+        reason='location-attendance-settings-changed',
     )
 
 
