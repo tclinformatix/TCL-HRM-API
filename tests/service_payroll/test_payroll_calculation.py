@@ -442,6 +442,39 @@ class PendingArrearsTests(PayrollEngineTestCase):
         self.assertEqual(arrears.total_outstanding, Decimal('4000.00'))
         self.assertEqual(arrears.payment_history, [])
 
+    def test_a_later_months_proposal_does_not_hide_the_debt_from_an_earlier_month(self):
+        """September was calculated first; recalculating August must still see all of July."""
+        self._arrears(self.employee_a)
+        january = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a], 'Jan')
+        february = self._payroll_run(self.period_feb, [self.location_a], [self.employee_a], 'Feb')
+        self._consume(february, '1500.00')
+
+        owed = outstanding_recovery.arrears_owed(
+            OutstandingDeductions, self.employee_a, self.company, self.period_jan,
+        )
+        result = self._consume(january, '10000.00')
+
+        self.assertEqual(owed, {'Outstanding Mess Fooding': 4000.0})
+        self.assertEqual(result['total_deductions'], Decimal('4000.00'))
+
+    def test_carried_tax_is_collected_before_carried_advance(self):
+        """jsonb sorts keys by length, which used to put the advance first by accident."""
+        arrears = self._arrears(self.employee_a)
+        arrears.outstanding = {'Outstanding Advance Recovery': 9333.0,
+                               'Outstanding Monthly Tax Deduction From Salary': 400.0}
+        arrears.outstanding_families = {'Outstanding Advance Recovery': 'ADVANCE',
+                                        'Outstanding Monthly Tax Deduction From Salary': 'TAX'}
+        arrears.total_outstanding = Decimal('9733.00')
+        arrears.save()
+        run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+        self._consume(run, '400.00')
+
+        arrears.refresh_from_db()
+        [entry] = arrears.payment_history
+        self.assertEqual(entry['key'], 'Outstanding Monthly Tax Deduction From Salary')
+        self.assertEqual(entry['amount_paid'], 400.0)
+
     def test_a_cancelled_runs_proposal_is_ignored(self):
         self._arrears(self.employee_a)
         january = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a], 'Jan')

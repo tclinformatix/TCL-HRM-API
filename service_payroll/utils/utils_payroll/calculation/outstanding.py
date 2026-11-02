@@ -56,6 +56,14 @@ ARREARS_OWED_PREFIX = 'Owed: '
 #: History-entry flag: a calculation collected this, approval has not settled it yet.
 PENDING = 'pending'
 
+#: ``{family: rank}`` — the client's serial, as the v2 plan collects arrears. Used to order
+#: the keys within one row for every policy version.
+_COLLECTION_RANK = {
+    family: rank for rank, family in enumerate(
+        family for family, kind in waterfall.STAGE_PLANS[2] if kind == waterfall.CARRIED
+    )
+}
+
 
 def _as_decimal(value):
     try:
@@ -168,14 +176,23 @@ def _take_allocations(sources, key, allocations_paid):
                 break
 
 
-def _take_off_pending(rows):
-    """``rows`` with every live run's pending payments taken off — in memory only.
+def _take_off_pending(rows, pay_period):
+    """``rows`` with earlier periods' pending payments taken off — in memory only.
 
     The stored figures hold only what approved runs have collected. A run deciding what it
-    may collect has to see the debt as it will stand once the other calculated runs are
+    may collect has to see the debt as it will stand once the earlier calculated runs are
     approved too, or two unapproved months would each collect the same arrear. So each
     row's ``outstanding``, ``outstanding_sources`` and ``total_outstanding`` are replaced
     with copies less those payments.
+
+    **Only runs for ``pay_period`` or an earlier one.** ``pay_period`` itself counts so a
+    reader after the calculation (the recovery preview) sees this run's own proposal; one
+    employee cannot be in two live runs of one period. An older month has first
+    claim on the debt. A later month's proposal is not: recalculating August must see what
+    July still owes, not what is left after a September run that was calculated against
+    August's old figures — that hid July's 400 of carried TDS from August entirely. The
+    later run is the stale one, and recalculating it picks up the earlier month's new
+    proposal.
 
     **Never save one of these rows whole** — that would write the pending payments into
     the stored balance, the very thing this exists to stop. :meth:`ArrearsLedger.flush`
@@ -192,8 +209,9 @@ def _take_off_pending(rows):
                if _is_pending(entry)}
     if not run_ids:
         return rows
-    live_runs = set(PayrollRun.objects.filter(pk__in=run_ids)
-                    .exclude(status='CANCELLED').values_list('pk', flat=True))
+    live_runs = set(PayrollRun.objects.filter(
+        pk__in=run_ids, pay_period__start_date__lte=pay_period.start_date,
+    ).exclude(status='CANCELLED').values_list('pk', flat=True))
 
     for row in rows:
         pending = [entry for entry in (row.payment_history or [])
@@ -215,8 +233,10 @@ def _take_off_pending(rows):
 
 
 def collectable_rows(model, employee, company, pay_period):
-    """:func:`arrears_rows`, evaluated, with other runs' pending payments taken off."""
-    return _take_off_pending(list(arrears_rows(model, employee, company, pay_period)))
+    """:func:`arrears_rows`, evaluated, with earlier runs' pending payments taken off."""
+    return _take_off_pending(
+        list(arrears_rows(model, employee, company, pay_period)), pay_period,
+    )
 
 
 def arrears_owed(model, employee, company, pay_period):
@@ -401,8 +421,9 @@ class ArrearsLedger:
         sheet's live recalculation needs to reproduce the waterfall."""
         owed = []
         for row in self.rows:
-            for key, amount in (row.outstanding or {}).items():
-                amount = _as_decimal(amount)
+            outstanding = row.outstanding or {}
+            for key in self._in_collection_order(row, outstanding):
+                amount = _as_decimal(outstanding[key])
                 if amount <= Decimal('0.00'):
                     continue
                 owed.append({
@@ -416,6 +437,20 @@ class ArrearsLedger:
     def family_of(self, row, key):
         return self.classifier.for_arrears_key(
             key, row.outstanding_families, row.outstanding_sources,
+        )
+
+    def _in_collection_order(self, row, outstanding):
+        """One row's keys by family priority, so carried TDS is paid before carried advance.
+
+        The stored order is not a choice anyone made: ``outstanding`` is jsonb, which keeps
+        keys sorted by length, so "Outstanding Advance Recovery" always came before
+        "Outstanding Monthly Tax Deduction From Salary" and a v1 run with 400 left paid
+        the advance instead of the tax. Rows still go oldest debt first; this only orders
+        keys within one row. Ties keep the stored order (``sorted`` is stable).
+        """
+        return sorted(
+            outstanding.keys(),
+            key=lambda key: _COLLECTION_RANK.get(self.family_of(row, key), len(_COLLECTION_RANK)),
         )
 
     def consume(self, state, line_item_type, families=None, latch=False):
@@ -441,7 +476,7 @@ class ArrearsLedger:
             outstanding = row.outstanding or {}
             sources = row.outstanding_sources or {}
 
-            for key in list(outstanding.keys()):
+            for key in self._in_collection_order(row, outstanding):
                 if exhausted:
                     break
                 old_amount = _as_decimal(outstanding[key])
