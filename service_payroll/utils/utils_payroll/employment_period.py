@@ -4,12 +4,16 @@ An employee belongs in a payroll run when they were employed for at least one
 day inside the pay period:
 
     employee_joining_date <= pay_period.end_date
-    AND (exit_date IS NULL OR exit_date >= pay_period.start_date)
+    AND (exit_date IS NULL OR exit_date > pay_period.start_date)
 
-The exit date is the earliest non-null of the three exit fields, and it is the
-employee's LAST PAID DAY (inclusive) - matching employee/tasks.py, which sets
-employee_termination_date = termination.last_working_day.
+The exit date is the earliest non-null of the four exit fields, and it is the
+FIRST DAY THE EMPLOYEE IS NO LONGER EMPLOYED (exclusive): whichever exit it is -
+resigned, terminated, retired or inactive - the last working (and paid) day is
+the day before it. employee/tasks.py stores last_working_day + 1 for exactly
+this reason.
 """
+
+from datetime import timedelta
 
 from django.db.models import Q
 from django.db.models.functions import Least
@@ -42,7 +46,7 @@ def employment_overlap_filter(pay_period):
         & Q(employee_joining_date__lte=pay_period.end_date)
         & (
             Q(exit_date__isnull=True)
-            | Q(exit_date__gte=pay_period.start_date)
+            | Q(exit_date__gt=pay_period.start_date)
         )
     )
 
@@ -54,6 +58,12 @@ def get_exit_date(employee):
     return min(dates) if dates else None
 
 
+def get_last_working_day(employee):
+    """The last day the employee was employed - the day before the exit date - or None."""
+    exit_date = get_exit_date(employee)
+    return exit_date - timedelta(days=1) if exit_date else None
+
+
 def is_employed_during(employee, pay_period):
     """Python-side equivalent of `employment_overlap_filter`."""
     if not employee.employee_joining_date:
@@ -61,7 +71,7 @@ def is_employed_during(employee, pay_period):
     if employee.employee_joining_date > pay_period.end_date:
         return False
     exit_date = get_exit_date(employee)
-    return exit_date is None or exit_date >= pay_period.start_date
+    return exit_date is None or exit_date > pay_period.start_date
 
 
 def get_paid_window(employee, pay_period):
@@ -76,9 +86,9 @@ def get_paid_window(employee, pay_period):
     if employee.employee_joining_date and employee.employee_joining_date > start:
         start = employee.employee_joining_date
 
-    exit_date = get_exit_date(employee)
-    if exit_date and exit_date < end:
-        end = exit_date
+    last_working_day = get_last_working_day(employee)
+    if last_working_day and last_working_day < end:
+        end = last_working_day
 
     return start, end
 

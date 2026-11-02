@@ -124,6 +124,17 @@ class DayShiftRecomputeTest(EngineTestBase):
         record = AttendanceRecord.objects.get(employee=self.employee, date=self.date)
         self.assertEqual(record.status, AttendanceStatus.ABSENT)
 
+    def test_the_exit_date_is_not_recorded_but_the_day_before_is(self):
+        # An exit date is the first day gone: no absence is written for it.
+        self.employee.employee_resigned_date = self.date
+        self.employee.save(update_fields=['employee_resigned_date'])
+        day_before = self.date - dt.timedelta(days=1)
+
+        recompute_days(self.company, [(self.employee.pk, day_before), (self.employee.pk, self.date)])
+
+        self.assertTrue(AttendanceRecord.objects.filter(employee=self.employee, date=day_before).exists())
+        self.assertFalse(AttendanceRecord.objects.filter(employee=self.employee, date=self.date).exists())
+
     def test_recompute_is_idempotent_and_the_second_run_writes_nothing(self):
         self._punch(self.employee, self._at(self.date, 9, 0), PunchState.CHECK_IN)
         self._punch(self.employee, self._at(self.date, 18, 0), PunchState.CHECK_OUT)

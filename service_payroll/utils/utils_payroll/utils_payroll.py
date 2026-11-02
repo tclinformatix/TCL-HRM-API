@@ -269,7 +269,9 @@ class PayrollUtils(AuditLogMixin):
             return f'Joined {_on(employee.employee_joining_date)}, after this pay period ended'
 
         exit_date = get_exit_date(employee)
-        if exit_date and exit_date < pay_period.start_date:
+        # The exit date is the first day gone, so leaving on the start date means
+        # not a single day of this period was worked.
+        if exit_date and exit_date <= pay_period.start_date:
             return f'Left {_on(exit_date)}, before this pay period began'
 
         status = employee.employee_status
@@ -3690,7 +3692,7 @@ class PayrollUtils(AuditLogMixin):
         total_days_in_the_month = (pay_period.end_date - pay_period.start_date).days + 1
 
         # The paid window is the employment period clamped to the pay period.
-        # Both bounds inclusive; the exit date is the employee's last paid day.
+        # Both bounds inclusive; the last paid day is the day before the exit date.
         paid_start, paid_end = get_paid_window(employee, pay_period)
 
         if paid_start > paid_end:

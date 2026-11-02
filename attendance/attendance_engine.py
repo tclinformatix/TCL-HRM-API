@@ -128,9 +128,9 @@ def employees_in_scope(company, start: dt.date, end: dt.date, location=None):
     """
     Employees who were actually employed at some point in ``[start, end]``.
 
-    Same rule the old sync used - joined on or before the date, and not terminated,
-    resigned, retired or made inactive before it - expressed once instead of being
-    rebuilt per date.
+    Joined on or before the date, and not terminated, resigned, retired or made
+    inactive on or before it - expressed once instead of being rebuilt per date. An
+    exit date is the first day gone; the last working day is the day before it.
     """
     queryset = EmployeeBasicInformation.objects.filter(
         employee_company=company,
@@ -149,7 +149,7 @@ def employees_in_scope(company, start: dt.date, end: dt.date, location=None):
             'employee_inactive_date',
         )
     ).filter(
-        Q(employment_end_date__isnull=True) | Q(employment_end_date__gte=start)
+        Q(employment_end_date__isnull=True) | Q(employment_end_date__gt=start)
     )
 
 
@@ -157,7 +157,7 @@ def _employed_on(employee, date: dt.date) -> bool:
     if employee.employee_joining_date and employee.employee_joining_date > date:
         return False
     end = getattr(employee, 'employment_end_date', None)
-    return end is None or end >= date
+    return end is None or end > date
 
 
 # ---------------------------------------------------------------------------

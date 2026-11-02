@@ -4839,7 +4839,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
     
     def filter_employee_for_month(self,start_date,end_date,employee_queryset):
         """
-        Employees still employed at any point from ``start_date`` onwards.
+        Employees still employed at any point from ``start_date`` onwards. An exit date
+        is the first day gone, so leaving on ``start_date`` itself means not employed.
 
         Expressed in SQL rather than by pulling the whole employee table into Python
         and filtering it there. ``employee_inactive_date`` is included here but not in
@@ -4847,19 +4848,19 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
         interchangeable - this keeps its own condition.
         """
         return employee_queryset.filter(
-            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gte=start_date),
-            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gte=start_date),
-            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=start_date),
-            Q(employee_inactive_date__isnull=True) | Q(employee_inactive_date__gte=start_date),
+            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gt=start_date),
+            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gt=start_date),
+            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gt=start_date),
+            Q(employee_inactive_date__isnull=True) | Q(employee_inactive_date__gt=start_date),
         )
     
     def filter_employee_for_daily(self, target_date, employee_queryset):
         """Employees still employed on ``target_date``. SQL, not a Python scan."""
         return employee_queryset.filter(
-            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gte=target_date),
-            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gte=target_date),
-            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=target_date),
-            Q(employee_inactive_date__isnull=True) | Q(employee_inactive_date__gte=target_date),
+            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gt=target_date),
+            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gt=target_date),
+            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gt=target_date),
+            Q(employee_inactive_date__isnull=True) | Q(employee_inactive_date__gt=target_date),
         )
     
     def export_company_custom_range_excel(self):
@@ -5116,7 +5117,10 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                         employee.employee_resigned_date,
                     ] if d
                 ]
-                effective_end = min(end_date, min(leave_dates)) if leave_dates else end_date
+                # An exit date is the first day gone, so the last day shown is the day before.
+                effective_end = (
+                    min(end_date, min(leave_dates) - timedelta(days=1)) if leave_dates else end_date
+                )
 
                 current_date = effective_start
                 while current_date <= effective_end:
@@ -5514,9 +5518,9 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
 
     def filter_employee_for_date_range(self, start_date, end_date, employee_queryset):
         return employee_queryset.filter(
-            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gte=start_date),
-            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gte=start_date),
-            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gte=start_date),
+            Q(employee_termination_date__isnull=True) | Q(employee_termination_date__gt=start_date),
+            Q(employee_retired_date__isnull=True) | Q(employee_retired_date__gt=start_date),
+            Q(employee_resigned_date__isnull=True) | Q(employee_resigned_date__gt=start_date),
         )
     
     def prefetch_pending_markers(self, records):

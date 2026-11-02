@@ -57,7 +57,6 @@ class AuthSetupMixin:
         # Create designation
         self.designation = Designation.objects.create(
             company=self.company,
-            department=self.department,
             title="Test Designation"
         )
         
