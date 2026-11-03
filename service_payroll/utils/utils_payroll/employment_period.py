@@ -14,6 +14,7 @@ this reason.
 """
 
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db.models import Q
 from django.db.models.functions import Least
@@ -100,10 +101,17 @@ def get_salary_structure_for_period(employee, pay_period):
     an assignment when an employee exits, and a hard is_active filter would then
     drop exactly the mid-period leavers this module exists to include.
     `is_active` is kept as an ordering preference instead.
+
+    An employee has a single assignment row, and applying an increment or appraisal
+    overwrites it in place - salary and `effective_from` both move to the new values.
+    A run for an earlier period that is calculated after that (October calculated on
+    3 November, the day an increment lands) would find no row covering the period, or
+    worse the new salary. The salary of that period survives on the first
+    SalaryChangeHistory after it, so the assignment is rebuilt from there instead.
     """
     from service_payroll.models import EmployeeSalaryStructure
 
-    return (
+    assignment = (
         EmployeeSalaryStructure.objects
         .filter(
             employee=employee,
@@ -115,6 +123,66 @@ def get_salary_structure_for_period(employee, pay_period):
         )
         .order_by('-is_active', '-effective_from')
         .first()
+    )
+    return assignment or _salary_structure_from_history(employee, pay_period)
+
+
+def _salary_structure_from_history(employee, pay_period):
+    """The assignment as it stood during `pay_period`, rebuilt from salary history, or None.
+
+    The first change effective after the period holds, as its `current_*` side, what
+    the employee was paid during it. Returned unsaved: callers only read the salary
+    off it, and saving it would trip the one-assignment-per-employee rule.
+    """
+    from salary_appraisal.models import SalaryChangeHistory
+    from service_payroll.models import EmployeeSalaryStructure
+    from service_payroll.utils.utils_workhours import get_working_hours_per_month
+
+    assignment = (
+        EmployeeSalaryStructure.objects
+        .select_related('salary_structure')
+        .filter(employee=employee)
+        .order_by('-is_active', '-effective_from')
+        .first()
+    )
+    if assignment is None:
+        return None
+
+    history = (
+        SalaryChangeHistory.objects
+        .select_related('current_salary_structure')
+        .filter(employee=employee, effective_from__gt=pay_period.end_date)
+        .order_by('effective_from', 'created_at')
+        .first()
+    )
+    if history is None or not history.current_salary:
+        return None
+
+    previous_change = (
+        SalaryChangeHistory.objects
+        .filter(employee=employee, effective_from__lte=pay_period.end_date)
+        .order_by('-effective_from', '-created_at')
+        .first()
+    )
+
+    structure = history.current_salary_structure or assignment.salary_structure
+    custom_base_salary, custom_hourly_rate = history.current_salary, None
+    if structure and not structure.base_salary and structure.hourly_rate:
+        # `current_salary` was recorded as `salary_amount`: rate x the month's hours.
+        hours = get_working_hours_per_month(employee.employee_company)
+        if hours:
+            custom_base_salary = None
+            custom_hourly_rate = (history.current_salary / hours).quantize(Decimal('0.01'))
+
+    return EmployeeSalaryStructure(
+        employee=employee,
+        salary_structure=structure,
+        custom_base_salary=custom_base_salary,
+        custom_hourly_rate=custom_hourly_rate,
+        effective_from=previous_change.effective_from if previous_change else pay_period.start_date,
+        effective_to=history.effective_from - timedelta(days=1),
+        is_active=False,
+        remarks=f"Rebuilt from salary change history #{history.pk}",
     )
 
 
