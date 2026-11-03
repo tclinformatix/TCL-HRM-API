@@ -52,6 +52,37 @@ class HeaderTableTotalsTest(MessFoodingTestBase):
             ('0.00', '0.00', '0.00', '0.00'),
         )
 
+    def test_a_pay_period_carries_grand_totals_across_every_page(self):
+        self.credit(self.header, '1000')
+        self.debit(self.header, self.cook, '300')
+        self.credit(self.annex_header, '200')
+        self.debit(self.annex_header, self.clerk, '50')
+        run = PayrollRun.objects.create(
+            company=self.alpha, pay_period=self.period, run_name='July', status='APPROVED',
+        )
+        MessFoodingPayrollCollection.objects.create(
+            mess_fooding_header=self.header, payroll_run=run,
+            amount=Decimal('250'), debited_amount=Decimal('300'), employee_count=1,
+        )
+
+        response = self.api(self.root).get(f'{HEADERS}list/', {
+            'company_id': self.alpha.pk, 'pay_period_id': self.period.pk, 'page_size': 1,
+        })
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(response.data['results']), 1)
+        self.assertEqual(response.data['totals'], {
+            'total_disbursed': '1200.00',
+            'total_collectable': '350.00',
+            'total_collected': '250.00',
+            'net_balance': '850.00',
+        })
+
+    def test_no_grand_totals_without_a_pay_period(self):
+        response = self.api(self.root).get(f'{HEADERS}list/', {'company_id': self.alpha.pk})
+
+        self.assertNotIn('totals', response.data)
+
     def test_more_rows_do_not_mean_more_queries(self):
         client = self.api(self.root)
         list_url = f'{HEADERS}list/'
