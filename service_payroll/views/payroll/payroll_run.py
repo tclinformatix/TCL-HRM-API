@@ -130,6 +130,15 @@ def requested_location_ids(query_params):
     return location_ids
 
 
+def requested_employee_ids(query_params, key):
+    """Employee ids (the business ``employee_id``, not the pk) from a repeatable,
+    comma-separated ``key``; empty means the parameter was not sent."""
+    employee_ids = []
+    for val in query_params.getlist(key):
+        employee_ids += [part.strip() for part in str(val or '').split(',') if part.strip()]
+    return employee_ids
+
+
 class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
     """
     ViewSet for managing payroll runs with full CRUD operations and audit logging.
@@ -1167,6 +1176,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         - locations: Comma-separated location IDs (optional)
         - payroll_run: Payroll run ID (optional)
         - employee_id: Employee ID (optional)
+        - employee_ids: Comma-separated employee IDs to include (optional)
+        - exclude_employee_ids: Comma-separated employee IDs to leave out (optional).
+          The export modal sends whichever of the two lists is shorter, to keep the URL short.
         - start_date: Start date for filtering (YYYY-MM-DD)
         - end_date: End date for filtering (YYYY-MM-DD)
         """
@@ -1178,6 +1190,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             employee_id = request.query_params.get('employee_id')
+            employee_ids = requested_employee_ids(request.query_params, 'employee_ids')
+            exclude_employee_ids = requested_employee_ids(request.query_params, 'exclude_employee_ids')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             system_generated = request.query_params.get('system_generated',False)
@@ -1200,6 +1214,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'export_format': export_format,
                     'company_id': company_id,
                     'location_ids': location_ids,
+                    'employee_ids': employee_ids,
+                    'exclude_employee_ids': exclude_employee_ids,
                     'payroll_run_id': payroll_run_id,
                     'start_date': start_date,
                     'end_date': end_date,
@@ -1285,6 +1301,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         {"error": "Employee not found"},
                         status=status.HTTP_404_NOT_FOUND
                     )
+
+            # Narrow to the employees picked in the export modal
+            if employee_ids:
+                query &= Q(employee__employee_id__in=employee_ids)
+            if exclude_employee_ids:
+                query &= ~Q(employee__employee_id__in=exclude_employee_ids)
 
             # Filter by date range if provided
             if start_date:
