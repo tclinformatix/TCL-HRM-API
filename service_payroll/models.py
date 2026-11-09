@@ -1793,6 +1793,9 @@ class SalaryAdvance(models.Model):
     # Matches EmployeeLoan.purpose so both modules report purpose the same way.
     purpose = models.CharField(max_length=30, blank=True, choices=BORROWING_PURPOSE_CHOICES)
     remarks = models.TextField(blank=True)
+    #: ``[{run, key, source}]``: arrears HR left out of this advance's limit check. Payroll
+    #: is unaffected. See ``utils_salary_advance/outstanding_skips.py``.
+    skipped_outstandings = models.JSONField(default=list, blank=True)
 
     created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_created_by')
     updated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_updated_by')

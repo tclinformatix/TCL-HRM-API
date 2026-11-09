@@ -56,6 +56,9 @@ ARREARS_OWED_PREFIX = 'Owed: '
 #: History-entry flag: a calculation collected this, approval has not settled it yet.
 PENDING = 'pending'
 
+#: The part of a key with no advance or loan behind it: all of a tax or mess fooding arrear.
+UNATTRIBUTED = ''
+
 #: ``{family: rank}`` — the client's serial, as the v2 plan collects arrears. Used to order
 #: the keys within one row for every policy version.
 _COLLECTION_RANK = {
@@ -142,7 +145,35 @@ def arrears_rows(model, employee, company, pay_period):
         payroll_run__pay_period__end_date__lt=pay_period.start_date,
     ).exclude(
         payroll_run__status='CANCELLED',
-    ).order_by('payroll_run__pay_period__start_date', 'created_at', 'pk')
+    ).select_related('payroll_run__pay_period').order_by(
+        'payroll_run__pay_period__start_date', 'created_at', 'pk',
+    )
+
+
+def source_token(allocation):
+    """Names the advance or loan behind one allocation: ``'ADVANCE:59'``."""
+    return f"{allocation.get('source_type')}:{allocation.get('source_id')}"
+
+
+def key_items(row, key):
+    """``{source: Decimal}``: the separate debts one arrears key holds on one row.
+
+    Two advances short-paid in one period share the "Outstanding Advance Recovery" key, each
+    with its own allocation. Sums to what the key holds: allocations are clamped to it, and
+    anything beyond them is the :data:`UNATTRIBUTED` part.
+    """
+    left = max(_as_decimal((row.outstanding or {}).get(key, 0)), Decimal('0.00'))
+    items = {}
+    for allocation in (row.outstanding_sources or {}).get(key) or []:
+        amount = min(_as_decimal(allocation.get('amount')), left)
+        if amount <= Decimal('0.00'):
+            continue
+        token = source_token(allocation)
+        items[token] = items.get(token, Decimal('0.00')) + amount
+        left -= amount
+    if left > Decimal('0.00'):
+        items[UNATTRIBUTED] = left
+    return items
 
 
 def _is_pending(entry):
@@ -393,6 +424,8 @@ class ArrearsLedger:
     """
 
     def __init__(self, model, employee, payroll_run, classifier=None):
+        from service_payroll.utils.utils_salary_advance.outstanding_skips import projection_skips
+
         from . import families
 
         self.model = model
@@ -403,6 +436,8 @@ class ArrearsLedger:
         )
         self.classifier = classifier or families.Classifier(company=payroll_run.company)
         self._changed = {}
+        # Only ever non-empty inside an advance-limit projection. A real run sees none.
+        self._skips = projection_skips(employee, payroll_run.pay_period)
 
     def owed(self):
         """``{key: float}`` owed at the start of the period. Call before consuming."""
@@ -433,6 +468,33 @@ class ArrearsLedger:
                     'payroll_run_id': row.payroll_run_id,
                 })
         return owed
+
+    def owed_items(self):
+        """Every separate debt owed at the start of the period, in collection order: what
+        HR chooses from when skipping. Call before consuming."""
+        items = []
+        for row in self.rows:
+            outstanding = row.outstanding or {}
+            for key in self._in_collection_order(row, outstanding):
+                for source, amount in key_items(row, key).items():
+                    items.append({
+                        'run': row.payroll_run_id,
+                        'key': key,
+                        'source': source,
+                        'family': self.family_of(row, key),
+                        'amount': amount,
+                        'period_name': row.payroll_run.pay_period.period_name,
+                    })
+        return items
+
+    def _held_out(self, row, key):
+        """``(amount, sources)`` of this key the projection is leaving out."""
+        if not self._skips:
+            return Decimal('0.00'), frozenset()
+        items = key_items(row, key)
+        sources = frozenset(source for source in items
+                            if (row.payroll_run_id, key, source) in self._skips)
+        return sum((items[source] for source in sources), Decimal('0.00')), sources
 
     def family_of(self, row, key):
         return self.classifier.for_arrears_key(
@@ -486,11 +548,16 @@ class ArrearsLedger:
                 if families is not None and family not in families:
                     continue
 
-                amount_paid = min(old_amount, state.net_salary)
+                held_out, skipped_sources = self._held_out(row, key)
+                collectable = old_amount - held_out
+                if collectable <= Decimal('0.00'):
+                    continue
+
+                amount_paid = min(collectable, state.net_salary)
                 if amount_paid <= Decimal('0.00'):
                     exhausted = True
                     break
-                if amount_paid < old_amount:
+                if amount_paid < collectable:
                     exhausted = True
                     if latch:
                         state.carry_forward = True
@@ -511,7 +578,8 @@ class ArrearsLedger:
                 #
                 # The items share one description, so they still add up into a single
                 # "Paid Outstanding ..." column on the record.
-                allocations_paid = _draw_down_allocations(sources, key, amount_paid)
+                allocations_paid = _draw_down_allocations(sources, key, amount_paid,
+                                                          skip=skipped_sources)
                 remaining = old_amount - amount_paid
                 if allocations_paid:
                     for allocation in allocations_paid:
@@ -574,13 +642,14 @@ class ArrearsLedger:
         self._changed = {}
 
 
-def _draw_down_allocations(sources, key, amount_paid):
+def _draw_down_allocations(sources, key, amount_paid, skip=frozenset()):
     """Spend ``amount_paid`` against ``sources[key]``, oldest allocation first.
 
     Mutates the allocations in place — an allocation drawn to zero is left at zero rather
     than removed, because :func:`reverse_consumption` puts the money back onto it by
     ``(source_type, source_id)``. Returns ``[{source_type, source_id, amount}]`` naming what
     was actually drawn, which is both the line items to emit and the history to record.
+    Allocations whose source is in ``skip`` are left untouched.
     """
     allocations = (sources or {}).get(key) or []
     remaining = _as_decimal(amount_paid)
@@ -590,7 +659,7 @@ def _draw_down_allocations(sources, key, amount_paid):
         if remaining <= Decimal('0.00'):
             break
         available = _as_decimal(allocation.get('amount'))
-        if available <= Decimal('0.00'):
+        if available <= Decimal('0.00') or source_token(allocation) in skip:
             continue
         taken = min(available, remaining)
         allocation['amount'] = float(available - taken)

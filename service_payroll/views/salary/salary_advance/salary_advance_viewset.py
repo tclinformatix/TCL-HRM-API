@@ -79,6 +79,8 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 # HR only: skip or reduce loan installments for the period. Absent means
                 # "as saved on the excluded advance".
                 request.query_params.get('loan_adjustments'),
+                # HR only: outstandings to leave out of the limit. Absent means as saved.
+                request.query_params.get('outstanding_skips'),
             )
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:

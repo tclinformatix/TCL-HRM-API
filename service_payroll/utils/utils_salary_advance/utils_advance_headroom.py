@@ -19,7 +19,9 @@ A salary advance is repaid in full from the salary of one pay period (its
 
 HR may skip or reduce loan installments for the period (``loan_adjustments``); the
 projection prices the salary with them, and payroll honours them once the advance is
-approved. See :mod:`.loan_adjustments`.
+approved. See :mod:`.loan_adjustments`. HR may also leave carried-forward deductions out of
+the projection (``outstanding_skips``), which raises the limit and changes nothing in payroll;
+see :mod:`.outstanding_skips`.
 
 An advance that would push the salary below zero is not an advance against that salary;
 the waterfall would carry the shortfall into the next period, which is exactly the
@@ -39,6 +41,7 @@ from service_payroll.utils.utils_payroll.net_pay_projection import (
 )
 
 from .loan_adjustments import LOAN_OVERRIDES, advance_adjustments, merge, saved_adjustments
+from .outstanding_skips import SKIP_OVERRIDES, saved_skips
 
 ZERO = Decimal('0.00')
 
@@ -85,9 +88,10 @@ def is_capped_advance(advance):
 class AdvanceHeadroom:
 
     def __init__(self, employee, pay_period, exclude_pk=None, use_cache=True,
-                 loan_adjustments=None):
-        """``loan_adjustments`` (``{loan_pk: amount}``) are this advance's own. ``None`` means
-        "as saved on ``exclude_pk``" — what the submit and approval re-checks want."""
+                 loan_adjustments=None, outstanding_skips=None):
+        """``loan_adjustments`` (``{loan_pk: amount}``) and ``outstanding_skips`` (an iterable
+        of ``(run_pk, key, source)``) are this advance's own. ``None`` means "as saved on
+        ``exclude_pk``" — what the submit and approval re-checks want."""
         self.employee = employee
         self.pay_period = pay_period
         self.exclude_pk = exclude_pk
@@ -95,6 +99,9 @@ class AdvanceHeadroom:
         if loan_adjustments is None and exclude_pk:
             loan_adjustments = advance_adjustments(SalaryAdvance(pk=exclude_pk))
         self.loan_adjustments = loan_adjustments or {}
+        if outstanding_skips is None and exclude_pk:
+            outstanding_skips = saved_skips(exclude_pk)
+        self.outstanding_skips = set(outstanding_skips or ())
 
     def _open_advances(self):
         queryset = SalaryAdvance.objects.filter(employee=self.employee, status__in=OPEN_STATUSES)
@@ -143,9 +150,14 @@ class AdvanceHeadroom:
             **(LOAN_OVERRIDES.get() or {}),
             (self.employee.pk, self.pay_period.pk): self.effective_loan_adjustments(),
         })
+        skip_token = SKIP_OVERRIDES.set({
+            **(SKIP_OVERRIDES.get() or {}),
+            (self.employee.pk, self.pay_period.pk): self.outstanding_skips,
+        })
         try:
             projection = NetPayProjection(self.employee, self.pay_period, options).run()
         finally:
+            SKIP_OVERRIDES.reset(skip_token)
             LOAN_OVERRIDES.reset(token)
         scenario = projection['scenario']
         result = {
@@ -186,6 +198,10 @@ class AdvanceHeadroom:
             'max_requestable': max_requestable,
             'binding_constraint': binding,
             'loans': self.loans(),
+            'outstandings': [
+                {**item, 'skipped': (item['run'], item['key'], item['source']) in self.outstanding_skips}
+                for item in projection.get('arrears_items') or []
+            ],
             'evaluated_at': timezone.now(),
         }
         return result
@@ -267,7 +283,8 @@ class AdvanceHeadroom:
         return self.refusal_message(self.evaluate(), amount)
 
 
-def headroom_for(employee, pay_period_id, exclude_advance_id=None, loan_adjustments=None):
+def headroom_for(employee, pay_period_id, exclude_advance_id=None, loan_adjustments=None,
+                 outstanding_skips=None):
     """The headroom endpoints' shared body. Raises ``ValidationError`` on bad input.
 
     The period must belong to the employee's company and the excluded advance (the draft
@@ -276,6 +293,7 @@ def headroom_for(employee, pay_period_id, exclude_advance_id=None, loan_adjustme
     ``None`` means "as saved on the excluded advance".
     """
     from . import loan_adjustments as adjustments_module
+    from . import outstanding_skips as skips_module
     from rest_framework.exceptions import ValidationError
     from service_payroll.models import PayPeriod
 
@@ -297,5 +315,9 @@ def headroom_for(employee, pay_period_id, exclude_advance_id=None, loan_adjustme
     if loan_adjustments is not None:
         loan_adjustments = adjustments_module.validate(
             employee, adjustments_module.parse(loan_adjustments))
+    if outstanding_skips is not None:
+        outstanding_skips = skips_module.validate(
+            employee, pay_period, skips_module.parse(outstanding_skips))
     return AdvanceHeadroom(employee, pay_period, exclude_pk=exclude_pk,
-                           loan_adjustments=loan_adjustments).evaluate()
+                           loan_adjustments=loan_adjustments,
+                           outstanding_skips=outstanding_skips).evaluate()

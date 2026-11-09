@@ -3779,6 +3779,10 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     # the context); read back as the saved rows. See loan_adjustments.py.
     loan_adjustments = serializers.ListField(child=serializers.DictField(), write_only=True,
                                              required=False)
+    # ``[{run, key, source}]``: arrears HR leaves out of this advance's limit check, stored
+    # in ``skipped_outstandings``. Payroll is unaffected. See outstanding_skips.py.
+    outstanding_skips = serializers.ListField(child=serializers.DictField(), write_only=True,
+                                              required=False)
 
     class Meta:
         model = SalaryAdvance
@@ -3790,7 +3794,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'approved_at', 'reason', 'purpose', 'purpose_display', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info',
-            'emergency_source', 'loan_adjustments',
+            'emergency_source', 'loan_adjustments', 'outstanding_skips',
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
@@ -3805,6 +3809,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             }
             for row in instance.loan_adjustments.select_related('loan__loan_type').order_by('loan_id')
         ] if instance.pk else []
+        data['outstanding_skips'] = instance.skipped_outstandings or []
         return data
 
     def create(self, validated_data):
@@ -3967,6 +3972,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         # was raised with instalments before the rule existed.
         data['recovery_installments'] = 1
         self._validate_loan_adjustments(data)
+        self._validate_outstanding_skips(data)
         self._validate_headroom(data)
         return data
 
@@ -3987,8 +3993,28 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         employee = data.get('employee') or getattr(instance, 'employee', None)
         data['loan_adjustments'] = module.validate(employee, module.parse(data['loan_adjustments']))
 
+    def _validate_outstanding_skips(self, data):
+        """HR only, and only while the advance is editable. Moves the list to the model
+        field ``skipped_outstandings``."""
+        if 'outstanding_skips' not in data:
+            return
+        if not self.context.get('allow_loan_adjustments'):
+            raise serializers.ValidationError(
+                {'outstanding_skips': 'Outstanding deductions can only be skipped by HR.'})
+        from .utils.utils_salary_advance import loan_adjustments, outstanding_skips as module
+
+        instance = self.instance
+        if instance is not None and instance.status not in loan_adjustments.EDITABLE_STATUSES:
+            raise serializers.ValidationError(
+                {'outstanding_skips': 'Outstanding skips cannot change once an advance is approved.'})
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        period = data.get('recovery_start_period') or getattr(instance, 'recovery_start_period', None)
+        data['skipped_outstandings'] = module.to_saved(
+            module.validate(employee, period, module.parse(data.pop('outstanding_skips'))))
+
     def _validate_headroom(self, data):
         """Basic-salary and projected-net-pay caps. See utils_advance_headroom."""
+        from .utils.utils_salary_advance.outstanding_skips import from_saved
         from .utils.utils_salary_advance.utils_advance_headroom import AdvanceHeadroom
 
         instance = self.instance
@@ -4002,6 +4028,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             employee, period, exclude_pk=getattr(instance, 'pk', None),
             # Omitted: as saved on the advance being edited (none for a new one).
             loan_adjustments=data.get('loan_adjustments'),
+            outstanding_skips=(from_saved(data['skipped_outstandings'])
+                               if 'skipped_outstandings' in data else None),
         ).evaluate()
         if evaluation['headroom'] is None:
             raise serializers.ValidationError({
