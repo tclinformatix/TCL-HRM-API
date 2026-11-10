@@ -28,6 +28,30 @@ from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.private_user_data import PrivateUserData
 
 from service_payroll.models import ERPVoucherReference
+
+
+class SharedVoucherRefusal(ValidationError):
+    """A void refused because the voucher also pays other disbursements.
+
+    Carries those disbursements so the UI can name them and ask to void them all, rather than
+    leaving the caller to parse a sentence. Resend with ``void_siblings`` to go ahead.
+    """
+
+    code = 'SHARED_VOUCHER'
+
+    def __init__(self, message, *, voucher_no, siblings):
+        super().__init__(message)
+        self.message = message
+        self.voucher_no = voucher_no
+        self.siblings = siblings
+
+    def response_data(self):
+        return {
+            'error': self.message,
+            'code': self.code,
+            'voucher_no': self.voucher_no,
+            'siblings': self.siblings,
+        }
 from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient,
 )
@@ -96,6 +120,9 @@ class DisbursementUtilsBase:
     def status_after_disburse(self, parent):
         """The parent's status once a disbursement is recorded against it."""
         return 'DISBURSED'
+
+    def refresh_parent_totals(self, parent):
+        """Copy what the disbursement rows now say onto the parent, before it is saved."""
 
     def status_after_void(self, parent):
         """The parent's status once a disbursement is voided: back to APPROVED only if
@@ -188,6 +215,7 @@ class DisbursementUtilsBase:
 
         # Only after ERP has the voucher. A failure above leaves this untouched, and the
         # rollback takes the disbursement row with it.
+        self.refresh_parent_totals(parent)
         parent.status = self.status_after_disburse(parent)
         parent.save()
 
@@ -317,6 +345,7 @@ class DisbursementUtilsBase:
         # Only after ERP has the voucher, and in the same transaction, so a failure above
         # takes every disbursement row and every status change back with it.
         for parent, _ in rows:
+            self.refresh_parent_totals(parent)
             parent.status = self.status_after_disburse(parent)
             parent.save()
 
@@ -432,6 +461,12 @@ class DisbursementUtilsBase:
         if disbursement.status == self.model.STATUS_VOIDED:
             raise ValidationError("This disbursement has already been voided.")
 
+        # It goes on the reversing voucher and the audit trail; a void nobody explained is
+        # the one an auditor asks about.
+        reason = str(data.get('reason') or '').strip()
+        if not reason:
+            raise ValidationError("Give a reason for voiding this disbursement.")
+
         self._refuse_if_recovered(parent)
 
         reference = get_reference(self.source_type, disbursement.pk)
@@ -445,17 +480,17 @@ class DisbursementUtilsBase:
             )
             if len(siblings) > 5:
                 shown += f' and {len(siblings) - 5} more'
-            raise ValidationError(
-                f"This disbursement was paid on voucher "
-                f"{getattr(reference, 'voucher_no', '') or journal_entry_id} together with "
+            voucher_no = getattr(reference, 'voucher_no', '') or journal_entry_id
+            raise SharedVoucherRefusal(
+                f"This disbursement was paid on voucher {voucher_no} together with "
                 f"{len(siblings)} other disbursement(s): {shown}. A voucher is reversed "
-                f"whole, so voiding this one voids them all. Confirm with void_siblings to "
-                f"void every disbursement on the voucher."
+                f"whole, so voiding this one voids them all.",
+                voucher_no=voucher_no,
+                siblings=[self._sibling_summary(sibling) for sibling in siblings],
             )
         for sibling in siblings:
             self._refuse_if_recovered(getattr(sibling, self.parent_field))
 
-        reason = data.get('reason') or f"Disbursement voided for {self.label} {parent.pk}"
         response = ERPAccountingClient().reverse_voucher(
             company_reference_id=self.parent_company(parent).pk,
             source_type=self.source_type,
@@ -479,10 +514,9 @@ class DisbursementUtilsBase:
             voided.save(update_fields=['status', 'updated_at'])
 
             voided_parent = getattr(voided, self.parent_field)
-            new_status = self.status_after_void(voided_parent)
-            if new_status != voided_parent.status:
-                voided_parent.status = new_status
-                voided_parent.save()
+            self.refresh_parent_totals(voided_parent)
+            voided_parent.status = self.status_after_void(voided_parent)
+            voided_parent.save()
 
         self.audit_logger.log_action(
             request=self.request, action='UPDATE',
@@ -513,6 +547,18 @@ class DisbursementUtilsBase:
                 f"payroll, so its disbursement cannot be voided. Reverse the payroll run "
                 f"that took the recovery first."
             )
+
+    def _sibling_summary(self, sibling):
+        """What the confirm step shows about another disbursement on the same voucher."""
+        parent = getattr(sibling, self.parent_field)
+        return {
+            'disbursement_id': sibling.pk,
+            'parent_id': parent.pk,
+            'employee_id': parent.employee.employee_id,
+            'employee_name': parent.employee.employee_full_name(),
+            'amount': str(sibling.disbursed_amount),
+            'disbursement_date': str(sibling.disbursement_date),
+        }
 
     def _voucher_siblings(self, disbursement, journal_entry_id):
         """The other live disbursements a shared (batch) voucher pays."""
@@ -719,8 +765,13 @@ class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
     id_key = 'advance_disbursement_id'
     label = 'salary advance'
 
-    # DISBURSED is out: it now means fully paid, and payroll is recovering it.
+    # DISBURSED is out: it means the whole amount has been paid.
     disbursable_statuses = ('APPROVED', 'PARTIALLY_DISBURSED')
+
+    def refresh_parent_totals(self, parent):
+        # Payroll recovers a part-paid advance only up to this, and a change to it is what
+        # flags an already-calculated run as stale (payroll_sync tracks the field).
+        parent.disbursed_amount = self._posted_total(parent)
 
     def status_after_disburse(self, parent):
         return 'DISBURSED' if self.outstanding_to_disburse(parent) <= ZERO else 'PARTIALLY_DISBURSED'

@@ -174,7 +174,9 @@ class PayrollApprovalUtil:
 
                     if advance.remaining_balance <= 0:
                         advance.remaining_balance = 0
-                        advance.status = 'RECOVERED'
+                        # Part-paid: what was paid is back, but more is still to come.
+                        if advance.status != 'PARTIALLY_DISBURSED':
+                            advance.status = 'RECOVERED'
 
                     advance_recovery_records.append(AdvanceRecovery(
                         advance=advance,

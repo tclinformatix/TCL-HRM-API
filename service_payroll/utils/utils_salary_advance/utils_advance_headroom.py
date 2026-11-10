@@ -53,7 +53,8 @@ BINDING_NET = 'NET'
 #: twice — the draft being edited is excluded by pk as well).
 OPEN_STATUSES = ('PENDING', 'APPROVED', 'PARTIALLY_DISBURSED', 'DISBURSED', 'PAID')
 
-#: Open, but not yet visible to the payroll engine (it recovers DISBURSED only).
+#: Open, with money payroll cannot see yet. For PARTIALLY_DISBURSED that is the part not
+#: paid out: payroll already recovers the rest. See ``_balance``.
 NOT_YET_RECOVERABLE = ('PENDING', 'APPROVED', 'PARTIALLY_DISBURSED')
 
 INVALID_PERIOD = 'INVALID_PERIOD'
@@ -124,16 +125,28 @@ class AdvanceHeadroom:
 
     def _pending_same_period(self):
         """What not-yet-disbursed open advances will take out of this period's salary."""
-        return self._recovering_this_period(NOT_YET_RECOVERABLE)
+        return self._recovering_this_period(NOT_YET_RECOVERABLE, pending_only=True)
 
-    def _recovering_this_period(self, statuses):
+    @staticmethod
+    def _balance(advance, pending_only):
+        """An advance's claim on salary. A part-paid one's ``remaining_balance`` holds only
+        what was paid out, so the undisbursed rest is added for the whole claim, or is all
+        there is when only what payroll cannot see yet is wanted."""
+        if advance.status != 'PARTIALLY_DISBURSED':
+            return _money(advance.remaining_balance)
+        undisbursed = _money(advance.advance_amount) - _money(advance.disbursed_amount)
+        if pending_only:
+            return max(ZERO, undisbursed)
+        return _money(advance.remaining_balance) + max(ZERO, undisbursed)
+
+    def _recovering_this_period(self, statuses, pending_only=False):
         """What open advances in ``statuses`` will take out of this period's salary."""
         total = ZERO
         for advance in self._open_advances().filter(status__in=statuses):
             start = advance.recovery_start_period
             if start is None or start.start_date > self.pay_period.end_date:
                 continue
-            remaining = _money(advance.remaining_balance)
+            remaining = self._balance(advance, pending_only)
             if advance.recovery_installments == 1:
                 if start.pk == self.pay_period.pk:
                     total += remaining

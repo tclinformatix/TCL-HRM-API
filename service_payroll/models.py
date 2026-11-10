@@ -1756,12 +1756,12 @@ class SalaryAdvance(models.Model):
     # undisbursed advance takes an installment out of the salary of somebody who has received
     # nothing — the employee is repaying a loan they never got. Recovery starts when the money
     # actually leaves, which is what AdvanceDisbursement records and what sets DISBURSED.
-    # PARTIALLY_DISBURSED is deliberately absent: payroll leaves an advance alone until the
-    # whole amount has been paid out.
+    # PARTIALLY_DISBURSED recovers too, but only what has been paid out so far: its
+    # remaining_balance is capped at disbursed_amount (see save()).
     #
     # Run `manage.py audit_advance_recovery` to see advances that were recovered against under
     # the old rule before relying on this.
-    RECOVERABLE_STATUSES = ('DISBURSED',)
+    RECOVERABLE_STATUSES = ('PARTIALLY_DISBURSED', 'DISBURSED')
 
     # Exists and is not finished. PAID is included because historical rows may still carry
     # it: it is the retired value DISBURSED replaced, and a statistic that dropped it would
@@ -1771,8 +1771,8 @@ class SalaryAdvance(models.Model):
     # The "paid out" bucket in a status breakdown. See EmployeeLoan.APPROVED_STATUSES —
     # same reasoning: DISBURSED is what PAID became, and a count of one without the other
     # reports zero for advances that plainly were paid.
-    PAID_STATUSES = ('DISBURSED', 'PAID')
-    
+    PAID_STATUSES = ('PARTIALLY_DISBURSED', 'DISBURSED', 'PAID')
+
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_advances')
     advance_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
@@ -1786,7 +1786,11 @@ class SalaryAdvance(models.Model):
     
     total_recovered = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    
+    #: Posted AdvanceDisbursement total, kept by the disbursement utils. Payroll recovers a
+    #: PARTIALLY_DISBURSED advance only up to this.
+    disbursed_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0,
+                                           validators=[MinValueValidator(0)])
+
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     
     approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
@@ -1813,9 +1817,19 @@ class SalaryAdvance(models.Model):
     
     def save(self, *args, **kwargs):
         self.installment_amount = self.advance_amount / self.recovery_installments
-        self.remaining_balance = self.advance_amount - self.total_recovered
+        self.remaining_balance = self.recoverable_base() - self.total_recovered
+        if self.status == 'PARTIALLY_DISBURSED' and self.remaining_balance < 0:
+            self.remaining_balance = 0
         super().save(*args, **kwargs)
-    
+
+    def recoverable_base(self):
+        """What the employee can owe right now: only what has been paid out while the
+        advance is part-paid, the whole approved amount otherwise. Legacy DISBURSED rows
+        carry no disbursement total, which is why the full amount is the default."""
+        if self.status == 'PARTIALLY_DISBURSED':
+            return self.disbursed_amount
+        return self.advance_amount
+
     def __str__(self):
         return f"{self.employee.employee_id} - Advance - {self.advance_amount}"
     

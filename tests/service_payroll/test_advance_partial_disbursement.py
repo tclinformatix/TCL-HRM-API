@@ -1,8 +1,9 @@
 """
 Paying a salary advance out in parts.
 
-An advance is PARTIALLY_DISBURSED until the whole approved amount has left, and payroll leaves
-it alone until then. Each part posts its own voucher, and voids walk the status back.
+An advance is PARTIALLY_DISBURSED until the whole approved amount has left, and payroll
+recovers what has been paid out so far. Each part posts its own voucher, and voids walk the
+status back.
 """
 
 from decimal import Decimal
@@ -10,7 +11,9 @@ from unittest import mock
 
 from rest_framework import status
 
-from service_payroll.models import AdvanceDisbursement, ERPVoucherReference, SalaryAdvance
+from service_payroll.models import (
+    AdvanceDisbursement, ERPVoucherReference, PayrollSyncIssue, SalaryAdvance,
+)
 from service_payroll.utils._utils_erp_accounting.utils_disbursement import (
     AdvanceDisbursementUtilsBase, LoanDisbursementUtilsBase,
 )
@@ -67,12 +70,15 @@ class _PartialAdvanceFixture(_AdvanceFixture):
                 {'company_id': self.company.pk, 'payment_method': 'CASH', 'items': items},
                 format='json')
 
-    def _void(self, disbursement_id, advance):
+    def _void_response(self, disbursement_id, **body):
+        body = {'company_id': self.company.pk, 'reason': 'Wrong amount', **body}
         with mock.patch(f'{CLIENT}.reverse_voucher',
                         return_value={'outcome': 'CANCELLED', 'voucher_no': ''}):
-            response = self.client.post(
-                f'{BASE}{disbursement_id}/void-disbursement/',
-                {'company_id': self.company.pk, 'reason': 'Wrong amount'}, format='json')
+            return self.client.post(
+                f'{BASE}{disbursement_id}/void-disbursement/', body, format='json')
+
+    def _void(self, disbursement_id, advance):
+        response = self._void_response(disbursement_id)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         advance.refresh_from_db()
 
@@ -229,17 +235,61 @@ class VoidTests(_PartialAdvanceFixture):
 
 
 class PayrollTests(_PartialAdvanceFixture):
+    """Payroll recovers a part-paid advance, but only what has been paid out so far."""
 
-    def test_payroll_deducts_nothing_while_partial(self):
+    def test_payroll_recovers_what_has_been_paid_so_far(self):
         advance = self._advance('APPROVED')
-        self._disburse_ok(advance, '9999')
-        self.assertEqual(self._deduction(advance, self.period), Decimal('0.00'))
+        self._disburse_ok(advance, '2000')
+        self.assertEqual(advance.remaining_balance, Decimal('2000.00'))
+        self.assertEqual(self._deduction(advance, self.period), Decimal('2000.00'))
 
-    def test_payroll_deducts_the_full_amount_once_finished(self):
+    def test_each_further_part_adds_to_what_payroll_recovers(self):
+        advance = self._advance('APPROVED')
+        self._disburse_ok(advance, '2000')
+        self._disburse_ok(advance, '3000')
+        self.assertEqual(advance.status, 'PARTIALLY_DISBURSED')
+        self.assertEqual(self._deduction(advance, self.period), Decimal('5000.00'))
+
+    def test_the_full_amount_once_finished(self):
         advance = self._advance('APPROVED')
         self._disburse_ok(advance, '4000')
         self._disburse_ok(advance, '6000')
         self.assertEqual(self._deduction(advance, self.period), Decimal('10000.00'))
+
+    def test_what_was_already_recovered_is_not_taken_again(self):
+        advance = self._advance('APPROVED')
+        self._disburse_ok(advance, '2000')
+        # As payroll approval records it: the paid part is back, the advance stays open.
+        advance.total_recovered = Decimal('2000.00')
+        advance.save()
+        self.assertEqual(advance.status, 'PARTIALLY_DISBURSED')
+        self.assertEqual(advance.remaining_balance, Decimal('0.00'))
+        self.assertEqual(self._deduction(advance, self.october), Decimal('0.00'))
+
+        self._disburse_ok(advance, '3000')
+        self.assertEqual(advance.remaining_balance, Decimal('3000.00'))
+        self.assertEqual(self._deduction(advance, self.october), Decimal('3000.00'))
+
+    def test_voiding_a_part_lowers_what_payroll_recovers(self):
+        advance = self._advance('APPROVED')
+        self._disburse_ok(advance, '2000')
+        second = self._disburse_ok(advance, '3000').data['disbursement_id']
+        self._void(second, advance)
+        self.assertEqual(advance.disbursed_amount, Decimal('2000.00'))
+        self.assertEqual(self._deduction(advance, self.period), Decimal('2000.00'))
+
+    def test_a_part_payment_flags_an_already_calculated_run(self):
+        run = self._calculated_october_run(self.ho_employee)
+        advance = self._advance('APPROVED', period=self.october)
+        self._disburse_ok(advance, '2000')
+        PayrollSyncIssue.objects.filter(payroll_run=run).delete()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._disburse_ok(advance, '3000')
+
+        self.assertTrue(PayrollSyncIssue.objects.filter(
+            payroll_run=run, source='salary_advance', object_id=str(advance.pk),
+            resolved_at__isnull=True).exists())
 
     def test_the_balance_can_be_paid_after_the_periods_salary_and_is_recovered_later(self):
         advance = self._advance('APPROVED')
@@ -261,9 +311,9 @@ class PayrollTests(_PartialAdvanceFixture):
 
 class HookTests(_PartialAdvanceFixture):
 
-    def test_a_partial_status_stays_out_of_the_payroll_buckets(self):
-        self.assertNotIn('PARTIALLY_DISBURSED', SalaryAdvance.RECOVERABLE_STATUSES)
-        self.assertNotIn('PARTIALLY_DISBURSED', SalaryAdvance.PAID_STATUSES)
+    def test_a_partial_advance_is_recoverable_and_paid_out(self):
+        self.assertIn('PARTIALLY_DISBURSED', SalaryAdvance.RECOVERABLE_STATUSES)
+        self.assertIn('PARTIALLY_DISBURSED', SalaryAdvance.PAID_STATUSES)
 
     def test_loans_keep_their_behaviour(self):
         self.assertEqual(LoanDisbursementUtilsBase.disbursable_statuses, ('APPROVED', 'DISBURSED'))
@@ -271,3 +321,45 @@ class HookTests(_PartialAdvanceFixture):
             LoanDisbursementUtilsBase.status_after_disburse(LoanDisbursementUtilsBase, None),
             'DISBURSED')
         self.assertIn('PARTIALLY_DISBURSED', AdvanceDisbursementUtilsBase.disbursable_statuses)
+
+
+class BatchVoidTests(_PartialAdvanceFixture):
+
+    def _paid_together(self):
+        first = self._advance('APPROVED')
+        second = self._advance('APPROVED', employee=self.site_employee)
+        response = self._batch([{'id': first.pk, 'disbursed_amount': '4000'},
+                                {'id': second.pk}])
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        return first, second
+
+    def test_a_shared_voucher_names_the_others_and_changes_nothing(self):
+        first, second = self._paid_together()
+        response = self._void_response(first.disbursements.get().pk)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertEqual(response.data['code'], 'SHARED_VOUCHER')
+        self.assertEqual(response.data['voucher_no'], 'CPV-BATCH')
+        [sibling] = response.data['siblings']
+        self.assertEqual(sibling['employee_id'], 'ADV002')
+        self.assertEqual(Decimal(sibling['amount']), Decimal('10000.00'))
+        first.refresh_from_db()
+        self.assertEqual(first.status, 'PARTIALLY_DISBURSED')
+
+    def test_confirming_voids_both_and_each_status_follows_its_own_totals(self):
+        first, second = self._paid_together()
+        response = self._void_response(first.disbursements.get().pk, void_siblings=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual((first.status, second.status), ('APPROVED', 'APPROVED'))
+
+    def test_a_reason_is_required(self):
+        advance = self._advance('APPROVED')
+        part = self._disburse_ok(advance, '4000').data['disbursement_id']
+        response = self._void_response(part, reason='')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertIn('reason', response.data['error'])
+        advance.refresh_from_db()
+        self.assertEqual(advance.status, 'PARTIALLY_DISBURSED')
