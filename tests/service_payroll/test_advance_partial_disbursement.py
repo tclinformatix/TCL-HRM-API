@@ -67,12 +67,15 @@ class _PartialAdvanceFixture(_AdvanceFixture):
                 {'company_id': self.company.pk, 'payment_method': 'CASH', 'items': items},
                 format='json')
 
-    def _void(self, disbursement_id, advance):
+    def _void_response(self, disbursement_id, **body):
+        body = {'company_id': self.company.pk, 'reason': 'Wrong amount', **body}
         with mock.patch(f'{CLIENT}.reverse_voucher',
                         return_value={'outcome': 'CANCELLED', 'voucher_no': ''}):
-            response = self.client.post(
-                f'{BASE}{disbursement_id}/void-disbursement/',
-                {'company_id': self.company.pk, 'reason': 'Wrong amount'}, format='json')
+            return self.client.post(
+                f'{BASE}{disbursement_id}/void-disbursement/', body, format='json')
+
+    def _void(self, disbursement_id, advance):
+        response = self._void_response(disbursement_id)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         advance.refresh_from_db()
 
@@ -271,3 +274,45 @@ class HookTests(_PartialAdvanceFixture):
             LoanDisbursementUtilsBase.status_after_disburse(LoanDisbursementUtilsBase, None),
             'DISBURSED')
         self.assertIn('PARTIALLY_DISBURSED', AdvanceDisbursementUtilsBase.disbursable_statuses)
+
+
+class BatchVoidTests(_PartialAdvanceFixture):
+
+    def _paid_together(self):
+        first = self._advance('APPROVED')
+        second = self._advance('APPROVED', employee=self.site_employee)
+        response = self._batch([{'id': first.pk, 'disbursed_amount': '4000'},
+                                {'id': second.pk}])
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        return first, second
+
+    def test_a_shared_voucher_names_the_others_and_changes_nothing(self):
+        first, second = self._paid_together()
+        response = self._void_response(first.disbursements.get().pk)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertEqual(response.data['code'], 'SHARED_VOUCHER')
+        self.assertEqual(response.data['voucher_no'], 'CPV-BATCH')
+        [sibling] = response.data['siblings']
+        self.assertEqual(sibling['employee_id'], 'ADV002')
+        self.assertEqual(Decimal(sibling['amount']), Decimal('10000.00'))
+        first.refresh_from_db()
+        self.assertEqual(first.status, 'PARTIALLY_DISBURSED')
+
+    def test_confirming_voids_both_and_each_status_follows_its_own_totals(self):
+        first, second = self._paid_together()
+        response = self._void_response(first.disbursements.get().pk, void_siblings=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual((first.status, second.status), ('APPROVED', 'APPROVED'))
+
+    def test_a_reason_is_required(self):
+        advance = self._advance('APPROVED')
+        part = self._disburse_ok(advance, '4000').data['disbursement_id']
+        response = self._void_response(part, reason='')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertIn('reason', response.data['error'])
+        advance.refresh_from_db()
+        self.assertEqual(advance.status, 'PARTIALLY_DISBURSED')

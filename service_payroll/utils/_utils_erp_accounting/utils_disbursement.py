@@ -28,6 +28,30 @@ from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.private_user_data import PrivateUserData
 
 from service_payroll.models import ERPVoucherReference
+
+
+class SharedVoucherRefusal(ValidationError):
+    """A void refused because the voucher also pays other disbursements.
+
+    Carries those disbursements so the UI can name them and ask to void them all, rather than
+    leaving the caller to parse a sentence. Resend with ``void_siblings`` to go ahead.
+    """
+
+    code = 'SHARED_VOUCHER'
+
+    def __init__(self, message, *, voucher_no, siblings):
+        super().__init__(message)
+        self.message = message
+        self.voucher_no = voucher_no
+        self.siblings = siblings
+
+    def response_data(self):
+        return {
+            'error': self.message,
+            'code': self.code,
+            'voucher_no': self.voucher_no,
+            'siblings': self.siblings,
+        }
 from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient,
 )
@@ -432,6 +456,12 @@ class DisbursementUtilsBase:
         if disbursement.status == self.model.STATUS_VOIDED:
             raise ValidationError("This disbursement has already been voided.")
 
+        # It goes on the reversing voucher and the audit trail; a void nobody explained is
+        # the one an auditor asks about.
+        reason = str(data.get('reason') or '').strip()
+        if not reason:
+            raise ValidationError("Give a reason for voiding this disbursement.")
+
         self._refuse_if_recovered(parent)
 
         reference = get_reference(self.source_type, disbursement.pk)
@@ -445,17 +475,17 @@ class DisbursementUtilsBase:
             )
             if len(siblings) > 5:
                 shown += f' and {len(siblings) - 5} more'
-            raise ValidationError(
-                f"This disbursement was paid on voucher "
-                f"{getattr(reference, 'voucher_no', '') or journal_entry_id} together with "
+            voucher_no = getattr(reference, 'voucher_no', '') or journal_entry_id
+            raise SharedVoucherRefusal(
+                f"This disbursement was paid on voucher {voucher_no} together with "
                 f"{len(siblings)} other disbursement(s): {shown}. A voucher is reversed "
-                f"whole, so voiding this one voids them all. Confirm with void_siblings to "
-                f"void every disbursement on the voucher."
+                f"whole, so voiding this one voids them all.",
+                voucher_no=voucher_no,
+                siblings=[self._sibling_summary(sibling) for sibling in siblings],
             )
         for sibling in siblings:
             self._refuse_if_recovered(getattr(sibling, self.parent_field))
 
-        reason = data.get('reason') or f"Disbursement voided for {self.label} {parent.pk}"
         response = ERPAccountingClient().reverse_voucher(
             company_reference_id=self.parent_company(parent).pk,
             source_type=self.source_type,
@@ -513,6 +543,18 @@ class DisbursementUtilsBase:
                 f"payroll, so its disbursement cannot be voided. Reverse the payroll run "
                 f"that took the recovery first."
             )
+
+    def _sibling_summary(self, sibling):
+        """What the confirm step shows about another disbursement on the same voucher."""
+        parent = getattr(sibling, self.parent_field)
+        return {
+            'disbursement_id': sibling.pk,
+            'parent_id': parent.pk,
+            'employee_id': parent.employee.employee_id,
+            'employee_name': parent.employee.employee_full_name(),
+            'amount': str(sibling.disbursed_amount),
+            'disbursement_date': str(sibling.disbursement_date),
+        }
 
     def _voucher_siblings(self, disbursement, journal_entry_id):
         """The other live disbursements a shared (batch) voucher pays."""
