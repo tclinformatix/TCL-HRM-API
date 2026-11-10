@@ -7,10 +7,10 @@ Two properties matter more than any single figure:
 * with no assumptions it equals what a real run calculates, and
 * it leaves nothing behind — not in payroll, not in attendance, not in leave.
 
-The fixture salary is 30,000 on a fixed 30-day divisor, so one unpaid day is 1,000. Pay is
-earned pay - 1,000 x paid days, capped at the salary - and January has 31 days, so the
-first unpaid day costs nothing in net: 30 paid days already earn the full 30,000. Each test
-therefore checks ``unpaid_total`` too, which is what says a day went unpaid.
+The fixture salary is 30,000 on a fixed 30-day divisor, so one unpaid day is 1,000. Earned
+pay is the monthly salary less 1,000 per unpaid day, so every unpaid day costs 1,000 in net
+- even in 31-day January. Each test checks ``unpaid_total`` too, which is what says a day
+went unpaid.
 """
 from datetime import date
 from decimal import Decimal
@@ -101,10 +101,10 @@ class EngineEqualityTests(ProjectionTestCase):
         self.assertEqual(Decimal(projected['net']), record.net_salary)
         self.assertEqual(Decimal(projected['gross_pay']), record.gross_salary)
         self.assertEqual(Decimal(projected['total_deductions']), record.total_deductions)
-        # 29 paid days (29,000) - loan instalment (1,000) - advance instalment (1,000).
-        # Absences are not deducted: they were never earned, and are listed as unpaid.
-        self.assertEqual(Decimal(projected['net']), Decimal('27000.00'))
-        self.assertEqual(Decimal(projected['earned_base']), Decimal('29000.00'))
+        # 30,000 - 2 unpaid days (28,000) - loan instalment (1,000) - advance instalment
+        # (1,000). Absences are not deducted: they were never earned, and are listed as unpaid.
+        self.assertEqual(Decimal(projected['net']), Decimal('26000.00'))
+        self.assertEqual(Decimal(projected['earned_base']), Decimal('28000.00'))
         self.assertEqual(Decimal(projected['unpaid_total']), Decimal('2000.00'))
         self.assertEqual(Decimal(projected['totals']['attendance']), Decimal('0'))
         self.assertFalse([row for row in projected['earnings']
@@ -152,7 +152,7 @@ class PendingLeaveTests(ProjectionTestCase):
         self.pending(self.policy(days=10), MON_6, TUE_7)
 
         without_leave = self.project(options=ALL_OFF)
-        self.assertEqual(Decimal(without_leave['net']), Decimal('29000.00'))
+        self.assertEqual(Decimal(without_leave['net']), Decimal('28000.00'))
         self.assertEqual(Decimal(without_leave['unpaid_total']), Decimal('2000.00'))
         result = self.project()
         self.assertEqual(Decimal(result['net']), Decimal('30000.00'))
@@ -169,7 +169,7 @@ class PendingLeaveTests(ProjectionTestCase):
 
         result = self.project()
 
-        self.assertEqual(Decimal(result['net']), Decimal('30000.00'))
+        self.assertEqual(Decimal(result['net']), Decimal('29000.00'))
         self.assertEqual(Decimal(result['unpaid_total']), Decimal('1000.00'))
         codes = self.codes(result)
         self.assertEqual(codes['PENDING_LEAVE_PAID']['days'], 1)
@@ -182,7 +182,7 @@ class PendingLeaveTests(ProjectionTestCase):
 
         result = self.project()
 
-        self.assertEqual(Decimal(result['net']), Decimal('30000.00'))
+        self.assertEqual(Decimal(result['net']), Decimal('29000.00'))
         self.assertEqual(Decimal(result['unpaid_total']), Decimal('1000.00'))
         self.assertIn('PENDING_LEAVE_OVER_BALANCE', self.codes(result))
 
@@ -192,7 +192,7 @@ class PendingLeaveTests(ProjectionTestCase):
 
         result = self.project()
 
-        self.assertEqual(Decimal(result['net']), Decimal('30000.00'))
+        self.assertEqual(Decimal(result['net']), Decimal('29000.00'))
         self.assertEqual(Decimal(result['unpaid_total']), Decimal('1000.00'))
         self.assertEqual(result['day_counts']['on_leave'], 1)
         self.assertIn('PENDING_LEAVE_UNPAID', self.codes(result))
@@ -216,7 +216,7 @@ class FutureDaysTests(ProjectionTestCase):
         result = self.project(today=MID_JAN)
 
         # The past absence is still unpaid; nothing after today is.
-        self.assertEqual(Decimal(result['net']), Decimal('30000.00'))
+        self.assertEqual(Decimal(result['net']), Decimal('29000.00'))
         self.assertEqual(Decimal(result['unpaid_total']), Decimal('1000.00'))
         future = self.codes(result)['FUTURE_DAYS_PRESENT']
         self.assertEqual(future['from'], MID_JAN.isoformat())

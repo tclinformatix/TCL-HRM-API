@@ -269,8 +269,8 @@ def _normalise_changes(changes):
             normalised.append({
                 "field": field,
                 "field_name": item.get('field_name') or _format_field_name(field),
-                "old_value": str(old_value),
-                "new_value": str(new_value),
+                "old_value": json.dumps(old_value),
+                "new_value": json.dumps(new_value),
                 "display": item.get('display') or _format_change_display(field, old_value, new_value),
             })
         return normalised
@@ -290,8 +290,8 @@ def _normalise_changes(changes):
         normalised.append({
             "field": field_name,
             "field_name": _format_field_name(field_name),
-            "old_value": str(old_value),
-            "new_value": str(new_value),
+            "old_value": json.dumps(old_value),
+            "new_value": json.dumps(new_value),
             "display": _format_change_display(field_name, old_value, new_value),
         })
     return normalised

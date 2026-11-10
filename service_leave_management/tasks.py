@@ -6,7 +6,7 @@ from attendance.models import AttendanceRecord
 from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
 from employee.models import EmployeeBasicInformation
 from business_company.models import Company
-from datetime import date
+from datetime import date, timedelta
 
 logger = get_task_logger(__name__)
 
@@ -19,8 +19,9 @@ def earned_in_year(employee, policy, year, upto):
         return 0
     start = max(employee.employee_joining_date, date(year, 1, 1))
     end = min(upto, date(year, 12, 31))
-    if employee.employee_termination_date and employee.employee_termination_date < end:
-        end = employee.employee_termination_date
+    # The termination date is the first day gone; the last working day is the day before.
+    if employee.employee_termination_date and employee.employee_termination_date <= end:
+        end = employee.employee_termination_date - timedelta(days=1)
     if start > end:
         return 0
     attendance_count = AttendanceRecord.objects.filter(

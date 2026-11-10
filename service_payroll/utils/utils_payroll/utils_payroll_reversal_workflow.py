@@ -107,7 +107,10 @@ class PayrollReversalUtils:
         # 2. Then HRM's own state, in the reverse order approval wrote it.
         loans = self._reverse_loan_repayments(payroll_run)
         advances = self._reverse_advance_recoveries(payroll_run)
-        arrears = self._reverse_arrears_recovery(payroll_run)
+        arrears = self._reverse_arrears_recovery(
+            payroll_run,
+            back_to_pending=set_status in ('DRAFT', 'CALCULATED', 'FINALIZED'),
+        )
         overtime, bonuses = self._reverse_overtime_bonus(payroll_run)
         mess_headers = self._reverse_mess_fooding(payroll_run)
         payments = self._reverse_payments(payroll_run)
@@ -231,7 +234,7 @@ class PayrollReversalUtils:
 
     # --------------------------------------------------------------- arrears
 
-    def _reverse_arrears_recovery(self, payroll_run):
+    def _reverse_arrears_recovery(self, payroll_run, back_to_pending=False):
         """
         Give back every arrear this run collected off an *earlier* run's row.
 
@@ -260,6 +263,11 @@ class PayrollReversalUtils:
         rejected run goes back to CALCULATED and is expected to be recalculated, which
         deletes its records and cascades those rows away; a cancelled run keeps them as
         history, and ``arrears_rows`` already refuses to collect from a CANCELLED run.
+
+        ``back_to_pending`` is for a run going back to CALCULATED with its records intact:
+        the money returns to the stored balance, but the run's collection stays recorded as
+        pending, so re-approving it settles the arrears again instead of leaving them owed
+        against a record that already collected them.
         """
         from service_payroll.utils.utils_payroll.calculation import (
             outstanding as outstanding_recovery,
@@ -269,7 +277,9 @@ class PayrollReversalUtils:
         if not employees:
             return 0
 
-        return outstanding_recovery.reverse_consumption(payroll_run, employees=employees)
+        return outstanding_recovery.reverse_consumption(
+            payroll_run, employees=employees, back_to_pending=back_to_pending,
+        )
 
     # ------------------------------------------------------- overtime / bonus
 

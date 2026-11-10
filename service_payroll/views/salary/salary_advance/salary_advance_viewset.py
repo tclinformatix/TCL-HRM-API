@@ -79,6 +79,8 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 # HR only: skip or reduce loan installments for the period. Absent means
                 # "as saved on the excluded advance".
                 request.query_params.get('loan_adjustments'),
+                # HR only: outstandings to leave out of the limit. Absent means as saved.
+                request.query_params.get('outstanding_skips'),
             )
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
@@ -133,7 +135,7 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 Q(status__icontains=search)
             )
         # Order by most recent first
-        queryset = queryset.order_by('-created_at')
+        queryset = with_advance_disbursed_total(queryset).order_by('-created_at')
         paginator = Pagination()
         page = paginator.paginate_queryset(queryset, self.request)
         serializer = SalaryAdvanceListSerializer(page, many=True)

@@ -596,15 +596,18 @@ class DataMigrationTests(_EmergencyFixture):
     def test_old_rows_are_carried_over(self):
         response, _ = self._pay(['ADV002'])  # ADV002's June salary is paid, under an old placeholder
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        old = self._migrate(self.BEFORE).get_model('service_payroll', 'EmergencyAdvancePayout')
+        old_apps = self._migrate(self.BEFORE)
+        old = old_apps.get_model('service_payroll', 'EmergencyAdvancePayout')
+        # The schema is at BEFORE here, so the model has to be as it was at BEFORE too.
+        OldSalaryAdvance = old_apps.get_model('service_payroll', 'SalaryAdvance')
         november = PayPeriod.objects.create(
             company=self.company, period_name='November 2026',
             start_date=date(2026, 11, 1), end_date=date(2026, 11, 30), payment_date=date(2026, 12, 5))
 
         def advance(advance_status, period):
-            return SalaryAdvance.objects.create(
-                employee=self.ho_employee, advance_amount=Decimal('1000'), advance_date=date(2026, 10, 1),
-                recovery_start_period=period, recovery_installments=1, installment_amount=Decimal('1000'),
+            return OldSalaryAdvance.objects.create(
+                employee_id=self.ho_employee.pk, advance_amount=Decimal('1000'), advance_date=date(2026, 10, 1),
+                recovery_start_period_id=period.pk, recovery_installments=1, installment_amount=Decimal('1000'),
                 remaining_balance=Decimal('1000'), status=advance_status)
 
         common = dict(amount=Decimal('1000'), amount_source='SALARY_DEFAULT', default_amount=Decimal('50000'))

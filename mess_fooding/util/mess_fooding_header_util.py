@@ -134,6 +134,17 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             )
             data = paginator.get_paginated_response(serializer.data)
 
+            # A pay period's grand totals, across every matching header — not just this page —
+            # for the list's footer row.
+            if pay_period_id:
+                fields = ('total_disbursed', 'total_collectable', 'total_collected')
+                sums = with_totals(qs).aggregate(**{f'sum_{field}': Sum(field) for field in fields})
+                sums = {field: sums[f'sum_{field}'] or Decimal('0.00') for field in fields}
+                data['totals'] = {
+                    **{key: f'{value:.2f}' for key, value in sums.items()},
+                    'net_balance': f"{sums['total_disbursed'] - sums['total_collectable']:.2f}",
+                }
+
             self.log_action(
                 request=self.request,
                 action='READ',

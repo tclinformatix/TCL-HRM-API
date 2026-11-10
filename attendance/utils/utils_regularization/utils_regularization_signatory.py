@@ -27,6 +27,14 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
             queryset = queryset.select_for_update(of=('self',))
         return queryset.filter(pk=hrm_object_id).first()
 
+    def actor_user(self, payload):
+        """The login of the employee who decided, for reviewed_by (a User FK), or None."""
+        from authentication.models import HRMUser
+        actor = self.actor_employee(payload)
+        if actor is None:
+            return None
+        return HRMUser.objects.filter(employee_profile=actor).first()
+
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
         regularization_req = self._get_regularization(hrm_object_id)
         if not regularization_req:
@@ -73,7 +81,8 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
                 return None
 
             regularization_req.status = 'approved'
-            regularization_req.save(update_fields=['status'])
+            regularization_req.reviewed_by = self.actor_user(payload)
+            regularization_req.save(update_fields=['status', 'reviewed_by'])
             self.update_attendance_record(regularization_req)
 
         def send():
@@ -105,7 +114,8 @@ class AttendanceRegularizationSignatoryHandler(SignatoryTaskHandler):
                 self.revert_attendance_record(regularization_req)
 
             regularization_req.status = 'rejected'
-            regularization_req.save(update_fields=['status'])
+            regularization_req.reviewed_by = self.actor_user(payload)
+            regularization_req.save(update_fields=['status', 'reviewed_by'])
 
         def send():
             link = notification_service.generate_link(

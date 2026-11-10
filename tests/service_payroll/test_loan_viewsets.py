@@ -459,7 +459,7 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         # Field errors are flattened into one 'error' string by the view layer.
-        self.assertIn('non_field_errors', str(response.data))
+        self.assertEqual(response.data['error'], 'Repayment start date cannot be before loan date.')
 
     def test_unauthenticated_access(self):
         """Test unauthenticated access to endpoints"""

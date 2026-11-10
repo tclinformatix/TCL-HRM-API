@@ -427,8 +427,8 @@ class DeductionTest(PayrollTestBase):
         payload = self.payload(DEDUCTIONS, pay_period=self.june.id)
 
         self.assertEqual([row['family'] for row in payload['families']],
-                         ['attendance_deductions', 'regular_deductions',
-                          'tax_deductions'])
+                         ['attendance_deductions', 'tax_deductions',
+                          'regular_deductions'])
 
     def test_json_components_are_totalled_rather_than_aggregated(self):
         """

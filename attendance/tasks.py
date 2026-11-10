@@ -15,7 +15,7 @@ from .attendance_engine import (
     RecomputeResult, enqueue_recompute, finish_run, recompute_days, recompute_range, start_run,
 )
 from .attendance_calculator import late_minutes_for
-from .shift_resolver import ownership_window, resolve_windows
+from .shift_resolver import owning_dates_for, resolve_windows
 from business_company.models import Company,CompanyLocation
 from employee.models import EmployeeBasicInformation, EmployeeWorkSchedule
 from .attendance_lock import AttendanceLock
@@ -174,13 +174,12 @@ def ingest_window(company, since, until, source=BiotimePunch.SOURCE_POLL):
     for (employee_id, _date), window in windows.items():
         windows_by_employee.setdefault(employee_id, []).append(window)
 
+    # The same ownership rule the recompute files punches by, so the day queued here is
+    # the day the punch is later found under.
     pairs = set()
     for punch in fresh:
-        for window in windows_by_employee.get(punch.employee_id, ()):
-            lower, upper = ownership_window(window)
-            if lower <= punch.punch_time < upper:
-                pairs.add((punch.employee_id, window.date))
-                break
+        for window in owning_dates_for(punch.punch_time, windows_by_employee.get(punch.employee_id, ())):
+            pairs.add((punch.employee_id, window.date))
 
     enqueue_recompute(pairs, reason=source)
     return len(fresh), len(pairs)

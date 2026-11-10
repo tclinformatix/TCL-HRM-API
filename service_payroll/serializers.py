@@ -8,7 +8,8 @@ from .models import *
 from business_company.models import Company
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, DecimalField, Q, Sum, Value
+from django.db.models.functions import Coalesce
 from django.core.exceptions import ObjectDoesNotExist
 
 logger = logging.getLogger(__name__)
@@ -3752,6 +3753,26 @@ class BulkLoanActionSerializer(serializers.Serializer):
         
         return value
     
+def with_advance_disbursed_total(queryset):
+    """Annotate what has been paid out, so a list does not query it per row."""
+    return queryset.annotate(posted_disbursed_total=Coalesce(
+        Sum('disbursements__disbursed_amount',
+            filter=Q(disbursements__status=AdvanceDisbursement.STATUS_POSTED)),
+        Value(Decimal('0.00')),
+        output_field=DecimalField(max_digits=15, decimal_places=2),
+    ))
+
+
+def advance_disbursed_total(advance):
+    """The posted total for ``advance``, from the annotation when the queryset has one."""
+    annotated = getattr(advance, 'posted_disbursed_total', None)
+    if annotated is not None:
+        return annotated
+    return advance.disbursements.filter(status=AdvanceDisbursement.STATUS_POSTED).aggregate(
+        total=Sum('disbursed_amount'),
+    )['total'] or Decimal('0.00')
+
+
 class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
     signatory_task_type = 'salary_advance'
@@ -3769,6 +3790,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_mark_as_paid = serializers.SerializerMethodField()
+    disbursed_total = serializers.SerializerMethodField()
+    outstanding_to_disburse = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
@@ -3779,6 +3802,10 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     # the context); read back as the saved rows. See loan_adjustments.py.
     loan_adjustments = serializers.ListField(child=serializers.DictField(), write_only=True,
                                              required=False)
+    # ``[{run, key, source}]``: arrears HR leaves out of this advance's limit check, stored
+    # in ``skipped_outstandings``. Payroll is unaffected. See outstanding_skips.py.
+    outstanding_skips = serializers.ListField(child=serializers.DictField(), write_only=True,
+                                              required=False)
 
     class Meta:
         model = SalaryAdvance
@@ -3790,7 +3817,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'approved_at', 'reason', 'purpose', 'purpose_display', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info',
-            'emergency_source', 'loan_adjustments',
+            'emergency_source', 'loan_adjustments', 'outstanding_skips',
+            'disbursed_total', 'outstanding_to_disburse',
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
@@ -3805,6 +3833,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             }
             for row in instance.loan_adjustments.select_related('loan__loan_type').order_by('loan_id')
         ] if instance.pk else []
+        data['outstanding_skips'] = instance.skipped_outstandings or []
         return data
 
     def create(self, validated_data):
@@ -3869,10 +3898,14 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return False
 
     def get_can_mark_as_paid(self,obj):
-        if obj.status == 'APPROVED':
-            return True
-        return False
-    
+        return obj.status in ('APPROVED', 'PARTIALLY_DISBURSED')
+
+    def get_disbursed_total(self, obj):
+        return advance_disbursed_total(obj)
+
+    def get_outstanding_to_disburse(self, obj):
+        return obj.advance_amount - advance_disbursed_total(obj)
+
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
@@ -3967,6 +4000,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         # was raised with instalments before the rule existed.
         data['recovery_installments'] = 1
         self._validate_loan_adjustments(data)
+        self._validate_outstanding_skips(data)
         self._validate_headroom(data)
         return data
 
@@ -3987,8 +4021,28 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         employee = data.get('employee') or getattr(instance, 'employee', None)
         data['loan_adjustments'] = module.validate(employee, module.parse(data['loan_adjustments']))
 
+    def _validate_outstanding_skips(self, data):
+        """HR only, and only while the advance is editable. Moves the list to the model
+        field ``skipped_outstandings``."""
+        if 'outstanding_skips' not in data:
+            return
+        if not self.context.get('allow_loan_adjustments'):
+            raise serializers.ValidationError(
+                {'outstanding_skips': 'Outstanding deductions can only be skipped by HR.'})
+        from .utils.utils_salary_advance import loan_adjustments, outstanding_skips as module
+
+        instance = self.instance
+        if instance is not None and instance.status not in loan_adjustments.EDITABLE_STATUSES:
+            raise serializers.ValidationError(
+                {'outstanding_skips': 'Outstanding skips cannot change once an advance is approved.'})
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        period = data.get('recovery_start_period') or getattr(instance, 'recovery_start_period', None)
+        data['skipped_outstandings'] = module.to_saved(
+            module.validate(employee, period, module.parse(data.pop('outstanding_skips'))))
+
     def _validate_headroom(self, data):
         """Basic-salary and projected-net-pay caps. See utils_advance_headroom."""
+        from .utils.utils_salary_advance.outstanding_skips import from_saved
         from .utils.utils_salary_advance.utils_advance_headroom import AdvanceHeadroom
 
         instance = self.instance
@@ -4002,6 +4056,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             employee, period, exclude_pk=getattr(instance, 'pk', None),
             # Omitted: as saved on the advance being edited (none for a new one).
             loan_adjustments=data.get('loan_adjustments'),
+            outstanding_skips=(from_saved(data['skipped_outstandings'])
+                               if 'skipped_outstandings' in data else None),
         ).evaluate()
         if evaluation['headroom'] is None:
             raise serializers.ValidationError({
@@ -4055,20 +4111,28 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
     can_delete = serializers.SerializerMethodField()
+    disbursed_total = serializers.SerializerMethodField()
+    outstanding_to_disburse = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
         fields = [
             'id', 'employee_id', 'employee_name', 'advance_amount','installment_amount',
             'advance_date', 'recovery_period_name', 'recovery_installments',
-            'total_recovered', 'remaining_balance', 'status', 
-            'can_delete','created_at',
+            'total_recovered', 'remaining_balance', 'status',
+            'can_delete','created_at', 'disbursed_total', 'outstanding_to_disburse',
         ]
 
     def get_can_delete(self,obj):
         if obj.status == 'DRAFT':
             return True
         return False
+
+    def get_disbursed_total(self, obj):
+        return advance_disbursed_total(obj)
+
+    def get_outstanding_to_disburse(self, obj):
+        return obj.advance_amount - advance_disbursed_total(obj)
 
     def get_employee_name(self, obj):
         """Get employee's full name"""

@@ -60,7 +60,9 @@ from django.db.models import F, Sum
 from django.utils import timezone
 
 from service_payroll import payroll_sync
-from service_payroll.models import PayrollRecord, PayrollRun, PayrollSettings, SalaryAdvance
+from service_payroll.models import (
+    OutstandingDeductions, PayrollRecord, PayrollRun, PayrollSettings, SalaryAdvance,
+)
 
 from .deductions import mess_fooding, ordering
 from .employment_period import get_paid_window, get_salary_structure_for_period
@@ -181,6 +183,7 @@ class NetPayProjection:
         self.company = employee.employee_company
         self.assumptions = []
         self.warnings = []
+        self.arrears_items = []
 
     # ── Entry point ──────────────────────────────────────────────────────────────────────
 
@@ -294,13 +297,18 @@ class NetPayProjection:
         except Exception:
             return None
         from service_payroll.utils.utils_salary_advance.loan_adjustments import LOAN_OVERRIDES
+        from service_payroll.utils.utils_salary_advance.outstanding_skips import SKIP_OVERRIDES
 
         # HR's loan adjustments for an advance being raised change the salary; saved ones
         # are already in the domain fingerprint.
         overrides = (LOAN_OVERRIDES.get() or {}).get((self.employee.pk, self.pay_period.pk))
         loans = ','.join(f'{pk}={amount}' for pk, (amount, _) in sorted((overrides or {}).items()))
+        skips = ','.join(sorted(
+            f'{run}|{source}|{key}' for run, key, source
+            in (SKIP_OVERRIDES.get() or {}).get((self.employee.pk, self.pay_period.pk), ())
+        ))
         raw = (f'{self.employee.pk}:{self.pay_period.pk}:{self.today.isoformat()}:'
-               f'{self.options.fingerprint()}:{fingerprint}:{loans}')
+               f'{self.options.fingerprint()}:{fingerprint}:{loans}:{skips}')
         return f'{CACHE_PREFIX}:{hashlib.sha1(raw.encode()).hexdigest()}'
 
     # ── Computation ──────────────────────────────────────────────────────────────────────
@@ -388,6 +396,7 @@ class NetPayProjection:
 
     def _calculate(self, flags):
         """The engine, on a throwaway run. Tax that cannot be computed is reported, not fatal."""
+        from .calculation import outstanding as outstanding_recovery
         from .utils_payroll import PayrollUtils
 
         run = PayrollRun.objects.create(
@@ -400,6 +409,10 @@ class NetPayProjection:
         if location is not None:
             run.location.set([location])
         run.employees.set([self.employee])
+        # Before calculating, which draws the same rows down.
+        self.arrears_items = outstanding_recovery.ArrearsLedger(
+            OutstandingDeductions, self.employee, run,
+        ).owed_items()
 
         def attempt(settings):
             with transaction.atomic():
@@ -825,6 +838,7 @@ class NetPayProjection:
             net=_money(record.net_salary),
             carried_forward=carried,
             carried_forward_total=sum(carried.values(), ZERO),
+            arrears_items=self.arrears_items,
             earnings=earnings,
             deductions=deductions,
             totals={

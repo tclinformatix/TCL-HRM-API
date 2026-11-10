@@ -577,7 +577,7 @@ def earned_pay(salary, rate, working_data, rules, pay_period, unpaid_days=0):
     """
     What one salaried employee's attendance earned this pay period.
 
-    ``rate`` is the daily wage, already rounded to the whole taka. Every day of the
+    ``rate`` is the daily wage, unrounded (see :func:`daily_rate`). Every day of the
     partition in :func:`counts_for_rules` earns ``rate x pay%`` of its status's rule -
     present, late, paid leave, holidays and unrecorded days at 100% by default, half days
     and unpaid leave at whatever the company configured, absence at 0% - and so do the
@@ -587,8 +587,8 @@ def earned_pay(salary, rate, working_data, rules, pay_period, unpaid_days=0):
 
     * it never exceeds the salary - a 31-day month against a 30-day divisor would
       otherwise pay 31 days;
-    * a period with nothing unpaid pays exactly the salary - a rate rounded *down*
-      (22000 / 30 = 733) would otherwise pay a full month as 21,990.
+    * a period with nothing unpaid pays exactly the salary - the base is the salary less
+      the unpaid days, never re-derived as rate x paid days.
 
     Returns a dict:
 
@@ -650,16 +650,13 @@ def earned_pay(salary, rate, working_data, rules, pay_period, unpaid_days=0):
             'formula': f'{rate:.2f} (daily salary) x {unpaid_days} (day(s)) = {amount:.2f}',
         })
 
-    earned_base = _quantize(earned)
-    if not unpaid_items:
-        earned_base = salary
-        note = 'Nothing unpaid this period, so the full salary is paid.'
-    elif earned_base > salary:
-        earned_base = salary
-        note = 'Capped at the monthly salary.'
-    else:
-        note = ''
-    earned_base = max(ZERO, _quantize(earned_base))
+    # Monthly salary less every unpaid day (absent, unrecorded, half day, unpaid leave,
+    # not employed). Not daily rate x paid days: that re-derived the pay from the days
+    # present and drifted from the salary with rounding and month length.
+    total_unpaid = sum((item['amount'] for item in unpaid_items), ZERO)
+    earned_base = max(ZERO, _quantize(salary - total_unpaid))
+    note = ('Nothing unpaid this period, so the full salary is paid.' if not unpaid_items
+            else 'Monthly salary less the unpaid days.')
 
     penalty_items = build_attendance_line_items(
         rate, working_data, penalty_rules, pay_period, budget=earned_base,
@@ -678,10 +675,8 @@ def earned_pay(salary, rate, working_data, rules, pay_period, unpaid_days=0):
         'penalty_items': penalty_items,
         'pay_rates': pay_rates,
         'per_day_rate': rate,
-        'explanation': (f'Salary earned for {paid_days.normalize():f} paid day(s) at the daily '
-                        f'rate. {note}').strip(),
-        'formula': (f'{rate:.2f} (daily salary) x {paid_days.normalize():f} (paid days) = '
-                    f'{_quantize(earned):.2f}' + (f' -> {earned_base:.2f}' if earned_base != _quantize(earned) else '')),
+        'explanation': note,
+        'formula': f'{salary:.2f} (monthly salary) - {total_unpaid:.2f} (unpaid days) = {earned_base:.2f}',
     }
 
 
@@ -700,6 +695,10 @@ def daily_rate(employee, structure, pay_period):
     viewset, the forecast could only have got it by copying it -- and a forecast
     that divides by a different number than the run is worse than no forecast,
     because it is wrong in a way nobody can see.
+
+    Deliberately **not** rounded. Rounding the rate first and then multiplying rounds
+    twice: 29000 / 30 = 967 made 11 unpaid days cost 10,637 instead of 10,633. Each
+    amount priced from the rate is rounded once, to the whole taka, where it is made.
     """
     from ...models import PayrollSettings
 
@@ -712,6 +711,4 @@ def daily_rate(employee, structure, pay_period):
         divisor = (pay_period.end_date - pay_period.start_date).days + 1
     if divisor <= 0:
         return Decimal('0')
-    return Decimal(structure.salary_amount / divisor).quantize(
-        Decimal('1'), rounding=ROUND_HALF_UP,
-    )
+    return Decimal(str(structure.salary_amount or 0)) / divisor

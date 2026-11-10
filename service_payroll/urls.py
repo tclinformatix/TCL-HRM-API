@@ -470,6 +470,7 @@ payroll_run_routes = [
 
     # Summary and reporting
     path('<int:pk>/summary/', PayrollRunViewSet.as_view({'get': 'get_payroll_summary'}), name='payroll-run-summary'),
+    path('<int:pk>/run-summary/', PayrollRunViewSet.as_view({'get': 'get_run_summary'}), name='payroll-run-run-summary'),
 
     # Bulk operations
     path('bulk-action/', PayrollRunViewSet.as_view({'post': 'bulk_action'}), name='payroll-run-bulk-action'),

@@ -13,6 +13,8 @@ period:
 
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.db.models import Sum
+
 from service_payroll.models import (
     EmergencyAdvancePayout as Record, PayrollPaymentCollection, PayrollRun,
 )
@@ -188,11 +190,14 @@ def creation_state(employee, pay_period, exclude_record_id=None):
 def _advance_block(advance):
     if advance is None:
         return None
+    disbursed = advance.disbursements.filter(status='POSTED').aggregate(
+        total=Sum('disbursed_amount'))['total'] or ZERO
     return {
         'id': advance.pk,
         'status': advance.status,
         'status_display': advance.get_status_display(),
         'advance_amount': money(advance.advance_amount),
+        'outstanding_to_disburse': money(advance.advance_amount - disbursed),
         'advance_date': advance.advance_date,
         'approved_at': advance.approved_at,
         'recovery_period_name': advance.recovery_start_period.period_name
@@ -225,6 +230,8 @@ def _steps(record, route, payroll_status, advance):
     failed = status in ADVANCE_DEAD
     if failed:
         reached = 1  # drafted and submitted, then turned down
+    elif status == 'PARTIALLY_DISBURSED':
+        reached = order.index('APPROVED')  # still waiting on the rest of the money
     elif status in order:
         reached = order.index(status)
     else:
@@ -269,13 +276,18 @@ def resolution_state(record):
     elif advance is not None and advance.status in ADVANCE_IN_FLIGHT:
         route = ROUTE_ADVANCE
         available_route = ROUTE_ADVANCE
-        paid_reason = salary_paid_reason(advance)
+        # A part-paid advance may be finished regardless of the salary; see
+        # AdvanceDisbursementUtilsBase.assert_disbursable.
+        paid_reason = None if advance.status == 'PARTIALLY_DISBURSED' else salary_paid_reason(advance)
         if advance.status == 'DRAFT':
             act(SUBMIT_ADVANCE, f'Salary advance #{advance.pk} is a draft. Submit it so it goes to '
                                 'the approvers.')
         elif advance.status == 'PENDING':
             act(AWAIT_APPROVAL, f'Salary advance #{advance.pk} is with the approvers. It moves on '
                                 'here as soon as it is approved.')
+        elif advance.status == 'PARTIALLY_DISBURSED':
+            act(DISBURSE_ADVANCE, f'Salary advance #{advance.pk} is partly paid. Disburse the rest '
+                                  'to finish paying the employee.')
         else:
             act(DISBURSE_ADVANCE, f'Salary advance #{advance.pk} is approved. Disburse it to pay the '
                                   'employee and resolve this record.')

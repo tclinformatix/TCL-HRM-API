@@ -278,6 +278,10 @@ class AttendanceRecordUtil:
                 # 'default' means no work schedule was found and a generic shift was
                 # assumed - worth saying out loud rather than presenting as fact.
                 'source': window.source,
+                # The punch times this day accepts, so a punch missing from the list
+                # can be explained by the punch-window settings.
+                'punch_window_start': lower.astimezone(tz).strftime('%d %b %Y %I:%M %p'),
+                'punch_window_end': upper.astimezone(tz).strftime('%d %b %Y %I:%M %p'),
             },
         }
 
@@ -326,54 +330,56 @@ class AttendanceRecordUtil:
             raise
 
     @staticmethod
+    def user_label(user):
+        """
+        "Full Name (EmployeeID)" for a user linked to an employee, "username (Super User)"
+        for a superuser with no employee record, the bare username otherwise, and None
+        when no user was recorded.
+        """
+        if user is None:
+            return None
+        employee = user.employee_profile or EmployeeBasicInformation.objects.filter(
+            employee_id=user.username
+        ).first()
+        if employee:
+            return f"{employee.employee_full_name()} ({employee.employee_id})"
+        if user.is_superuser:
+            return f"{user.username} (Super User)"
+        return user.username
+
+    @staticmethod
     def get_display_notes(record):
         if not record:
             return ""
-        
+
         notes_parts = []
-        
-        if record.manually_attendance_notes:        
-            from employee.models import EmployeeBasicInformation
-            try:
-                created_by = record.created_by.username
-                created_by = EmployeeBasicInformation.objects.get(employee_id=created_by)
-                created_by_id = created_by.employee_id
-                name = created_by.employee_full_name()
-            except:
-                name = 'Admin'
-                created_by_id = 'Super User'
-            
+
+        if record.manually_attendance_notes:
             reason = record.manually_attendance_notes
-    
-            notes_parts.append(f"Manually created by {name}({created_by_id}): {reason}")
-        
+            # The manual-edit path sets only updated_by, so fall back to it.
+            if record.created_by_id:
+                notes_parts.append(f"Manually created by {AttendanceRecordUtil.user_label(record.created_by)}: {reason}")
+            elif record.updated_by_id:
+                notes_parts.append(f"Manually updated by {AttendanceRecordUtil.user_label(record.updated_by)}: {reason}")
+            else:
+                notes_parts.append(f"Manual entry: {reason}")
+
         if record.is_regularized:
-            try:
-                from employee.models import EmployeeBasicInformation
-                regularization = AttendanceRegularizationRequest.objects.filter(
-                    attendance_record=record,
-                    status='approved'
-                ).first()
-                
-                if regularization:
-                    reviewer_name = "Admin"
-                    try:
-                        if regularization.reviewed_by and hasattr(regularization.reviewed_by, 'employee_profile'):
-                            employee = regularization.reviewed_by.employee_profile
-                            reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
-                        elif regularization.reviewed_by:
-                            employee = EmployeeBasicInformation.objects.filter(
-                                employee_id=regularization.reviewed_by.username
-                            ).first()
-                            if employee:
-                                reviewer_name = f"{employee.employee_full_name()} ({employee.employee_id})"
-                    except Exception as e:
-                        pass
-                    remarks = regularization.reviewer_comments or "Approved"
-                    notes_parts.append(f"Regularized by {reviewer_name}: {remarks}")
-            except Exception as e:
-                pass
-    
+            regularization = AttendanceRegularizationRequest.objects.select_related(
+                'reviewed_by__employee_profile'
+            ).filter(
+                attendance_record=record,
+                status='approved'
+            ).first()
+
+            if regularization:
+                remarks = regularization.reviewer_comments or "Approved"
+                reviewer = AttendanceRecordUtil.user_label(regularization.reviewed_by)
+                if reviewer:
+                    notes_parts.append(f"Regularized by {reviewer}: {remarks}")
+                else:
+                    notes_parts.append(f"Regularized: {remarks}")
+
         notes_parts.append("Punches:")
         if record.notes:
             cleaned_notes = record.notes.replace(" +06", "")

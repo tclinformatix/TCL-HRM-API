@@ -129,6 +129,8 @@ class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
     HR's direct appraisal. The ``current_*`` snapshot is taken from the employee by the
     util, never from the payload. ``exclude`` adds the employee to the company's
     auto-increment skip list (or removes them on update when false).
+    ``final_salary`` may be sent instead of ``change_by``: the util keeps it exactly and
+    derives ``change_by`` and ``appraisal_type`` from it against the current salary.
     """
 
     employee = serializers.PrimaryKeyRelatedField(queryset=EmployeeBasicInformation.objects.select_related('employee_company'))
@@ -138,11 +140,12 @@ class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
     final_department = serializers.PrimaryKeyRelatedField(queryset=CompanyDepartment.objects.all(), required=False, allow_null=True)
     effective_from = serializers.DateField()
     exclude = serializers.BooleanField(required=False, write_only=True)
+    final_salary = serializers.DecimalField(max_digits=15, decimal_places=2, min_value=0, required=False, write_only=True)
 
     class Meta:
         model = SalaryAppraisal
         fields = [
-            'id', 'employee', 'appraisal_type', 'change_by',
+            'id', 'employee', 'appraisal_type', 'change_by', 'final_salary',
             'final_designation', 'final_salary_structure', 'final_working_location', 'final_department',
             'effective_from', 'effective_to', 'exclude',
         ]
@@ -157,10 +160,17 @@ class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        appraisal_type = attrs.get('appraisal_type', getattr(self.instance, 'appraisal_type', 'increment'))
-        change_by = attrs.get('change_by', getattr(self.instance, 'change_by', None))
-        if appraisal_type == 'decrement' and change_by is not None and change_by > 100:
-            raise serializers.ValidationError({'change_by': 'A decrement cannot exceed 100%.'})
+        if 'final_salary' in attrs:
+            # change_by and appraisal_type are derived from final_salary by the util
+            attrs.pop('change_by', None)
+            attrs.pop('appraisal_type', None)
+        elif self.instance is None and 'change_by' not in attrs:
+            raise serializers.ValidationError({'change_by': 'Provide either change_by or final_salary.'})
+        else:
+            appraisal_type = attrs.get('appraisal_type', getattr(self.instance, 'appraisal_type', 'increment'))
+            change_by = attrs.get('change_by', getattr(self.instance, 'change_by', None))
+            if appraisal_type == 'decrement' and change_by is not None and change_by > 100:
+                raise serializers.ValidationError({'change_by': 'A decrement cannot exceed 100%.'})
 
         effective_from = attrs.get('effective_from', getattr(self.instance, 'effective_from', None))
         effective_to = attrs.get('effective_to', getattr(self.instance, 'effective_to', None))

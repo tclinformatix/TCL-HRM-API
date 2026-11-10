@@ -124,6 +124,17 @@ class DayShiftRecomputeTest(EngineTestBase):
         record = AttendanceRecord.objects.get(employee=self.employee, date=self.date)
         self.assertEqual(record.status, AttendanceStatus.ABSENT)
 
+    def test_the_exit_date_is_not_recorded_but_the_day_before_is(self):
+        # An exit date is the first day gone: no absence is written for it.
+        self.employee.employee_resigned_date = self.date
+        self.employee.save(update_fields=['employee_resigned_date'])
+        day_before = self.date - dt.timedelta(days=1)
+
+        recompute_days(self.company, [(self.employee.pk, day_before), (self.employee.pk, self.date)])
+
+        self.assertTrue(AttendanceRecord.objects.filter(employee=self.employee, date=day_before).exists())
+        self.assertFalse(AttendanceRecord.objects.filter(employee=self.employee, date=self.date).exists())
+
     def test_recompute_is_idempotent_and_the_second_run_writes_nothing(self):
         self._punch(self.employee, self._at(self.date, 9, 0), PunchState.CHECK_IN)
         self._punch(self.employee, self._at(self.date, 18, 0), PunchState.CHECK_OUT)
@@ -483,3 +494,73 @@ class HistoricalRepairSafetyTest(EngineTestBase):
         record = AttendanceRecord.objects.get(employee=self.employee, date=self.date)
         self.assertIn('10:42:00 AM', record.notes)
         self.assertNotIn('04:42:00 AM', record.notes)
+
+
+class PunchWindowRecomputeTest(EngineTestBase):
+    """
+    The two 1 November cases. A hardcoded three hours either side of the shift dropped
+    every punch outside it, and the day was written absent with the punches on disk.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.employee = self._employee()
+
+    def _record(self):
+        return AttendanceRecord.objects.get(employee=self.employee, date=self.date)
+
+    def test_a_just_after_midnight_punch_makes_the_day_present(self):
+        self._assign(self.employee, self._shift(dt.time(10, 0), dt.time(18, 0)))
+        self._punch(self.employee, self._at(self.date, 0, 3), PunchState.CHECK_IN)
+
+        recompute_range(self.company, self.date, self.date)
+
+        record = self._record()
+        self.assertNotEqual(record.status, AttendanceStatus.ABSENT)
+        self.assertEqual(record.check_in_time, self._at(self.date, 0, 3))
+
+    def test_a_morning_punch_counts_against_an_evening_shift(self):
+        self._assign(self.employee, self._shift(dt.time(20, 0), dt.time(21, 0)))
+        self._punch(self.employee, self._at(self.date, 7, 29), PunchState.CHECK_IN)
+        self._punch(self.employee, self._at(self.date, 16, 35), PunchState.CHECK_OUT)
+
+        recompute_range(self.company, self.date, self.date)
+
+        record = self._record()
+        self.assertEqual(record.status, AttendanceStatus.PRESENT)
+        self.assertEqual(record.check_in_time, self._at(self.date, 7, 29))
+        self.assertEqual(record.source_punch_count, 2)
+
+    def test_a_configured_limit_still_ignores_punches_outside_it(self):
+        settings_obj = AttendanceSettings.objects.get(company=self.company)
+        settings_obj.punch_before_shift_minutes = 60
+        settings_obj.save()
+        self.company.refresh_from_db()  # drop the settings cached on the instance in setUp
+        self._assign(self.employee, self._shift(dt.time(10, 0), dt.time(18, 0)))
+        self._punch(self.employee, self._at(self.date, 7, 0), PunchState.CHECK_IN)
+
+        recompute_range(self.company, self.date, self.date)
+
+        self.assertEqual(self._record().status, AttendanceStatus.ABSENT)
+
+    def test_a_record_whose_punches_moved_away_is_rebuilt_by_the_drain(self):
+        """
+        The real-time drain runs with mark_absent=False and used to skip any day with no
+        punches - leaving a 'present' record built from punches a settings change has
+        since filed under another day.
+        """
+        self._assign(self.employee, self._shift(dt.time(10, 0), dt.time(18, 0)))
+        self._punch(self.employee, self._at(self.date, 2, 0), PunchState.CHECK_IN)
+        recompute_days(self.company, [(self.employee.pk, self.date)])
+        self.assertEqual(self._record().source_punch_count, 1)
+
+        settings_obj = AttendanceSettings.objects.get(company=self.company)
+        settings_obj.day_start_time = dt.time(6, 0)
+        settings_obj.save()
+        self.company.refresh_from_db()
+
+        recompute_days(self.company, [(self.employee.pk, self.date)], mark_absent=False)
+
+        record = self._record()
+        self.assertEqual(record.status, AttendanceStatus.ABSENT)
+        self.assertEqual(record.source_punch_count, 0)

@@ -386,6 +386,34 @@ class HRSalaryAppraisalTest(SalaryAppraisalTestBase):
         self.assertEqual(appraisal.final_salary_structure, self.structure)
         self.assertTrue(PeriodicTask.objects.filter(name=f'apply_salary_appraisal_{appraisal.pk}').exists())
 
+    def test_create_with_final_salary_keeps_it_exactly(self):
+        payload = self.payload(final_salary='17391.30')
+        del payload['change_by']
+        response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        appraisal = SalaryAppraisal.objects.get(pk=response.data['id'])
+        self.assertEqual(appraisal.final_salary, Decimal('17391.30'))
+        self.assertEqual(appraisal.change_by, Decimal('73.91'))
+        self.assertEqual(appraisal.appraisal_type, 'increment')
+
+    def test_final_salary_below_current_is_a_decrement(self):
+        response = self.client_for(self.hr_user).post(
+            f'{HR_APPRAISALS}create/', self.payload(appraisal_type='increment', final_salary='9000'), format='json',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        appraisal = SalaryAppraisal.objects.get(pk=response.data['id'])
+        self.assertEqual(appraisal.appraisal_type, 'decrement')
+        self.assertEqual(appraisal.change_by, Decimal('10.00'))
+        self.assertEqual(appraisal.final_salary, Decimal('9000.00'))
+
+    def test_update_without_salary_fields_keeps_the_exact_final_salary(self):
+        client = self.client_for(self.hr_user)
+        appraisal_id = client.post(f'{HR_APPRAISALS}create/', self.payload(final_salary='17391.30'), format='json').data['id']
+        new_date = self.today + dt.timedelta(days=20)
+        response = client.patch(f'{HR_APPRAISALS}{appraisal_id}/update/', {'effective_from': str(new_date)}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(Decimal(response.data['final_salary']), Decimal('17391.30'))
+
     def test_exclude_adds_the_employee_to_the_skip_list(self):
         response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', self.payload(exclude=True), format='json')
         self.assertEqual(response.status_code, 201, response.data)
@@ -396,6 +424,9 @@ class HRSalaryAppraisalTest(SalaryAppraisalTestBase):
         for label, payload in {
             'zero change': self.payload(change_by='0'),
             'decrement over 100': self.payload(appraisal_type='decrement', change_by='150'),
+            'no change_by or final_salary': {k: v for k, v in self.payload().items() if k != 'change_by'},
+            'final salary equals current': self.payload(final_salary='10000'),
+            'negative final salary': self.payload(final_salary='-1'),
             "other company's designation": self.payload(final_designation=self.beta_designation.id),
             'no effective from': self.payload(effective_from=None),
         }.items():

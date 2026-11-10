@@ -241,6 +241,27 @@ class LateUploadTest(IngestTestBase):
             'a late-uploaded punch dirtied the wrong day',
         )
 
+    def test_a_punch_outside_the_shift_still_dirties_its_day(self):
+        """
+        00:03 against a 09:00-17:00 shift used to fall in no shift's window, so the poll
+        queued nothing and the day sat absent until someone resynced it by hand.
+        """
+        from attendance.tasks import ingest_window
+
+        row = self.raw('10115', '2026-07-01 00:03:00', PunchState.CHECK_IN)
+
+        with mock.patch.object(BiotimeClient, 'fetch_transactions', return_value=[row]), \
+                mock.patch.object(BiotimeClient, 'authenticate', return_value='tok'):
+            stored, queued = ingest_window(
+                self.company, timezone.now() - dt.timedelta(hours=48), timezone.now(),
+            )
+
+        self.assertEqual((stored, queued), (1, 1))
+        self.assertEqual(
+            list(AttendanceRecomputeQueue.objects.values_list('employee_id', 'date')),
+            [(self.employee.pk, self.date)],
+        )
+
     def test_a_quiet_poll_queues_nothing(self):
         from attendance.tasks import ingest_window
 

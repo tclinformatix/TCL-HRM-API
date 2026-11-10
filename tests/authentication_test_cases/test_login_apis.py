@@ -50,7 +50,6 @@ class LoginViewTest(TestCase):
         # Create a designation
         self.designation = Designation.objects.create(
             company=self.company,
-            department=self.department,
             title="Software Engineer"
         )
         
@@ -84,7 +83,18 @@ class LoginViewTest(TestCase):
             employee_profile=self.employee
         )
         
-        # Create a verified user
+        # Create a verified user. Sign-in also needs an employee record that still has
+        # access (see employee_is_active), so it gets one.
+        self.verified_employee = EmployeeBasicInformation.objects.create(
+            employee_id="TSTCO002",
+            employee_first_name="Jane",
+            employee_last_name="Doe",
+            employee_company=self.company,
+            employee_working_location=self.location,
+            employee_department=self.department,
+            employee_designation=self.designation,
+            employee_joining_date=timezone.now().date()
+        )
         self.verified_user = HRMUser.objects.create_user(
             username="TSTCO002",
             email="jane.doe@example.com",
@@ -208,8 +218,10 @@ class LoginViewTest(TestCase):
         
         response = self.client.post(self.login_url, data, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertEqual(response.data['error'], 'No account found with this Email address')
+        # Same answer as a wrong password, so the response does not reveal which
+        # accounts exist.
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.data['error'], 'Invalid credentials')
         
     def test_login_with_nonexistent_username(self):
         """Test login attempt with username/employee_id that doesn't exist"""
@@ -220,8 +232,8 @@ class LoginViewTest(TestCase):
         
         response = self.client.post(self.login_url, data, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertEqual(response.data['error'], 'No account found with this Employee ID')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.data['error'], 'Invalid credentials')
         
     def test_login_with_invalid_data(self):
         """Test login attempt with invalid data format"""
@@ -242,8 +254,7 @@ class LoginViewTest(TestCase):
         # which caused issues with Django's ORM
         fixed_time = timezone.now()
         
-        with patch('random.choices') as mock_choices:
-            mock_choices.return_value = ['1', '2', '3', '4', '5', '6']
+        with patch('authentication.session_security.secrets.randbelow', return_value=123456):
             
             # Create an instance of LoginView explicitly
             view = LoginView()
@@ -293,7 +304,7 @@ class LoginViewTest(TestCase):
         view.request = request
         
         # Mock the _get_client_ip method
-        with patch('system_manager.utils.PrivateUserData._get_client_ip') as mock_get_ip:
+        with patch('system_manager.utils.private_user_data.PrivateUserData._get_client_ip') as mock_get_ip:
             mock_get_ip.return_value = '127.0.0.1'
             
             # Test logging successful login

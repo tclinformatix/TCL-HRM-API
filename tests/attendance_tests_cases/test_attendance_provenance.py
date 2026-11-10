@@ -84,8 +84,13 @@ class ProvenanceTestBase(TestCase):
             punch_state=int(state), area_alias='HO',
         )
 
+    def end_of_day(self):
+        # The day owns punches up to the next day's 00:00 handover, so a fetch that
+        # stops at 23:59 leaves its last minute unfetched.
+        return timezone.make_aware(dt.datetime.combine(self.date + dt.timedelta(days=1), dt.time(0, 0)), self.tz)
+
     def cover_whole_day(self):
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59, day=1 if False else 31))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
 
     def recompute(self, run=None):
         return recompute_days(self.company, [(self.employee.pk, self.date)], run=run)
@@ -105,7 +110,7 @@ class DataConfidenceTest(ProvenanceTestBase):
         Coverage from 12:38 onward, exactly as the 48-hour reconcile left it. The
         afternoon punches are real; the morning is unknown, so the day is not confirmed.
         """
-        record_fetch(self.company, self.at(12, 38), self.at(23, 59))
+        record_fetch(self.company, self.at(12, 38), self.end_of_day())
         self.punch(self.at(16, 15), PunchState.CHECK_OUT)
         self.punch(self.at(18, 7), PunchState.CHECK_IN)
 
@@ -116,7 +121,7 @@ class DataConfidenceTest(ProvenanceTestBase):
         self.assertTrue(record.provisional_reason)
 
     def test_a_fully_fetched_day_is_confirmed(self):
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
         self.punch(self.at(10, 16), PunchState.CHECK_IN)
         self.punch(self.at(18, 7), PunchState.CHECK_OUT)
 
@@ -140,7 +145,7 @@ class DataConfidenceTest(ProvenanceTestBase):
 
     def test_a_leading_checkout_marks_the_day_provisional(self):
         """First punch typed as a departure - either a bad reader or missing punches."""
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
         self.punch(self.at(16, 15), PunchState.CHECK_OUT)
         self.punch(self.at(18, 7), PunchState.CHECK_IN)
 
@@ -152,7 +157,7 @@ class DataConfidenceTest(ProvenanceTestBase):
 
     def test_filling_the_gap_promotes_the_record_unattended(self):
         """The whole point: once the punches arrive, the hedge goes away by itself."""
-        record_fetch(self.company, self.at(12, 38), self.at(23, 59))
+        record_fetch(self.company, self.at(12, 38), self.end_of_day())
         self.punch(self.at(16, 15), PunchState.CHECK_OUT)
         self.recompute()
         self.assertEqual(
@@ -172,7 +177,7 @@ class DataConfidenceTest(ProvenanceTestBase):
 class RevisionTrailTest(ProvenanceTestBase):
 
     def test_a_run_records_what_it_changed(self):
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
         self.punch(self.at(10, 16), PunchState.CHECK_IN)
         self.punch(self.at(18, 7), PunchState.CHECK_OUT)
         self.recompute()
@@ -195,7 +200,7 @@ class RevisionTrailTest(ProvenanceTestBase):
 
     def test_an_unchanged_record_writes_no_revision(self):
         """Revisions must not become a per-run copy of the whole table."""
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
         self.punch(self.at(10, 16), PunchState.CHECK_IN)
         self.punch(self.at(18, 7), PunchState.CHECK_OUT)
         self.recompute()
@@ -206,7 +211,7 @@ class RevisionTrailTest(ProvenanceTestBase):
         self.assertEqual(AttendanceRecordRevision.objects.filter(run=run).count(), 0)
 
     def test_recompute_range_opens_and_closes_a_run(self):
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
         self.punch(self.at(10, 16), PunchState.CHECK_IN)
 
         result = recompute_range(self.company, self.date, self.date)
@@ -220,7 +225,7 @@ class RevisionTrailTest(ProvenanceTestBase):
 class RollbackTest(ProvenanceTestBase):
 
     def _first_then_second(self):
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
         self.punch(self.at(10, 16), PunchState.CHECK_IN)
         self.punch(self.at(18, 7), PunchState.CHECK_OUT)
         recompute_range(self.company, self.date, self.date)
@@ -310,7 +315,7 @@ class RealTimeDrainAuditTest(ProvenanceTestBase):
     def test_a_drain_that_changes_something_records_a_run(self):
         from attendance.tasks import drain_attendance_recompute_queue
 
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
         self.punch(self.at(10, 16), PunchState.CHECK_IN)
         self.punch(self.at(18, 7), PunchState.CHECK_OUT)
         self._queue()
@@ -326,7 +331,7 @@ class RealTimeDrainAuditTest(ProvenanceTestBase):
         """One row a minute for 'nothing happened' is how an audit trail stops being read."""
         from attendance.tasks import drain_attendance_recompute_queue
 
-        record_fetch(self.company, self.at(0, 0, day=30), self.at(23, 59))
+        record_fetch(self.company, self.at(0, 0, day=30), self.end_of_day())
         self.punch(self.at(10, 16), PunchState.CHECK_IN)
         self._queue()
         drain_attendance_recompute_queue()

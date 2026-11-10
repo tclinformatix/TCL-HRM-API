@@ -1,3 +1,4 @@
+import datetime
 import uuid
 
 from django.db import models
@@ -99,16 +100,65 @@ class AttendanceSettings(models.Model):
     time_zone = models.CharField(max_length=100,null=True,blank=True,default="Asia/Dhaka")
 
     week_start_date = models.IntegerField(default=5) #0=monday, 6=Sunday
-    
+
+    # Which punches belong to a shift. The company default; a location can override all
+    # three with a LocationAttendanceSettings row.
+    punch_before_shift_minutes = models.IntegerField(
+        null=True, blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(1440)],
+        help_text="How early before shift start a punch still counts. Empty means any time.",
+    )
+    punch_after_shift_minutes = models.IntegerField(
+        null=True, blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(1440)],
+        help_text="How late after shift end a punch still counts. Empty means any time.",
+    )
+    day_start_time = models.TimeField(
+        default=datetime.time(0, 0),
+        help_text="When one attendance day ends and the next begins, for shifts that do not cross it.",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     def __str__(self):
         return f"Attendance Settings for {self.company.name}"
-    
+
     class Meta:
         verbose_name = "Attendance Setting"
         verbose_name_plural = "Attendance Settings"
+
+
+class LocationAttendanceSettings(models.Model):
+    """
+    A location's own punch window, replacing the company default when present.
+
+    All three values apply together: a NULL limit here means "any time" for this
+    location, not "inherit the company's limit".
+    """
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='location_attendance_settings')
+    location = models.OneToOneField(CompanyLocation, on_delete=models.CASCADE, related_name='location_attendance_settings')
+
+    punch_before_shift_minutes = models.IntegerField(
+        null=True, blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(1440)],
+    )
+    punch_after_shift_minutes = models.IntegerField(
+        null=True, blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(1440)],
+    )
+    day_start_time = models.TimeField(default=datetime.time(0, 0))
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Attendance Settings for {self.location.name}"
+
+    class Meta:
+        verbose_name = "Location Attendance Setting"
+        verbose_name_plural = "Location Attendance Settings"
 
 
 class WorkShift(models.Model):

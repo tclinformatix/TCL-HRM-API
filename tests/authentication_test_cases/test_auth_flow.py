@@ -717,7 +717,7 @@ class HelperMethodsTest(TestCase):
         request.META['HTTP_USER_AGENT'] = 'Test Browser'
         view.request = request
 
-        with patch('system_manager.utils.PrivateUserData._get_client_ip', return_value='127.0.0.1'):
+        with patch('system_manager.utils.private_user_data.PrivateUserData._get_client_ip', return_value='127.0.0.1'):
             view._log_authentication(self.user, 'LOGIN', {'test': 'data'})
 
         log = AuthenticationLog.objects.filter(user=self.user).last()

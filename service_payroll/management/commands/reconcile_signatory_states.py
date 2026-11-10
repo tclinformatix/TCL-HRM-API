@@ -33,7 +33,7 @@ WORKFLOWS = {
     ),
     'salary_advance': (
         'service_payroll', 'SalaryAdvance', ('PENDING',),
-        ('APPROVED', 'DISBURSED', 'PAID', 'RECOVERED'),
+        ('APPROVED', 'PARTIALLY_DISBURSED', 'DISBURSED', 'PAID', 'RECOVERED'),
     ),
     'payroll_payment_collection': (
         'service_payroll', 'PayrollPaymentCollection', ('PENDING',), ('APPROVED', 'PAID'),

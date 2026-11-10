@@ -33,6 +33,7 @@ PLACEHOLDERS = {
     'employee_id': ('Employee ID', 'Employee'),
     'designation': ('Designation', 'Employee'),
     'department': ('Department', 'Employee'),
+    'working_location': ('Working Location (Project)', 'Employee'),
     'joining_date': ('Joining Date', 'Employee'),
     'employee_email': ('Employee Email', 'Employee'),
     'employee_phone': ('Employee Phone', 'Employee'),
@@ -139,6 +140,7 @@ def _payroll_collection_context(record, *, employee, company, salary):
         'employee_id': employee.employee_id,
         'designation': getattr(employee.employee_designation, 'title', '') or '',
         'department': getattr(employee.employee_department, 'name', '') or '',
+        'working_location': getattr(employee.employee_working_location, 'name', '') or '',
         'joining_date': fmt_date(getattr(employee, 'employee_joining_date', None)),
         'employee_email': getattr(employee, 'employee_personal_email', '') or '',
         'employee_phone': (getattr(employee, 'employee_personal_contact_no', '')
@@ -212,6 +214,7 @@ def build_context(record, module, *, employee, company, salary):
         'employee_id': employee.employee_id,
         'designation': getattr(employee.employee_designation, 'title', '') or '',
         'department': getattr(employee.employee_department, 'name', '') or '',
+        'working_location': getattr(employee.employee_working_location, 'name', '') or '',
         'joining_date': fmt_date(getattr(employee, 'employee_joining_date', None)),
         'employee_email': getattr(employee, 'employee_personal_email', '') or '',
         'employee_phone': (getattr(employee, 'employee_personal_contact_no', '')

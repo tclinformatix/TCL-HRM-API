@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 
 from .holiday_calendar import HolidayCalendar
 from .models import AttendanceRecord, AttendanceRegularizationRequest, BiotimePunch
-from .shift_resolver import ownership_window, resolve_windows
+from .shift_resolver import ownership_window, owning_dates_for, resolve_windows
 
 logger = logging.getLogger(__name__)
 
@@ -168,15 +168,12 @@ class ReportContext:
 
         by_pair = defaultdict(list)
         for employee_id, punch_time, area, terminal in rows:
-            for window in windows_by_employee.get(employee_id, ()):
-                lower, upper = ownership_window(window)
-                if lower <= punch_time < upper:
-                    by_pair[(employee_id, window.date)].append({
-                        'time': punch_time,
-                        'location': area or 'Unknown',
-                        'terminal': terminal or 'Unknown',
-                    })
-                    break
+            for window in owning_dates_for(punch_time, windows_by_employee.get(employee_id, ())):
+                by_pair[(employee_id, window.date)].append({
+                    'time': punch_time,
+                    'location': area or 'Unknown',
+                    'terminal': terminal or 'Unknown',
+                })
         return by_pair
 
     # -- queries ----------------------------------------------------------

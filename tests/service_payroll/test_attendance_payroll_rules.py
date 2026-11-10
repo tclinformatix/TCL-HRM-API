@@ -754,7 +754,7 @@ class AttendancePayrollRuleAPITests(APITestCase):
         })
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.assertEqual(response.data['daily_wage'], '1000')
+        self.assertEqual(response.data['daily_wage'], '1000.00')
         descriptions = [item['description'] for item in response.data['line_items']]
         self.assertEqual(descriptions, ['Half Day Deduction'])
         self.assertEqual(response.data['line_items'][0]['amount'], '1000')
