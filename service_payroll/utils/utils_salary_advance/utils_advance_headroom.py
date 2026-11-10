@@ -51,10 +51,10 @@ BINDING_NET = 'NET'
 #: An advance the employee still owes on. RECOVERED and REJECTED are done; DRAFT has not
 #: been asked for yet (and is excluded so editing one does not count against itself
 #: twice — the draft being edited is excluded by pk as well).
-OPEN_STATUSES = ('PENDING', 'APPROVED', 'DISBURSED', 'PAID')
+OPEN_STATUSES = ('PENDING', 'APPROVED', 'PARTIALLY_DISBURSED', 'DISBURSED', 'PAID')
 
 #: Open, but not yet visible to the payroll engine (it recovers DISBURSED only).
-NOT_YET_RECOVERABLE = ('PENDING', 'APPROVED')
+NOT_YET_RECOVERABLE = ('PENDING', 'APPROVED', 'PARTIALLY_DISBURSED')
 
 INVALID_PERIOD = 'INVALID_PERIOD'
 

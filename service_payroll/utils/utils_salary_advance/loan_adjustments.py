@@ -29,7 +29,7 @@ from decimal import Decimal
 LOAN_OVERRIDES = ContextVar('salary_advance_loan_overrides', default=None)
 
 #: An advance from approval on. Before that its adjustments are a proposal.
-EFFECTIVE_STATUSES = ('APPROVED', 'DISBURSED', 'PAID', 'RECOVERED')
+EFFECTIVE_STATUSES = ('APPROVED', 'PARTIALLY_DISBURSED', 'DISBURSED', 'PAID', 'RECOVERED')
 
 #: While the advance itself can still be edited, so can its adjustments.
 EDITABLE_STATUSES = ('DRAFT', 'PENDING')

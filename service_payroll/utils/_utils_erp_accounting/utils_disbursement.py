@@ -90,10 +90,27 @@ class DisbursementUtilsBase:
         """Refuse, with a ValidationError, a parent that may not be paid out for a reason of
         its own. Runs after the status check; the default has none."""
 
+    #: Statuses a disbursement may be made from.
+    disbursable_statuses = ('APPROVED', 'DISBURSED')
+
+    def status_after_disburse(self, parent):
+        """The parent's status once a disbursement is recorded against it."""
+        return 'DISBURSED'
+
+    def status_after_void(self, parent):
+        """The parent's status once a disbursement is voided: back to APPROVED only if
+        nothing else is still paid out."""
+        return 'APPROVED' if self._posted_total(parent) == ZERO else parent.status
+
     # --------------------------------------------------------------- helpers
 
-    def _get_parent(self, pk):
-        parent = self.parent_model.objects.select_related('employee').filter(pk=pk).first()
+    def _get_parent(self, pk, lock=False):
+        """``lock`` holds the row until the transaction ends, so two payments against the
+        same parent cannot both pass the outstanding check and overpay it."""
+        queryset = self.parent_model.objects.select_related('employee')
+        if lock:
+            queryset = queryset.select_for_update(of=('self',))
+        parent = queryset.filter(pk=pk).first()
         if not parent:
             raise ValidationError(f"No {self.label} found with id {pk}.")
         PrivateUserData.can_action(self.request, self.parent_company(parent).pk)
@@ -119,9 +136,9 @@ class DisbursementUtilsBase:
 
         Returns ``(disbursement, erp_response)``.
         """
-        parent = self._get_parent(pk)
+        parent = self._get_parent(pk, lock=True)
 
-        if parent.status not in ('APPROVED', 'DISBURSED'):
+        if parent.status not in self.disbursable_statuses:
             raise ValidationError(
                 f"This {self.label} is {parent.status}. Only an approved {self.label} can "
                 f"be disbursed."
@@ -171,7 +188,7 @@ class DisbursementUtilsBase:
 
         # Only after ERP has the voucher. A failure above leaves this untouched, and the
         # rollback takes the disbursement row with it.
-        parent.status = 'DISBURSED'
+        parent.status = self.status_after_disburse(parent)
         parent.save()
 
         self.audit_logger.log_action(
@@ -224,6 +241,15 @@ class DisbursementUtilsBase:
         batch_cheque = data.get('cheque') or {}
         acting = self._acting_employee()
 
+        # Taken up front and in pk order, so two overlapping batches queue rather than
+        # deadlock. The reads below then see whatever the earlier batch committed.
+        parent_ids = [item.get('id') or item.get('pk') for item in items]
+        list(
+            self.parent_model.objects.select_for_update()
+            .filter(pk__in=[parent_id for parent_id in parent_ids if parent_id])
+            .order_by('pk').values_list('pk', flat=True)
+        )
+
         company = None
         rows = []
         for position, item in enumerate(items, start=1):
@@ -232,7 +258,7 @@ class DisbursementUtilsBase:
                 raise ValidationError(f"Item {position} of this batch names no {self.label}.")
 
             parent = self._get_parent(parent_id)
-            if parent.status not in ('APPROVED', 'DISBURSED'):
+            if parent.status not in self.disbursable_statuses:
                 raise ValidationError(
                     f"This {self.label} ({parent.pk}) is {parent.status}. Only an approved "
                     f"{self.label} can be disbursed, so the batch was not paid out."
@@ -291,7 +317,7 @@ class DisbursementUtilsBase:
         # Only after ERP has the voucher, and in the same transaction, so a failure above
         # takes every disbursement row and every status change back with it.
         for parent, _ in rows:
-            parent.status = 'DISBURSED'
+            parent.status = self.status_after_disburse(parent)
             parent.save()
 
         self.audit_logger.log_action(
@@ -452,10 +478,10 @@ class DisbursementUtilsBase:
             voided.status = self.model.STATUS_VOIDED
             voided.save(update_fields=['status', 'updated_at'])
 
-            # Back to APPROVED only if nothing else is still paid out.
             voided_parent = getattr(voided, self.parent_field)
-            if self._posted_total(voided_parent) == ZERO:
-                voided_parent.status = 'APPROVED'
+            new_status = self.status_after_void(voided_parent)
+            if new_status != voided_parent.status:
+                voided_parent.status = new_status
                 voided_parent.save()
 
         self.audit_logger.log_action(
@@ -693,10 +719,28 @@ class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
     id_key = 'advance_disbursement_id'
     label = 'salary advance'
 
+    # DISBURSED is out: it now means fully paid, and payroll is recovering it.
+    disbursable_statuses = ('APPROVED', 'PARTIALLY_DISBURSED')
+
+    def status_after_disburse(self, parent):
+        return 'DISBURSED' if self.outstanding_to_disburse(parent) <= ZERO else 'PARTIALLY_DISBURSED'
+
+    def status_after_void(self, parent):
+        if self._posted_total(parent) == ZERO:
+            return 'APPROVED'
+        return 'PARTIALLY_DISBURSED' if self.outstanding_to_disburse(parent) > ZERO else parent.status
+
     def erp_post(self, client, payload):
         return client.post_advance_disbursement(payload)
 
     def assert_disbursable(self, parent):
+        # These checks guard the decision to pay the advance at all, which the first payment
+        # made. Applying them to later parts would strand the balance: payroll skips a part-paid
+        # advance, so its period's salary can be paid before the advance is finished, and it
+        # could then never reach DISBURSED or be recovered.
+        if parent.status == 'PARTIALLY_DISBURSED':
+            return
+
         from service_payroll.utils.utils_salary_advance.utils_advance_salary_paid import (
             salary_paid_reason,
         )

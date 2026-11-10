@@ -29,7 +29,7 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
     REJECTABLE_STATUSES = ('PENDING', 'APPROVED')
     #: Paid out (PAID is the retired name for DISBURSED) or fully recovered. See
     #: EmployeeLoanSignatoryHandler.MONEY_MOVED_STATUSES for what the old guards allowed.
-    MONEY_MOVED_STATUSES = ('DISBURSED', 'PAID', 'RECOVERED')
+    MONEY_MOVED_STATUSES = ('PARTIALLY_DISBURSED', 'DISBURSED', 'PAID', 'RECOVERED')
 
     def _get_salary_advance(self, hrm_object_id, lock=False):
         from ...models import SalaryAdvance
@@ -201,6 +201,7 @@ def register():
             'PENDING': 'pending',
             'APPROVED': 'approved',
             'REJECTED': 'rejected',
+            'PARTIALLY_DISBURSED': ERP_DISBURSED,
             'DISBURSED': ERP_DISBURSED,
             'PAID': ERP_DISBURSED,
             'RECOVERED': ERP_COMPLETED,

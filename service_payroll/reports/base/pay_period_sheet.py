@@ -212,7 +212,7 @@ def sheet_rows(ctx, flavour, period, company, params):
 
     # ── approved, never paid out ────────────────────────────────────────────
     undisbursed = (flavour.model.objects
-                   .filter(status='APPROVED')
+                   .filter(status__in=('APPROVED', 'PARTIALLY_DISBURSED'))
                    .exclude(pk__in=records.keys())
                    .select_related(*EMPLOYEE_SELECT_RELATED, *flavour.select_related(),
                                    *(('recovery_start_period',) if flavour.key == 'advance'
@@ -232,7 +232,10 @@ def sheet_rows(ctx, flavour, period, company, params):
             'balance_before': balance,
             'balance_after': balance,
             'outcome': NOT_DISBURSED,
-            'remark': ('Approved but not disbursed — payroll only recovers it once it '
+            'remark': ('Not fully disbursed — payroll only recovers it once it has been '
+                       'paid out in full'
+                       if record.status == 'PARTIALLY_DISBURSED' else
+                       'Approved but not disbursed — payroll only recovers it once it '
                        'has been paid out'),
         })
 

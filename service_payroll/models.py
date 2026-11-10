@@ -1737,6 +1737,8 @@ class SalaryAdvance(models.Model):
         ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
+        # Some of the approved amount has been paid out, not all of it.
+        ('PARTIALLY_DISBURSED', 'Partially Disbursed'),
         ('DISBURSED', 'Disbursed'),
         # Legacy. Everything that held it was migrated to DISBURSED (migration 0099); it
         # stays in the choices so historical audit rows still render a label, and is never
@@ -1754,6 +1756,8 @@ class SalaryAdvance(models.Model):
     # undisbursed advance takes an installment out of the salary of somebody who has received
     # nothing — the employee is repaying a loan they never got. Recovery starts when the money
     # actually leaves, which is what AdvanceDisbursement records and what sets DISBURSED.
+    # PARTIALLY_DISBURSED is deliberately absent: payroll leaves an advance alone until the
+    # whole amount has been paid out.
     #
     # Run `manage.py audit_advance_recovery` to see advances that were recovered against under
     # the old rule before relying on this.
@@ -1762,7 +1766,7 @@ class SalaryAdvance(models.Model):
     # Exists and is not finished. PAID is included because historical rows may still carry
     # it: it is the retired value DISBURSED replaced, and a statistic that dropped it would
     # under-report every advance paid out before this module existed.
-    LIVE_STATUSES = ('APPROVED', 'DISBURSED', 'PAID')
+    LIVE_STATUSES = ('APPROVED', 'PARTIALLY_DISBURSED', 'DISBURSED', 'PAID')
 
     # The "paid out" bucket in a status breakdown. See EmployeeLoan.APPROVED_STATUSES —
     # same reasoning: DISBURSED is what PAID became, and a count of one without the other

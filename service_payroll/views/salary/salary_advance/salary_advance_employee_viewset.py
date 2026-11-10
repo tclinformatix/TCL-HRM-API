@@ -5,7 +5,10 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from system_manager.utils.audit_log import AuditLogMixin
-from service_payroll.serializers import SalaryAdvance,SalaryAdvanceListSerializer,SalaryAdvanceSerializer
+from service_payroll.serializers import (
+    SalaryAdvance, SalaryAdvanceListSerializer, SalaryAdvanceSerializer,
+    with_advance_disbursed_total,
+)
 from employee.models import EmployeeBasicInformation
 from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
@@ -154,7 +157,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
                 queryset = queryset.filter(recovery_start_period_id=pay_period_id)
 
             # Order by most recent first
-            queryset = queryset.order_by('-created_at')
+            queryset = with_advance_disbursed_total(queryset).order_by('-created_at')
 
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)

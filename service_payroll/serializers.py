@@ -8,7 +8,8 @@ from .models import *
 from business_company.models import Company
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, DecimalField, Q, Sum, Value
+from django.db.models.functions import Coalesce
 from django.core.exceptions import ObjectDoesNotExist
 
 logger = logging.getLogger(__name__)
@@ -3752,6 +3753,26 @@ class BulkLoanActionSerializer(serializers.Serializer):
         
         return value
     
+def with_advance_disbursed_total(queryset):
+    """Annotate what has been paid out, so a list does not query it per row."""
+    return queryset.annotate(posted_disbursed_total=Coalesce(
+        Sum('disbursements__disbursed_amount',
+            filter=Q(disbursements__status=AdvanceDisbursement.STATUS_POSTED)),
+        Value(Decimal('0.00')),
+        output_field=DecimalField(max_digits=15, decimal_places=2),
+    ))
+
+
+def advance_disbursed_total(advance):
+    """The posted total for ``advance``, from the annotation when the queryset has one."""
+    annotated = getattr(advance, 'posted_disbursed_total', None)
+    if annotated is not None:
+        return annotated
+    return advance.disbursements.filter(status=AdvanceDisbursement.STATUS_POSTED).aggregate(
+        total=Sum('disbursed_amount'),
+    )['total'] or Decimal('0.00')
+
+
 class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
     signatory_task_type = 'salary_advance'
@@ -3769,6 +3790,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_mark_as_paid = serializers.SerializerMethodField()
+    disbursed_total = serializers.SerializerMethodField()
+    outstanding_to_disburse = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
@@ -3795,6 +3818,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info',
             'emergency_source', 'loan_adjustments', 'outstanding_skips',
+            'disbursed_total', 'outstanding_to_disburse',
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
@@ -3874,10 +3898,14 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return False
 
     def get_can_mark_as_paid(self,obj):
-        if obj.status == 'APPROVED':
-            return True
-        return False
-    
+        return obj.status in ('APPROVED', 'PARTIALLY_DISBURSED')
+
+    def get_disbursed_total(self, obj):
+        return advance_disbursed_total(obj)
+
+    def get_outstanding_to_disburse(self, obj):
+        return obj.advance_amount - advance_disbursed_total(obj)
+
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
@@ -4083,20 +4111,28 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
     can_delete = serializers.SerializerMethodField()
+    disbursed_total = serializers.SerializerMethodField()
+    outstanding_to_disburse = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
         fields = [
             'id', 'employee_id', 'employee_name', 'advance_amount','installment_amount',
             'advance_date', 'recovery_period_name', 'recovery_installments',
-            'total_recovered', 'remaining_balance', 'status', 
-            'can_delete','created_at',
+            'total_recovered', 'remaining_balance', 'status',
+            'can_delete','created_at', 'disbursed_total', 'outstanding_to_disburse',
         ]
 
     def get_can_delete(self,obj):
         if obj.status == 'DRAFT':
             return True
         return False
+
+    def get_disbursed_total(self, obj):
+        return advance_disbursed_total(obj)
+
+    def get_outstanding_to_disburse(self, obj):
+        return obj.advance_amount - advance_disbursed_total(obj)
 
     def get_employee_name(self, obj):
         """Get employee's full name"""
