@@ -3757,6 +3757,15 @@ def advance_disbursed_total(advance):
     return advance.disbursed_amount
 
 
+def advance_display_balance(advance):
+    """Remaining Balance as people read it: the approved amount less what has been recovered.
+
+    The model's ``remaining_balance`` differs for a part-paid advance — it holds only what
+    payroll may recover so far — so it is not shown as is.
+    """
+    return f'{advance.advance_amount - advance.total_recovered:.2f}'
+
+
 class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
     signatory_task_type = 'salary_advance'
@@ -3808,6 +3817,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data['remaining_balance'] = advance_display_balance(instance)
         data['loan_adjustments'] = [
             {
                 'loan': row.loan_id,
@@ -4117,6 +4127,11 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
 
     def get_outstanding_to_disburse(self, obj):
         return obj.advance_amount - advance_disbursed_total(obj)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['remaining_balance'] = advance_display_balance(instance)
+        return data
 
     def get_employee_name(self, obj):
         """Get employee's full name"""

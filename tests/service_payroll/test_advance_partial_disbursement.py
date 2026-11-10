@@ -138,6 +138,9 @@ class StatusTransitionTests(_PartialAdvanceFixture):
         self.assertTrue(detail.data['can_mark_as_paid'])
         self.assertEqual(Decimal(str(detail.data['disbursed_total'])), Decimal('4000'))
         self.assertEqual(Decimal(str(detail.data['outstanding_to_disburse'])), Decimal('6000'))
+        # Shown as the approved amount less recoveries; payroll's own figure stays at 4,000.
+        self.assertEqual(Decimal(detail.data['remaining_balance']), Decimal('10000'))
+        self.assertEqual(advance.remaining_balance, Decimal('4000.00'))
 
         rows = self.client.get(f'{BASE}fetch-all/', {
             'company_id': self.company.pk, 'status': 'PARTIALLY_DISBURSED',
@@ -147,6 +150,7 @@ class StatusTransitionTests(_PartialAdvanceFixture):
         row = rows.data['results'][0]
         self.assertEqual(row['id'], advance.pk)
         self.assertEqual(Decimal(str(row['outstanding_to_disburse'])), Decimal('6000'))
+        self.assertEqual(Decimal(row['remaining_balance']), Decimal('10000'))
 
     def test_a_partial_advance_cannot_be_rejected(self):
         advance = self._advance('APPROVED')
