@@ -8,8 +8,7 @@ from .models import *
 from business_company.models import Company
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from django.db.models import Count, DecimalField, Q, Sum, Value
-from django.db.models.functions import Coalesce
+from django.db.models import Count, Q, Sum
 from django.core.exceptions import ObjectDoesNotExist
 
 logger = logging.getLogger(__name__)
@@ -3753,24 +3752,9 @@ class BulkLoanActionSerializer(serializers.Serializer):
         
         return value
     
-def with_advance_disbursed_total(queryset):
-    """Annotate what has been paid out, so a list does not query it per row."""
-    return queryset.annotate(posted_disbursed_total=Coalesce(
-        Sum('disbursements__disbursed_amount',
-            filter=Q(disbursements__status=AdvanceDisbursement.STATUS_POSTED)),
-        Value(Decimal('0.00')),
-        output_field=DecimalField(max_digits=15, decimal_places=2),
-    ))
-
-
 def advance_disbursed_total(advance):
-    """The posted total for ``advance``, from the annotation when the queryset has one."""
-    annotated = getattr(advance, 'posted_disbursed_total', None)
-    if annotated is not None:
-        return annotated
-    return advance.disbursements.filter(status=AdvanceDisbursement.STATUS_POSTED).aggregate(
-        total=Sum('disbursed_amount'),
-    )['total'] or Decimal('0.00')
+    """What has been paid out on ``advance``, kept on the row by the disbursement utils."""
+    return advance.disbursed_amount
 
 
 class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
@@ -4190,10 +4174,10 @@ class SalaryAdvanceRecoverySerializer(serializers.ModelSerializer):
 
         if recovery_amount > 0:
             instance.total_recovered += recovery_amount
-            instance.remaining_balance = instance.advance_amount - instance.total_recovered
+            instance.remaining_balance = instance.recoverable_base() - instance.total_recovered
 
             # Update status if fully recovered
-            if instance.remaining_balance <= 0:
+            if instance.remaining_balance <= 0 and instance.status != 'PARTIALLY_DISBURSED':
                 instance.status = 'RECOVERED'
 
         # Update other fields

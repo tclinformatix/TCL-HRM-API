@@ -9,6 +9,7 @@ for one bonus would bury the warnings that matter.
 
 Disbursements are not registered separately: posting one flips its advance or loan to
 DISBURSED and voiding it flips it back, which those sources already see through ``is_live``.
+A part-payment on an advance moves its ``disbursed_amount``, which is tracked.
 """
 
 from service_payroll.utils.utils_payroll.deductions.mess_fooding import CHARGEABLE_HEADER_STATUSES
@@ -35,7 +36,7 @@ def register_all():
         key='salary_advance', label='Salary Advance', model=SalaryAdvance,
         is_live=lambda a: a.status in SalaryAdvance.RECOVERABLE_STATUSES,
         tracked_fields=('employee_id', 'advance_amount', 'recovery_start_period_id',
-                        'recovery_installments', 'installment_amount'),
+                        'recovery_installments', 'installment_amount', 'disbursed_amount'),
         impacts=lambda a: [Impact(a.employee_id, start=a.recovery_start_period.start_date)],
         describe=lambda a: f'Advance of {_money(a.advance_amount)} recovering in '
                            f'{a.recovery_installments} installment(s)',

@@ -121,6 +121,9 @@ class DisbursementUtilsBase:
         """The parent's status once a disbursement is recorded against it."""
         return 'DISBURSED'
 
+    def refresh_parent_totals(self, parent):
+        """Copy what the disbursement rows now say onto the parent, before it is saved."""
+
     def status_after_void(self, parent):
         """The parent's status once a disbursement is voided: back to APPROVED only if
         nothing else is still paid out."""
@@ -212,6 +215,7 @@ class DisbursementUtilsBase:
 
         # Only after ERP has the voucher. A failure above leaves this untouched, and the
         # rollback takes the disbursement row with it.
+        self.refresh_parent_totals(parent)
         parent.status = self.status_after_disburse(parent)
         parent.save()
 
@@ -341,6 +345,7 @@ class DisbursementUtilsBase:
         # Only after ERP has the voucher, and in the same transaction, so a failure above
         # takes every disbursement row and every status change back with it.
         for parent, _ in rows:
+            self.refresh_parent_totals(parent)
             parent.status = self.status_after_disburse(parent)
             parent.save()
 
@@ -509,10 +514,9 @@ class DisbursementUtilsBase:
             voided.save(update_fields=['status', 'updated_at'])
 
             voided_parent = getattr(voided, self.parent_field)
-            new_status = self.status_after_void(voided_parent)
-            if new_status != voided_parent.status:
-                voided_parent.status = new_status
-                voided_parent.save()
+            self.refresh_parent_totals(voided_parent)
+            voided_parent.status = self.status_after_void(voided_parent)
+            voided_parent.save()
 
         self.audit_logger.log_action(
             request=self.request, action='UPDATE',
@@ -761,8 +765,13 @@ class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
     id_key = 'advance_disbursement_id'
     label = 'salary advance'
 
-    # DISBURSED is out: it now means fully paid, and payroll is recovering it.
+    # DISBURSED is out: it means the whole amount has been paid.
     disbursable_statuses = ('APPROVED', 'PARTIALLY_DISBURSED')
+
+    def refresh_parent_totals(self, parent):
+        # Payroll recovers a part-paid advance only up to this, and a change to it is what
+        # flags an already-calculated run as stale (payroll_sync tracks the field).
+        parent.disbursed_amount = self._posted_total(parent)
 
     def status_after_disburse(self, parent):
         return 'DISBURSED' if self.outstanding_to_disburse(parent) <= ZERO else 'PARTIALLY_DISBURSED'

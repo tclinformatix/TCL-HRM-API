@@ -131,8 +131,7 @@ def recovery_preview(request, payroll_run_id):
     included_advances = {row['advance_id'] for row in advances}
     for advance in (SalaryAdvance.objects
                     .filter(employee_id__in=employee_ids, remaining_balance__gt=0,
-                            status__in=('APPROVED', 'PARTIALLY_DISBURSED',
-                                        *SalaryAdvance.RECOVERABLE_STATUSES))
+                            status__in=('APPROVED', *SalaryAdvance.RECOVERABLE_STATUSES))
                     .exclude(pk__in=included_advances)
                     .select_related('employee', 'employee__employee_department',
                                     'employee__employee_designation',
@@ -140,8 +139,6 @@ def recovery_preview(request, payroll_run_id):
         start = advance.recovery_start_period
         if advance.status == 'APPROVED':
             reason = 'Approved but not disbursed yet'
-        elif advance.status == 'PARTIALLY_DISBURSED':
-            reason = 'Not fully disbursed yet'
         elif start and start.start_date > period.end_date:
             reason = f'Recovery starts {start.period_name}'
         else:

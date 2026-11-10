@@ -136,7 +136,7 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 Q(status__icontains=search)
             )
         # Order by most recent first
-        queryset = with_advance_disbursed_total(queryset).order_by('-created_at')
+        queryset = queryset.order_by('-created_at')
         paginator = Pagination()
         page = paginator.paginate_queryset(queryset, self.request)
         serializer = SalaryAdvanceListSerializer(page, many=True)
