@@ -2135,8 +2135,153 @@ PROCUREMENT = Tab(
     ),
 )
 
+# Sales, over ERP's order-to-cash chain. Same parameter rules as procurement:
+# ERP's company UUID as `company_id`; the period only to the reports whose
+# `build()` reads `ctx.date_range` (register, analysis, statement, DSO,
+# collection effectiveness). Backlog, delivered-not-invoiced and ageing are
+# as-at positions and say so through `dropped_filters`.
+SALES_PARAMS = {COMPANY: 'company_id'}
+SALES_EXPORT_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+SALES_POSITION_PARAMS = {COMPANY: 'company_id'}
 
-TABS = (WORKSPACE, HR, PAYROLL, PROJECTS, FINANCE, PROCUREMENT, INVENTORY, REQUISITION)
+SALES_VIEWERS = ((F.SALES_REPORTS, F.VIEW),)
+
+SALES = Tab(
+    key='sales',
+    label='Sales',
+    icon='solar:hand-money-broken',
+    service=ERP,
+    order=65,
+    description='Net sales, order backlog, what is owed and how fast it comes in.',
+    filters=(COMPANY, DATE_RANGE),
+    widgets=(
+        Widget(
+            key='sales.summary',
+            label='Sales at a glance',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/analytics/sales/summary/',
+            requires=SALES_VIEWERS,
+            description=(
+                'Net sales and credit notes for the period, the open order backlog, '
+                'goods delivered but not invoiced, receivables and DSO.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=SALES_EXPORT_PARAMS,
+            drilldown='/sales-management/sales-reports',
+            order=10,
+            exports=(
+                Export(
+                    label='Sales register',
+                    service=ERP,
+                    path='/api/sales/reports/sales-register/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Open orders & backlog',
+                    service=ERP,
+                    path='/api/sales/reports/open-orders/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Delivered, not invoiced',
+                    service=ERP,
+                    path='/api/sales/reports/delivered-not-invoiced/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Days sales outstanding',
+                    service=ERP,
+                    path='/api/sales/reports/dso/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='sales.series',
+            label='Revenue trend',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/sales/series/',
+            requires=SALES_VIEWERS,
+            description='Posted revenue per month off the ledger: sales documents, construction billing, other.',
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=SALES_PARAMS,
+            order=20,
+            exports=(
+                Export(
+                    label='Sales analysis',
+                    service=ERP,
+                    path='/api/sales/reports/sales-analysis/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='sales.customers',
+            label='Top customers',
+            kind='table',
+            service=ERP,
+            endpoint='/api/analytics/sales/customers/',
+            requires=SALES_VIEWERS,
+            description='Customers with the most net sales in the period, and what each still owes.',
+            refresh_seconds=600,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=SALES_EXPORT_PARAMS,
+            drilldown='/sales-management/customers',
+            order=30,
+            exports=(
+                Export(
+                    label='Customer statement',
+                    service=ERP,
+                    path='/api/sales/reports/customer-statement/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='sales.ageing',
+            label='Receivables by age',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/sales/ageing/',
+            requires=SALES_VIEWERS,
+            description='What customers owe today, by days past due, and the most overdue.',
+            refresh_seconds=300,
+            filters=(COMPANY,),
+            param_map=SALES_PARAMS,
+            drilldown='/sales-management/receivables',
+            order=40,
+            exports=(
+                Export(
+                    label='AR ageing',
+                    service=ERP,
+                    path='/api/sales/reports/ar-ageing/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Collection effectiveness',
+                    service=ERP,
+                    path='/api/sales/reports/collection-efficiency/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+    ),
+)
+
+
+TABS = (WORKSPACE, HR, PAYROLL, PROJECTS, FINANCE, PROCUREMENT, SALES, INVENTORY, REQUISITION)
 
 
 # ---------------------------------------------------------------------------

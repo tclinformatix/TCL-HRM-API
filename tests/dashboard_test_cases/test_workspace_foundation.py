@@ -537,6 +537,10 @@ class CrossServiceParameterTest(WorkspaceTestBase):
         # dead stock, reorder, batch expiry and ageing are as-at positions.
         'Turnover & days on hand', 'Material consumption', 'Stock movement summary',
         'Goods receipt register', 'QC register', 'ABC analysis',
+        # The sales hub. Absent deliberately: open orders, delivered-not-invoiced
+        # and AR ageing are as-at positions.
+        'Sales register', 'Sales analysis', 'Customer statement', 'Days sales outstanding',
+        'Collection effectiveness',
     }
 
     def test_every_export_either_takes_the_period_or_declares_it_dropped(self):
