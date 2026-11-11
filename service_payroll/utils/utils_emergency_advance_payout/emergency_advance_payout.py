@@ -593,6 +593,9 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
         by_employee = {}
         for record in records:
             advance = record.salary_advance
+            if advance is not None and advance.status == 'REJECTED':
+                # A signatory already turned this request down — the payroll has nothing to act on.
+                continue
             if advance is not None and advance.status in ADVANCE_IN_FLIGHT:
                 key = 'advance_in_flight'
             elif approved and not record.payroll_is_paid:

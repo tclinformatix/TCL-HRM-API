@@ -418,6 +418,18 @@ class PayrollWarningTests(_EmergencyFixture):
         data = self.client.get(f'{BASE}for-run/', {'payroll_run_id': run.pk}).data
         self.assertEqual([g['key'] for g in data['groups']], ['advance_in_flight'])
 
+    def test_a_record_whose_advance_was_rejected_needs_no_attention(self):
+        run = self._calculated_october_run(self.ho_employee)
+        state = self._state(self.ho_employee, self.october).data
+        record = self._record(self.ho_employee, self.october, amount=str(min(Decimal('1000'), state['max_amount'])))
+        self._start_advance(record)
+        advance = SalaryAdvance.objects.get(emergency_source=record)
+        advance.status = 'REJECTED'
+        advance.save()
+        data = self.client.get(f'{BASE}for-run/', {'payroll_run_id': run.pk}).data
+        self.assertEqual(data['groups'], [])
+        self.assertEqual(data['record_count'], 0)
+
     def test_records_no_longer_raise_sync_issues(self):
         run = self._calculated_october_run(self.ho_employee)
         state = self._state(self.ho_employee, self.october).data
