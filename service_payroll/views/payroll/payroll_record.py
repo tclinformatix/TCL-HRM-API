@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Prefetch, Q, Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -61,13 +61,26 @@ class PayrollRecordViewSet(BulkJobActionsMixin, AuditLogMixin, viewsets.ViewSet)
             payroll_run = PayrollRun.objects.select_related('company').get(pk=payroll_run_id)
             PrivateUserData.can_action(self.request,payroll_run.company.pk)
             # select_related for the location/department/designation the serializer reads —
-            # without it the sheet costs four extra queries per employee.
+            # without it the sheet costs four extra queries per employee. The run, line items
+            # and outstanding rows are read per record by the serializer too; prefetched here
+            # they cost a fixed handful of queries for the whole sheet instead of several
+            # per employee.
             queryset = (
                 PayrollRecord.objects
                 .filter(payroll_run__id=payroll_run_id)
                 .select_related(
                     'employee', 'employee__employee_working_location',
+                    'payroll_run', 'payroll_run__company',
                     *RECORD_SNAPSHOT_SELECT,
+                )
+                .prefetch_related(
+                    Prefetch('line_items', queryset=(
+                        PayrollLineItem.objects
+                        .select_related('allowance_type', 'deduction_type')
+                        .order_by('created_at', 'id'))),
+                    Prefetch('outstandingdeductions_set', queryset=(
+                        OutstandingDeductions.objects
+                        .select_related('employee', 'payroll_run__pay_period'))),
                 )
                 .order_by('employee__employee_id')
             )

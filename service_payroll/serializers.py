@@ -4701,7 +4701,12 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         # `id` breaks the tie: every line item of a record is written by one bulk_create, so
         # they share a created_at to the microsecond and ordering by it alone returned them
         # in a different order on each request. `id` is the order the engine emitted them.
-        items = obj.line_items.all().order_by('created_at', 'id')  # ascending
+        # A caller that prefetched them (the records sheet) ordered them the same way;
+        # `.order_by()` here would bypass that cache and query again.
+        if 'line_items' in getattr(obj, '_prefetched_objects_cache', {}):
+            items = obj.line_items.all()
+        else:
+            items = obj.line_items.all().order_by('created_at', 'id')  # ascending
         return PayrollLineItemSerializer(items, many=True).data
     
     def get_overtime_hours(self,obj):
@@ -4714,7 +4719,10 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         # Scope to this payroll record. Filtering by employee alone attached
         # every outstanding row the employee has ever had - including ones
         # raised in later pay periods - to every one of their past records.
-        records = OutstandingDeductions.objects.filter(payroll_record=obj)
+        if 'outstandingdeductions_set' in getattr(obj, '_prefetched_objects_cache', {}):
+            records = obj.outstandingdeductions_set.all()
+        else:
+            records = OutstandingDeductions.objects.filter(payroll_record=obj)
         serializer = OutstandingDeductionsSerializer(records,many=True)
         return serializer.data
 
