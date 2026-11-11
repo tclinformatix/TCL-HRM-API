@@ -4312,6 +4312,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
                 {
                     "id": location.id,
                     "name": location.name,
+                    "short_name": location.short_name,
                 }
                 for location in obj.location.all()
             ]

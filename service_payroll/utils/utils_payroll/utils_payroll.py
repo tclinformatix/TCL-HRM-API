@@ -2321,7 +2321,7 @@ class PayrollUtils(AuditLogMixin):
         return rounded
 
     @staticmethod
-    def update_payroll_record_calculation(record_data):
+    def update_payroll_record_calculation(record_data, user=None):
 
         try:
             with transaction.atomic():
@@ -2350,6 +2350,13 @@ class PayrollUtils(AuditLogMixin):
                 # Get payroll run and employee
                 payroll_run = payroll_record.payroll_run
                 employee = payroll_record.employee
+
+                # Salary Location picked on the record sheet. Applied before the working
+                # data is recomputed below, so the calendar is the new location's.
+                from .payroll_location import apply_record_location_change
+                apply_record_location_change(
+                    payroll_record, record_data.get('employee_payroll_location_id'), user=user)
+
                 payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
 
                 if payroll_run.skip_loan_for_employee and payroll_run.skip_loan_for_employees.filter(pk=employee.pk).exists():

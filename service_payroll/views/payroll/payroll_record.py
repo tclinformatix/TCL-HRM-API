@@ -249,7 +249,7 @@ class PayrollRecordViewSet(BulkJobActionsMixin, AuditLogMixin, viewsets.ViewSet)
                     try:
                         print(f"Processing update for employee: {record.get('employee_id_display', 'Unknown')}")
                         
-                        p_r = PayrollUtils.update_payroll_record_calculation(record)
+                        p_r = PayrollUtils.update_payroll_record_calculation(record, user=request.user)
                         payroll_run = p_r.payroll_run
                         
                         # Verify the calculation is correct
