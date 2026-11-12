@@ -749,6 +749,13 @@ payroll_sync_issue_routes = [
     path('<int:pk>/dismiss/', PayrollSyncIssueViewSet.as_view({'post': 'dismiss'}), name='payroll-sync-issues-dismiss'),
 ]
 
+# Employees the last whole-run calculation skipped.
+from service_payroll.views.payroll.payroll_calculation_skip import PayrollCalculationSkipViewSet
+payroll_calculation_skip_routes = [
+    path('for-run/', PayrollCalculationSkipViewSet.as_view({'get': 'for_run'}), name='payroll-calculation-skips-for-run'),
+    path('<int:pk>/dismiss/', PayrollCalculationSkipViewSet.as_view({'post': 'dismiss'}), name='payroll-calculation-skips-dismiss'),
+]
+
 # My Payroll Payment Collection (employee self-service) routes
 from service_payroll.views.payroll.payroll_payment_collection.my_payroll_payment_collection_viewset import (
     MyPayrollPaymentCollectionViewSet,
@@ -818,6 +825,7 @@ urlpatterns = [
     path('payroll-payment-collection/', include(employee_payroll_payment_collection_routes)),
     path('emergency-advance-payouts/', include(emergency_advance_payout_routes)),
     path('payroll-sync-issues/', include(payroll_sync_issue_routes)),
+    path('payroll-calculation-skips/', include(payroll_calculation_skip_routes)),
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),

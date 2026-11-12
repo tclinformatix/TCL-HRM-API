@@ -51,6 +51,7 @@ from service_payroll.utils.utils_workhours import get_employee_salary_for_the_mo
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll import payroll_sync
+from service_payroll.utils.utils_payroll import calculation_skips
 from service_payroll.utils.utils_payroll import attendance_rules
 from service_payroll.utils.utils_payroll.payroll_location import (
     RECORD_SNAPSHOT_SELECT, annotate_payroll_location, payroll_location, payroll_location_name,
@@ -896,6 +897,9 @@ class PayrollUtils(AuditLogMixin):
         records, errors = PayrollUtils.calculate_employees_on_run(payroll_run, employees)
         PayrollUtils.recalculate_run_totals(payroll_run)
         payroll_sync.resolve_issues(payroll_run, employees)
+        calculation_skips.clear_calculation_skips(
+            payroll_run, [record.employee_id for record in records if record],
+        )
         return records, errors
 
     def addable_employees(self, pk):
@@ -1134,10 +1138,14 @@ class PayrollUtils(AuditLogMixin):
                 'calculation_warnings': [],
             }
 
+            # (employee, reason) for everyone this calculation could not pay; stored so the
+            # run page keeps showing them after a reload. See calculation_skips.
+            skipped = []
             for employee, reason in ineligible_employees:
-                message = f"Skipped employee {employee.employee_id}: {reason}"
+                message = calculation_skips.skip_message(employee, reason)
                 calculation_summary['calculation_errors'].append(message)
                 errors.append(message)
+                skipped.append((employee, reason))
 
             # A mess fooding sheet still in DRAFT means nobody at that location is charged
             # for their meals, and nothing anywhere used to say so.
@@ -1168,12 +1176,11 @@ class PayrollUtils(AuditLogMixin):
                 skip_loan = False
                 payroll_settings = settings_by_company.get(employee.employee_company_id)
                 if payroll_settings is None:
-                    message = (
-                        f"Skipped employee {employee.employee_id}: no payroll settings "
-                        f"configured for their company."
-                    )
+                    reason = 'no payroll settings configured for their company'
+                    message = calculation_skips.skip_message(employee, reason)
                     calculation_summary['calculation_errors'].append(message)
                     errors.append(message)
+                    skipped.append((employee, reason))
                     continue
                 fiscal_start_year = payroll_settings.fiscal_start
                 fiscal_end_year = payroll_settings.fiscal_end
@@ -1196,13 +1203,16 @@ class PayrollUtils(AuditLogMixin):
                         calculation_summary['total_net_pay'] += payroll_record.net_salary
 
                     else:
-                        calculation_summary['calculation_errors'].append(
-                            f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
-                        )
-                        errors.append(f"No salary Structure for employee : {employee.employee_id}")
+                        reason = 'no active salary structure'
+                        message = calculation_skips.skip_message(employee, reason)
+                        calculation_summary['calculation_errors'].append(message)
+                        errors.append(message)
+                        skipped.append((employee, reason))
                 except Exception as e:
-                    message = f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
+                    reason = f"error calculating payroll: {str(e)}"
+                    message = calculation_skips.skip_message(employee, reason)
                     calculation_summary['calculation_errors'].append(message)
+                    skipped.append((employee, reason))
                     # Also surface it in `errors`, which is what the response shows the user.
                     # A per-employee failure used to be recorded only in calculation_summary
                     # and so never reached the screen.
@@ -1255,6 +1265,7 @@ class PayrollUtils(AuditLogMixin):
             payroll_run.include_loans = include_loans
             payroll_run.include_advances = include_advances
             payroll_run.save()
+            calculation_skips.sync_calculation_skips(payroll_run, skipped)
             # Every record now reflects its inputs as they stand.
             payroll_sync.resolve_issues(payroll_run)
 

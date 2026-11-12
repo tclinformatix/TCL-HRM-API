@@ -4636,6 +4636,47 @@ class PayrollSyncIssue(models.Model):
         return f'{self.source_label} #{self.object_id} — {self.employee_id} in run {self.payroll_run_id}'
 
 
+class PayrollRunCalculationSkip(models.Model):
+    """An employee in a run that the last whole-run calculation could not pay.
+
+    Rewritten by every whole-run calculate (``utils_payroll.calculation_skips``): an employee
+    no longer skipped loses their row, and every snooze or dismissal is cleared so each skip
+    shows again.
+    """
+
+    DISMISS_SNOOZED = 'SNOOZED'
+    DISMISS_PERMANENT = 'DISMISSED'
+    DISMISS_CHOICES = [
+        (DISMISS_SNOOZED, 'Snoozed'),
+        (DISMISS_PERMANENT, 'Dismissed'),
+    ]
+
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='calculation_skips')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE,
+                                 related_name='payroll_calculation_skips')
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    dismissal = models.CharField(max_length=10, choices=DISMISS_CHOICES, blank=True, default='')
+    dismissed_at = models.DateTimeField(null=True, blank=True)
+    dismissed_until = models.DateTimeField(null=True, blank=True)
+    dismissed_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                     null=True, blank=True, related_name='+')
+
+    class Meta:
+        verbose_name = 'Payroll Run Calculation Skip'
+        verbose_name_plural = 'Payroll Run Calculation Skips'
+        ordering = ['employee__employee_id']
+        constraints = [
+            models.UniqueConstraint(fields=['payroll_run', 'employee'],
+                                    name='uniq_payroll_run_calculation_skip'),
+        ]
+
+    def __str__(self):
+        return f'{self.employee_id} skipped in run {self.payroll_run_id}: {self.reason}'
+
+
 class PayrollRunSimulation(models.Model):
     """
     A saved "what would this run pay" preview. Never a payroll.
