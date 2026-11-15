@@ -541,6 +541,9 @@ class CrossServiceParameterTest(WorkspaceTestBase):
         # and AR ageing are as-at positions.
         'Sales register', 'Sales analysis', 'Customer statement', 'Days sales outstanding',
         'Collection effectiveness',
+        # The production hub. Absent deliberately: WIP balance is an as-at position.
+        'Production output', 'Yield', 'Production order register', 'Cost per unit',
+        'Material consumption vs BOM', 'Work-center utilisation', 'Absorption vs actual', 'Plant notional P&L',
     }
 
     def test_every_export_either_takes_the_period_or_declares_it_dropped(self):

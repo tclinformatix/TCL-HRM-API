@@ -2281,7 +2281,158 @@ SALES = Tab(
 )
 
 
-TABS = (WORKSPACE, HR, PAYROLL, PROJECTS, FINANCE, PROCUREMENT, SALES, INVENTORY, REQUISITION)
+# Production, over ERP's plant chain: output, cost against standard, yield, WIP and
+# capacity. Same parameter rules as sales: the period only to the reports whose
+# `build()` reads `ctx.date_range`; WIP balance is an as-at position.
+PRODUCTION_PARAMS = {COMPANY: 'company_id'}
+PRODUCTION_EXPORT_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+PRODUCTION_POSITION_PARAMS = {COMPANY: 'company_id'}
+
+PRODUCTION_VIEWERS = ((F.PRODUCTION_REPORTS, F.VIEW),)
+
+PRODUCTION = Tab(
+    key='production',
+    label='Production',
+    icon='solar:buildings-3-broken',
+    service=ERP,
+    order=67,
+    description='What came off the line, what it cost against standard, yield, WIP and how busy the plants were.',
+    filters=(COMPANY, DATE_RANGE),
+    widgets=(
+        Widget(
+            key='production.summary',
+            label='Production at a glance',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/analytics/production/summary/',
+            requires=PRODUCTION_VIEWERS,
+            description=(
+                'Output at standard for the period, value yield of the orders completed, the variance on '
+                'the orders closed, WIP at the period end and work-center utilisation.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=PRODUCTION_EXPORT_PARAMS,
+            drilldown='/production-management/production-reports',
+            order=10,
+            exports=(
+                Export(
+                    label='Production output',
+                    service=ERP,
+                    path='/api/production/reports/production-output/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Yield',
+                    service=ERP,
+                    path='/api/production/reports/production-yield/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='WIP balance',
+                    service=ERP,
+                    path='/api/production/reports/wip-balance/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Production order register',
+                    service=ERP,
+                    path='/api/production/reports/production-order-register/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='production.series',
+            label='Output & variance trend',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/production/series/',
+            requires=PRODUCTION_VIEWERS,
+            description='Output at standard per month, and the variance on the orders closed each month.',
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=PRODUCTION_PARAMS,
+            order=20,
+            exports=(
+                Export(
+                    label='Cost per unit',
+                    service=ERP,
+                    path='/api/production/reports/cost-per-unit/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='production.items',
+            label='Products',
+            kind='table',
+            service=ERP,
+            endpoint='/api/analytics/production/items/',
+            requires=PRODUCTION_VIEWERS,
+            description='Products made in the period: output, standard against actual unit cost, and yield.',
+            refresh_seconds=600,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=PRODUCTION_EXPORT_PARAMS,
+            drilldown='/production-management/production-orders',
+            order=30,
+            exports=(
+                Export(
+                    label='Material consumption vs BOM',
+                    service=ERP,
+                    path='/api/production/reports/material-consumption/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='production.work_centers',
+            label='Work-center utilisation',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/production/work-centers/',
+            requires=PRODUCTION_VIEWERS,
+            description='Hours used against hours available on each work center, busiest first.',
+            refresh_seconds=600,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=PRODUCTION_EXPORT_PARAMS,
+            drilldown='/production-management/work-centers',
+            order=40,
+            exports=(
+                Export(
+                    label='Work-center utilisation',
+                    service=ERP,
+                    path='/api/production/reports/work-center-utilisation/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Absorption vs actual',
+                    service=ERP,
+                    path='/api/production/reports/absorption-vs-actual/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Plant notional P&L',
+                    service=ERP,
+                    path='/api/production/reports/plant-pnl/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+    ),
+)
+
+
+TABS = (WORKSPACE, HR, PAYROLL, PROJECTS, FINANCE, PROCUREMENT, SALES, PRODUCTION, INVENTORY, REQUISITION)
 
 
 # ---------------------------------------------------------------------------

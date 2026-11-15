@@ -65,6 +65,8 @@ INVENTORY_REPORTS = 'inventory-reports'
 # The sales report hub's feature, which also gates the sales tab: anyone who can
 # run the report a widget summarises can see the widget.
 SALES_REPORTS = 'sales-reports'
+# The production report hub's feature, which gates the production tab the same way.
+PRODUCTION_REPORTS = 'production-reports'
 STOCK_ANALYTICS = 'stock-analytics'
 WAREHOUSE_MANAGEMENT = 'warehouse-management'
 # The inventory module's own page features, read by the inventory tab's work
