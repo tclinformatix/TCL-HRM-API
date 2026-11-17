@@ -218,7 +218,7 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
             builder.add_choices('route', Record.ROUTE_CHOICES)
             builder.add_choices('next_action', S.NEXT_ACTION_CHOICES)
         if params.get('employee') == 'true':
-            builder.add_employee(status=['Active'])
+            builder.add_employee(status=['Active'],all=True)
         if params.get('pay_period') == 'true':
             self._add_pay_periods(builder)
         return builder.build()

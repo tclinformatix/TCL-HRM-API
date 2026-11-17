@@ -217,11 +217,13 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_employee(self,key="employees",status=[],limit=20):
+    def add_employee(self,key="employees",status=[],limit=20,all=False):
         from employee.models import EmployeeBasicInformation
         self.require_company()
-        queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id,
-                                                           employee_working_location__in=self.user_locations)
+        if all:
+            queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id)
+        else:
+            queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id,employee_working_location__in=self.user_locations)
         if status != []:
             queryset = queryset.filter(employee_status__in=status)
         # Both filters are multi-select in the UI (`?location_id=20,19,1`).
