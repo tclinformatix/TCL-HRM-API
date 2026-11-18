@@ -25,6 +25,7 @@ The fixture is ``_AdviceFixture`` from ``test_bank_advice``: a two-location APPR
 run whose employees include one with no account number and one with no net pay.
 """
 
+from decimal import Decimal
 from unittest import mock
 
 from rest_framework import status
@@ -255,3 +256,141 @@ class BankAdviceCancellationTests(_SettlementFixture):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.advice.refresh_from_db()
         self.assertEqual(self.advice.status, BankAdvice.STATUS_CANCELLED)
+
+
+class PartPaymentAdviceSettlementTests(_AdviceFixture):
+    """
+    An advice raised for *part* of a salary.
+
+    Settlement used to wait for every record on the letter to be paid in full, so an
+    advice for half a salary would never settle — and the next batch against it would
+    pay the same half again. A line is now settled once its own amount has gone out
+    under the letter.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.advice = self._generate(
+            location_ids=None,
+            employee_ids=[self.ho_employee.employee_id, self.site_employee.employee_id],
+            amounts={self.ho_employee.employee_id: '20000.00',
+                     self.site_employee.employee_id: '50000.00'})
+        self.advice.status = BankAdvice.STATUS_ISSUED
+        self.advice.save(update_fields=['status'])
+        self.codes = [self.ho_employee.employee_id, self.site_employee.employee_id]
+
+    def _mark_paid(self, employee_ids, **disbursement):
+        body = {'payment_date': '2026-07-05', 'employee_ids': employee_ids,
+                'disbursement': {'method': 'BANK', 'bank_advice_id': self.advice.pk,
+                                 **disbursement}}
+        with mock.patch.object(PayrollUtils, '_post_disbursement_to_erp') as post:
+            response = self.client.post(
+                f'/api/service_payroll/payroll-runs/{self.run.pk}/mark-paid/',
+                body, format='json')
+        return response, post
+
+    def _record(self, employee):
+        return PayrollRecord.objects.get(payroll_run=self.run, employee=employee)
+
+    def test_the_batch_pays_the_advised_part(self):
+        response, post = self._mark_paid(self.codes)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        amounts = post.call_args.kwargs['amounts']
+        self.assertEqual(amounts[self.ho_employee.employee_id], Decimal('20000.00'))
+        self.assertEqual(amounts[self.site_employee.employee_id], Decimal('50000.00'))
+
+    def test_a_part_paid_advice_settles_though_the_records_are_still_owed(self):
+        self._mark_paid(self.codes)
+
+        self.advice.refresh_from_db()
+        self.assertEqual(self.advice.status, BankAdvice.STATUS_DISBURSED)
+        self.assertFalse(self._record(self.ho_employee).is_paid)
+        self.assertEqual(self._record(self.ho_employee).outstanding, Decimal('28500.00'))
+
+    def test_a_settled_line_is_never_paid_twice(self):
+        """Pay one line, then try it again: the second batch is refused, nothing posts."""
+        self._mark_paid([self.ho_employee.employee_id])
+        self.advice.refresh_from_db()
+        self.assertEqual(self.advice.status, BankAdvice.STATUS_ISSUED)
+
+        response, post = self._mark_paid([self.ho_employee.employee_id])
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('already been paid', str(response.data))
+        post.assert_not_called()
+        self.assertEqual(self._record(self.ho_employee).outstanding, Decimal('28500.00'))
+
+    def test_a_letter_split_across_two_batches_settles_on_the_second(self):
+        self._mark_paid([self.ho_employee.employee_id])
+        response, _ = self._mark_paid([self.site_employee.employee_id])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.advice.refresh_from_db()
+        self.assertEqual(self.advice.status, BankAdvice.STATUS_DISBURSED)
+
+    def test_the_detail_reports_what_is_left_on_each_line(self):
+        self._mark_paid([self.ho_employee.employee_id])
+
+        response = self.client.get(
+            f'/api/service_payroll/payroll/bank-advice/{self.advice.pk}/')
+
+        lines = {row['employee']: row for row in response.data['lines']}
+        ho = lines[self.ho_employee.employee_id]
+        site = lines[self.site_employee.employee_id]
+        self.assertTrue(ho['settled'])
+        self.assertEqual(Decimal(ho['amount_paid']), Decimal('20000.00'))
+        self.assertEqual(Decimal(ho['remaining']), Decimal('0'))
+        self.assertFalse(site['settled'])
+        self.assertEqual(Decimal(site['remaining']), Decimal('50000.00'))
+
+
+class DraftAdviceDisbursementTests(_AdviceFixture):
+    """A draft attached in the disburse window is issued by the batch that pays it."""
+
+    def setUp(self):
+        super().setUp()
+        self.advice = self._generate(
+            location_ids=None,
+            employee_ids=[self.ho_employee.employee_id, self.site_employee.employee_id])
+        self.codes = [self.ho_employee.employee_id, self.site_employee.employee_id]
+
+    def _mark_paid(self, **disbursement):
+        body = {'payment_date': '2026-07-05', 'employee_ids': self.codes,
+                'disbursement': {'method': 'BANK', 'bank_advice_id': self.advice.pk,
+                                 **disbursement}}
+        with mock.patch.object(PayrollUtils, '_post_disbursement_to_erp') as post:
+            response = self.client.post(
+                f'/api/service_payroll/payroll-runs/{self.run.pk}/mark-paid/',
+                body, format='json')
+        return response, post
+
+    def test_a_draft_is_refused_without_the_issue_flag(self):
+        response, post = self._mark_paid()
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('draft', str(response.data).lower())
+        self.advice.refresh_from_db()
+        self.assertEqual(self.advice.status, BankAdvice.STATUS_DRAFT)
+
+    def test_the_draft_refusal_comes_before_the_voucher_is_posted(self):
+        _, post = self._mark_paid()
+        post.assert_not_called()
+
+    def test_with_the_flag_the_draft_is_issued_and_settled(self):
+        response, post = self._mark_paid(issue_bank_advice=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        post.assert_called_once()
+        self.advice.refresh_from_db()
+        self.assertEqual(self.advice.status, BankAdvice.STATUS_DISBURSED)
+        self.assertIsNotNone(self.advice.issued_at)
+
+    def test_a_partial_batch_with_the_flag_leaves_it_issued(self):
+        self.codes = [self.ho_employee.employee_id]
+        response, _ = self._mark_paid(issue_bank_advice=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.advice.refresh_from_db()
+        self.assertEqual(self.advice.status, BankAdvice.STATUS_ISSUED)
+        self.assertIsNotNone(self.advice.issued_at)

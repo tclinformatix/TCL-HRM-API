@@ -103,9 +103,21 @@ class PayrollDisbursementUtils:
 
         advice_amounts = None
         if advice is not None:
+            # What is *left* on each line, not the line itself: a letter paid across two
+            # batches pays each person's line once in total, never once per batch.
+            from service_payroll.utils.bank_advice_templates.generation import line_progress
+            progress = line_progress(advice)
+            settled = sorted(str(employee_id) for employee_id, row in progress.items()
+                             if row['settled'] and str(employee_id) in by_employee)
+            if settled:
+                raise ValidationError(
+                    f"{len(settled)} employee(s) in this batch have already been paid what "
+                    f"bank advice {advice.reference_no} instructed: {_shown(settled)}. "
+                    f"Take them out of the batch."
+                )
             advice_amounts = {
-                str(employee_id): money(amount)
-                for employee_id, amount in advice.lines.values_list('employee_id', 'amount')
+                str(employee_id): money(row['remaining'])
+                for employee_id, row in progress.items()
             }
 
         cleaned = {}

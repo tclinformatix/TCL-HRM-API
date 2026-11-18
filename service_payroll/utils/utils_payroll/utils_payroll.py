@@ -1785,6 +1785,15 @@ class PayrollUtils(AuditLogMixin):
         if advice.status == BankAdvice.STATUS_CANCELLED:
             raise DjangoValidationError(
                 f'Bank advice {advice.reference_no} has been cancelled.')
+        # A draft has not been handed to the bank, so paying against it would settle a
+        # letter nobody sent. The disburse window may ask for it to be issued as part of
+        # this batch (`issue_bank_advice`) — it is then issued in the same transaction
+        # as the payment, after the voucher posts, so a refused batch leaves it a draft.
+        if (advice.status == BankAdvice.STATUS_DRAFT
+                and not (disbursement or {}).get('issue_bank_advice')):
+            raise DjangoValidationError(
+                f'Bank advice {advice.reference_no} is still a draft. Issue it before '
+                f'paying against it.')
         if advice.status == BankAdvice.STATUS_DISBURSED:
             # An advice carries one `disbursement_batch_seq`, and the disbursement
             # report keys its letter column on (run, batch_seq). Paying a second batch
@@ -1825,8 +1834,8 @@ class PayrollUtils(AuditLogMixin):
         was paid by any route.
 
         But an advice may only be retired *once*, because it carries a single
-        ``disbursement_batch_seq``. So the flip to DISBURSED waits until no line on this
-        letter has an unpaid record left: a partial batch leaves the advice ISSUED and
+        ``disbursement_batch_seq``. So the flip to DISBURSED waits until every line on this
+        letter is settled (see ``line_progress``): a partial batch leaves the advice ISSUED and
         the next batch finishes it. Without that wait, the first half of a deliberately
         split payment would settle the advice and the guard in
         :meth:`_resolve_bank_advice` would then refuse the second half.
@@ -1838,15 +1847,22 @@ class PayrollUtils(AuditLogMixin):
         if advice is None:
             return
 
-        from service_payroll.models import BankAdvice, PayrollRecord
+        from django.utils.timezone import now
 
-        # Runs after the loop above has saved is_paid, so this sees the current batch.
-        outstanding = PayrollRecord.objects.filter(
-            payroll_run=payroll_run,
-            employee_id__in=advice.lines.values_list('employee_id', flat=True),
-            is_paid=False,
-        ).exists()
-        if outstanding:
+        from service_payroll.models import BankAdvice
+        from service_payroll.utils.bank_advice_templates.generation import line_progress
+
+        # A draft attached with `issue_bank_advice` — the batch has posted, so the letter
+        # is now one the bank has been told about. Same writes as the `issue` action.
+        if advice.status == BankAdvice.STATUS_DRAFT:
+            advice.status = BankAdvice.STATUS_ISSUED
+            advice.issued_at = now()
+            advice.save(update_fields=['status', 'issued_at', 'updated_at'])
+
+        # Per line, not per record: a line advising part of a salary is settled once that
+        # part has been paid under this letter, though the record is still owed the rest.
+        # Runs after the loop above has written this batch's payments, so it sees them.
+        if not all(row['settled'] for row in line_progress(advice).values()):
             return
 
         # The batch seq is on the records `_stamp_payment_method` has just stamped,

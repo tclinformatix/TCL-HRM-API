@@ -31,7 +31,7 @@ from report_engine.formatting import (
 
 from ...models import (
     BankAdvice, BankAdviceLine, PaymentMethod, PayrollDisbursementSettings,
-    PayrollRecord,
+    PayrollRecord, PayrollRecordPayment,
 )
 from .._utils_erp_accounting.utils_bank_account_lookup import (
     fill_bank_block, resolve_bank_account,
@@ -480,9 +480,16 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
                      branch_city='', recipient_designation='The Manager',
                      company_account_no='', erp_bank_account_id='',
                      signatory_name='', signatory_designation='', purpose='Salary',
-                     advice_date=None, reference_no='', notes='', actor=None):
+                     advice_date=None, reference_no='', notes='', actor=None,
+                     amounts=None):
     """
     The write half: everything that has to happen in one transaction.
+
+    ``amounts`` (``{employee_id: '12500.00'}``) advises a *part* of what somebody is
+    owed — the disburse window raising a letter for a part-payment batch. Anyone not
+    named is advised for their whole outstanding balance, as before. Each amount is
+    checked against what is still owed, so the letter can never tell the bank to pay
+    more than payroll does.
 
     Zero-net employees are dropped rather than listed at 0.00 — a bank rejects a
     nil credit instruction, and a schedule the bank sends back is worse than one
@@ -537,6 +544,8 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
             'None of the selected employees has a bank account number on record, so '
             'there is nothing the bank could credit.')
 
+    line_amounts = _clean_line_amounts(payable, amounts)
+
     if not reference_no:
         settings = PayrollDisbursementSettings.for_company(company)
         serial = PayrollDisbursementSettings.allocate_advice_serial(company)
@@ -549,7 +558,7 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
             f"Reference number '{reference_no}' is already used by another advice "
             f"for this company.")
 
-    total = sum((_outstanding(record) for record in payable), ZERO)
+    total = sum(line_amounts.values(), ZERO)
     number_format = getattr(template, 'number_format', FORMAT_SOUTH_ASIAN) \
         or FORMAT_SOUTH_ASIAN
 
@@ -581,7 +590,7 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
             account_number=accounts[employee.pk],
             project_code=(getattr(location, 'short_name', '') or
                           getattr(location, 'name', '') or ''),
-            amount=_outstanding(record),
+            amount=line_amounts[record.employee_id],
             purpose=purpose or 'Salary'))
     BankAdviceLine.objects.bulk_create(lines)
 
@@ -590,6 +599,88 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
     # cover page of a letter that does not pay anyone there.
     advice.locations.set(locations)
     return advice
+
+
+def line_progress(advice):
+    """``{employee_id: {'amount', 'paid', 'remaining', 'settled'}}`` for each line.
+
+    ``paid`` is what has been paid *against this letter* — posted ledger rows naming it —
+    so a line advising a part-payment is settled once that part has gone out, even though
+    the payroll record itself is still owed the rest. A line whose record has since been
+    paid in full by any route is settled too: there is nothing left the bank could pay.
+
+    This is what makes a part-payment advice safe. Settlement used to wait for every
+    record on the letter to be paid in full, so an advice for half a salary would never
+    settle and the next batch against it would pay the same half again.
+    """
+    lines = list(advice.lines.values_list('employee_id', 'amount'))
+    employee_ids = [employee_id for employee_id, _ in lines]
+    paid = {}
+    for employee_id, amount in (PayrollRecordPayment.objects
+                                .filter(bank_advice=advice,
+                                        status=PayrollRecordPayment.STATUS_POSTED)
+                                .values_list('employee_id', 'amount')):
+        paid[employee_id] = paid.get(employee_id, ZERO) + to_decimal(amount)
+    fully_paid = set(PayrollRecord.objects
+                     .filter(payroll_run_id=advice.payroll_run_id,
+                             employee_id__in=employee_ids, is_paid=True)
+                     .values_list('employee_id', flat=True))
+
+    progress = {}
+    for employee_id, amount in lines:
+        amount = to_decimal(amount).quantize(Decimal('0.01'))
+        done = paid.get(employee_id, ZERO).quantize(Decimal('0.01'))
+        remaining = max(ZERO, amount - done)
+        settled = remaining <= ZERO or employee_id in fully_paid
+        progress[employee_id] = {
+            'amount': amount,
+            'paid': done,
+            'remaining': ZERO if settled else remaining,
+            'settled': settled,
+        }
+    return progress
+
+
+def _clean_line_amounts(payable, amounts=None):
+    """``{employee_id: Decimal}`` — what each line on the schedule instructs the bank to pay.
+
+    Mirrors ``PayrollDisbursementUtils.clean_amounts``' rules for a typed amount (two
+    decimals, more than zero, no more than is owed), because the batch that pays this
+    letter will be held to exactly these figures.
+    """
+    amounts = {str(key): value for key, value in (amounts or {}).items()
+               if value not in (None, '')}
+    by_employee = {str(record.employee_id): record for record in payable}
+
+    strangers = sorted(set(amounts) - set(by_employee))
+    if strangers:
+        raise ValidationError(
+            f'Amounts were given for {len(strangers)} employee(s) who are not on this '
+            f'advice: {", ".join(strangers[:5])}.')
+
+    cleaned = {}
+    for employee_id, record in by_employee.items():
+        outstanding = _outstanding(record)
+        raw = amounts.get(employee_id)
+        if raw is None:
+            cleaned[record.employee_id] = outstanding
+            continue
+        text = str(raw).strip()
+        try:
+            amount = Decimal(text)
+        except Exception:
+            amount = None
+        if amount is None or not amount.is_finite() or amount.as_tuple().exponent < -2:
+            raise ValidationError(
+                f'The amount for {employee_id} must be a number with up to two decimals.')
+        if amount <= ZERO:
+            raise ValidationError(f'The amount for {employee_id} must be more than zero.')
+        if amount > outstanding:
+            raise ValidationError(
+                f'{employee_id} is owed {outstanding}, so the advice cannot ask the bank '
+                f'to pay {amount.quantize(Decimal("0.01"))}.')
+        cleaned[record.employee_id] = amount.quantize(Decimal('0.01'))
+    return cleaned
 
 
 def _default_advice_date(payroll_run):
