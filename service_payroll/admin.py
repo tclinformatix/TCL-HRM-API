@@ -891,7 +891,7 @@ class PayrollRecordAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin
         would throw it away. Creation is the case that produced an empty record.
         """
         is_new = obj.pk is None
-        if 'payroll_location_edit' in form.cleaned_data:
+        if form is not None and 'payroll_location_edit' in form.cleaned_data:
             obj.payroll_location = form.cleaned_data['payroll_location_edit']
         super().save_model(request, obj, form, change)
 
