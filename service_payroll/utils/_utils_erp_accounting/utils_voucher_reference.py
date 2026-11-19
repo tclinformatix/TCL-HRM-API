@@ -414,13 +414,20 @@ def refresh_statuses(references, *, company=None):
     live = {str(row.get('journal_entry_id')): row
             for row in (payload.get('vouchers') or [])}
 
+    # Absent means ERP does not have it. That is only believable from the ERP database this
+    # HRM is paired with - before pairing, an absent voucher may simply live in the other
+    # ERP this HRM used to talk to - so until then the row is left alone. Once paired, it is
+    # marked MISSING: kept for the audit, and no longer counted as standing anywhere.
+    from sync_provider.instance_pairing import is_paired
+    mark_missing = is_paired()
+
     changed = []
     for reference in candidates:
         row = live.get(str(reference.journal_entry_id))
-        # Absent means ERP no longer has it. Left alone deliberately: a voucher that
-        # vanished is a discrepancy for a person to look at, not something to quietly
-        # rewrite the status of.
         if row is None:
+            if mark_missing:
+                reference.status = ERPVoucherReference.STATUS_MISSING
+                changed.append(reference)
             continue
         status = map_erp_status(row.get('status'), default=reference.status)
         voucher_no = row.get('voucher_no') or reference.voucher_no
@@ -581,6 +588,10 @@ _REFUSAL_BY_STATUS = {
     ),
     ERPVoucherReference.STATUS_CANCELLED: (
         'This run was cancelled, so it has no voucher to post.'
+    ),
+    ERPVoucherReference.STATUS_MISSING: (
+        'ERP does not have this voucher. Run the voucher reconciliation '
+        '(manage.py reconcile_payroll_vouchers) to re-post it.'
     ),
 }
 

@@ -292,3 +292,87 @@ class RecordedMethodQueryTests(TestCase):
 
         instruction = build_instruction(self.run, None, employees=self.employees)
         self.assertEqual(instruction.for_employee(employee)[0], 'CASH')
+
+
+class ChequeLeafChoiceInstructionTests(TestCase):
+    """The cheque pages chosen in the disburse window reach ERP, and only sensible ones do."""
+
+    # The same three-employee company, without re-running the precedence tests.
+    setUp = DisbursementInstructionTests.setUp
+    _employee = DisbursementInstructionTests._employee
+
+    def _cheque(self, **cheque):
+        return {'method': 'CHEQUE',
+                'cheque': {'cheque_book_id': 'BOOK', **cheque}}
+
+    def test_a_consolidated_page_reaches_the_payload(self):
+        instruction = build_instruction(
+            self.run, self._cheque(mode='CONSOLIDATED', cheque_leaf_id=17),
+            employees=self.employees)
+        self.assertEqual(instruction.as_payload()['cheque']['cheque_leaf_id'], '17')
+
+    def test_per_employee_pages_reach_the_payload(self):
+        assignments = {'INS001': 11, 'INS002': 12, 'INS003': 13}
+        instruction = build_instruction(
+            self.run, self._cheque(mode='PER_EMPLOYEE', leaf_assignments=assignments),
+            employees=self.employees)
+        self.assertEqual(instruction.as_payload()['cheque']['leaf_assignments'],
+                         {'INS001': '11', 'INS002': '12', 'INS003': '13'})
+
+    def test_no_choice_sends_no_leaf_keys(self):
+        instruction = build_instruction(
+            self.run, self._cheque(mode='CONSOLIDATED'), employees=self.employees)
+        cheque = instruction.as_payload()['cheque']
+        self.assertNotIn('cheque_leaf_id', cheque)
+        self.assertNotIn('leaf_assignments', cheque)
+
+    def test_a_single_page_on_a_per_employee_run_is_refused(self):
+        with self.assertRaisesMessage(ValidationError, 'for each employee'):
+            build_instruction(
+                self.run, self._cheque(mode='PER_EMPLOYEE', cheque_leaf_id=17),
+                employees=self.employees)
+
+    def test_per_employee_pages_on_a_consolidated_cheque_are_refused(self):
+        with self.assertRaisesMessage(ValidationError, 'the one page'):
+            build_instruction(
+                self.run, self._cheque(mode='CONSOLIDATED', leaf_assignments={'INS001': 1}),
+                employees=self.employees)
+
+    def test_one_page_for_two_employees_is_refused(self):
+        with self.assertRaisesMessage(ValidationError, 'more than one employee'):
+            build_instruction(
+                self.run,
+                self._cheque(mode='PER_EMPLOYEE',
+                             leaf_assignments={'INS001': 5, 'INS002': 5}),
+                employees=self.employees)
+
+    def test_a_page_for_somebody_outside_the_batch_is_refused(self):
+        with self.assertRaisesMessage(ValidationError, 'NOBODY'):
+            build_instruction(
+                self.run,
+                self._cheque(mode='PER_EMPLOYEE', leaf_assignments={'NOBODY': 5}),
+                employees=self.employees)
+
+    def test_exception_pages_reach_the_payload(self):
+        instruction = build_instruction(
+            self.run,
+            {'method': 'BANK', 'erp_bank_account_id': 'BATCH-ACCOUNT',
+             'overrides': [{'employee_id': 'INS002', 'method': 'CHEQUE'}],
+             'exception_cheque': {'cheque_book_id': 'EXC-BOOK',
+                                  'leaf_assignments': {'INS002': 44}}},
+            employees=self.employees)
+        self.assertEqual(instruction.as_payload()['exception_cheque']['leaf_assignments'],
+                         {'INS002': '44'})
+
+    def test_a_batch_and_an_exception_cheque_cannot_share_a_page(self):
+        with self.assertRaisesMessage(ValidationError, 'batch cheque and an exception'):
+            build_instruction(
+                self.run,
+                {'method': 'CHEQUE',
+                 'cheque': {'mode': 'CONSOLIDATED', 'cheque_book_id': 'BOOK',
+                            'cheque_leaf_id': 9},
+                 'overrides': [{'employee_id': 'INS002', 'method': 'BANK'},
+                               {'employee_id': 'INS003', 'method': 'CHEQUE'}],
+                 'exception_cheque': {'cheque_book_id': 'BOOK',
+                                      'leaf_assignments': {'INS003': 9}}},
+                employees=self.employees)

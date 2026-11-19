@@ -299,12 +299,14 @@ bonus_record_routes = [
 # Loan Type routes
 from service_payroll.views.loan.loan_type import LoanTypeViewSet
 loan_type_routes = [
+    path('utils/', LoanTypeViewSet.as_view({'get': 'utils'}), name='loan-type-utils'),
     path('fetch-all/', LoanTypeViewSet.as_view({'get': 'fetch_all'}), name='loan-type-fetch-all'),
-    path('<int:pk>/fetch-loan-type/', LoanTypeViewSet.as_view({'get': 'fetch_loan_type'}), name='loan-type-fetch'),
-    path('fetch-by-company/', LoanTypeViewSet.as_view({'get': 'fetch_by_company'}), name='loan-type-fetch-by-company'),
+    path('<int:pk>/details/', LoanTypeViewSet.as_view({'get': 'fetch_details'}), name='loan-type-details'),
     path('create/', LoanTypeViewSet.as_view({'post': 'create_loan_type'}), name='loan-type-create'),
-    path('<int:pk>/update/', LoanTypeViewSet.as_view({'put': 'update_loan_type'}), name='loan-type-update'),
+    path('<int:pk>/update/', LoanTypeViewSet.as_view({'patch': 'update_loan_type'}), name='loan-type-update'),
     path('<int:pk>/delete/', LoanTypeViewSet.as_view({'delete': 'delete_loan_type'}), name='loan-type-delete'),
+    path('<int:pk>/history/', LoanTypeViewSet.as_view({'get': 'get_history'}), name='loan-type-history'),
+    path('model-history/', LoanTypeViewSet.as_view({'get': 'get_model_history'}), name='loan-type-model-history'),
 ]
 
 # Loan Repayment routes
@@ -333,6 +335,7 @@ loan_analytics_routes = [
 # Loan Calculator routes
 from service_payroll.views.loan.loan_calculator import LoanCalculatorViewSet
 loan_calculator_routes = [
+    path('utils/', LoanCalculatorViewSet.as_view({'get': 'utils'}), name='loan-calc-utils'),
     path('calculate-installment/', LoanCalculatorViewSet.as_view({'post': 'calculate_installment'}), name='loan-calc-installment'),
     path('generate-schedule/', LoanCalculatorViewSet.as_view({'post': 'generate_amortization_schedule'}), name='loan-calc-schedule'),
     path('<int:pk>/early-settlement/', LoanCalculatorViewSet.as_view({'post': 'calculate_early_settlement'}), name='loan-calc-settlement'),
@@ -443,6 +446,7 @@ payroll_run_routes = [
     # pre-check were unreachable — the payroll frontend had no way to show a voucher or
     # warn that ERP was unconfigured, which is most of why the integration looked absent.
     path('<int:pk>/erp-vouchers/', PayrollRunViewSet.as_view({'get': 'erp_vouchers'}), name='payroll-run-erp-vouchers'),
+    path('<int:pk>/cost-center-coverage/', PayrollRunViewSet.as_view({'get': 'cost_center_coverage'}), name='payroll-run-cost-center-coverage'),
     path('<int:pk>/reverse-vouchers/', PayrollRunViewSet.as_view({'post': 'reverse_vouchers'}), name='payroll-run-reverse-vouchers'),
     path('<int:pk>/retry-vouchers/', PayrollRunViewSet.as_view({'post': 'retry_vouchers'}), name='payroll-run-retry-vouchers'),
     path('erp-bank-accounts/', PayrollRunViewSet.as_view({'get': 'erp_bank_accounts'}), name='payroll-run-erp-bank-accounts'),
@@ -451,6 +455,7 @@ payroll_run_routes = [
     # can now be paid in cash or by cheque, and neither is choosable without these.
     path('erp-cash-accounts/', PayrollRunViewSet.as_view({'get': 'erp_cash_accounts'}), name='payroll-run-erp-cash-accounts'),
     path('erp-cheque-books/', PayrollRunViewSet.as_view({'get': 'erp_cheque_books'}), name='payroll-run-erp-cheque-books'),
+    path('erp-cheque-leaves/', PayrollRunViewSet.as_view({'get': 'erp_cheque_leaves'}), name='payroll-run-erp-cheque-leaves'),
     path('erp-cost-centers/', PayrollRunViewSet.as_view({'get': 'erp_cost_centers'}), name='payroll-run-erp-cost-centers'),
 
 
@@ -466,6 +471,7 @@ payroll_run_routes = [
 
     # Summary and reporting
     path('<int:pk>/summary/', PayrollRunViewSet.as_view({'get': 'get_payroll_summary'}), name='payroll-run-summary'),
+    path('<int:pk>/run-summary/', PayrollRunViewSet.as_view({'get': 'get_run_summary'}), name='payroll-run-run-summary'),
 
     # Bulk operations
     path('bulk-action/', PayrollRunViewSet.as_view({'post': 'bulk_action'}), name='payroll-run-bulk-action'),
@@ -492,8 +498,20 @@ payroll_record_routes = [
     path('update/', PayrollRecordViewSet.as_view({'patch': 'update_payroll_record'}),name='payroll-record-update'),
     path('recalculate/', PayrollRecordViewSet.as_view({'post': 'recalculate_payroll_record'}),name='payroll-record-recalculate'),
     path('<int:pk>/delete/', PayrollRecordViewSet.as_view({'delete': 'delete_payroll_record'}),name='payroll-record-delete'),
-    path('export-template/', PayrollRecordViewSet.as_view({'get': 'export_template'}), name='export-template'),
-    path('bulk-update/', PayrollRecordViewSet.as_view({'post': 'bulk_update_from_excel'}), name='bulk-update-from-excel'),
+    # Bulk update (bulk_operations engine) - replaces export-template/ and bulk-update/
+    path('bulk/options/', PayrollRecordViewSet.as_view({'get': 'bulk_options'}), name='payroll-record-bulk-options'),
+    path('bulk/template/excel/', PayrollRecordViewSet.as_view({'get': 'bulk_template_excel'}), name='payroll-record-bulk-template-excel'),
+    path('bulk/template/csv/', PayrollRecordViewSet.as_view({'get': 'bulk_template_csv'}), name='payroll-record-bulk-template-csv'),
+    path('bulk/template/json/', PayrollRecordViewSet.as_view({'get': 'bulk_template_json'}), name='payroll-record-bulk-template-json'),
+    path('bulk/upload/excel/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_excel'}), name='payroll-record-bulk-upload-excel'),
+    path('bulk/upload/csv/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_csv'}), name='payroll-record-bulk-upload-csv'),
+    path('bulk/upload/json/', PayrollRecordViewSet.as_view({'post': 'bulk_upload_json'}), name='payroll-record-bulk-upload-json'),
+    path('bulk/history/', PayrollRecordViewSet.as_view({'get': 'bulk_history'}), name='payroll-record-bulk-history'),
+    path('bulk/<uuid:pk>/status/', PayrollRecordViewSet.as_view({'get': 'bulk_job_status'}), name='payroll-record-bulk-status'),
+    path('bulk/<uuid:pk>/rows/', PayrollRecordViewSet.as_view({'get': 'bulk_job_rows'}), name='payroll-record-bulk-rows'),
+    path('bulk/<uuid:pk>/error-report/', PayrollRecordViewSet.as_view({'get': 'bulk_job_error_report'}), name='payroll-record-bulk-error-report'),
+    path('bulk/<uuid:pk>/commit/', PayrollRecordViewSet.as_view({'post': 'bulk_job_commit'}), name='payroll-record-bulk-commit'),
+    path('bulk/<uuid:pk>/cancel/', PayrollRecordViewSet.as_view({'post': 'bulk_job_cancel'}), name='payroll-record-bulk-cancel'),
 ]
 
 # PaymentMethod routes
@@ -729,6 +747,14 @@ emergency_advance_payout_routes = [
 from service_payroll.views.payroll.payroll_sync_issue import PayrollSyncIssueViewSet
 payroll_sync_issue_routes = [
     path('for-run/', PayrollSyncIssueViewSet.as_view({'get': 'for_run'}), name='payroll-sync-issues-for-run'),
+    path('<int:pk>/dismiss/', PayrollSyncIssueViewSet.as_view({'post': 'dismiss'}), name='payroll-sync-issues-dismiss'),
+]
+
+# Employees the last whole-run calculation skipped.
+from service_payroll.views.payroll.payroll_calculation_skip import PayrollCalculationSkipViewSet
+payroll_calculation_skip_routes = [
+    path('for-run/', PayrollCalculationSkipViewSet.as_view({'get': 'for_run'}), name='payroll-calculation-skips-for-run'),
+    path('<int:pk>/dismiss/', PayrollCalculationSkipViewSet.as_view({'post': 'dismiss'}), name='payroll-calculation-skips-dismiss'),
 ]
 
 # My Payroll Payment Collection (employee self-service) routes
@@ -800,6 +826,7 @@ urlpatterns = [
     path('payroll-payment-collection/', include(employee_payroll_payment_collection_routes)),
     path('emergency-advance-payouts/', include(emergency_advance_payout_routes)),
     path('payroll-sync-issues/', include(payroll_sync_issue_routes)),
+    path('payroll-calculation-skips/', include(payroll_calculation_skip_routes)),
     path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),

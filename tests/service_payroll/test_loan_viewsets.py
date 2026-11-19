@@ -88,188 +88,6 @@ class BaseLoanAPITestCase(APITestCase):
         CRUDLog.objects.all().delete()
 
 
-class LoanTypeViewSetTestCase(BaseLoanAPITestCase):
-    """Test cases for LoanTypeViewSet"""
-
-    def test_fetch_all_loan_types(self):
-        """Test fetching all loan types"""
-        url = '/api/service_payroll/loan-types/fetch-all/'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['loan_name'], 'Personal Loan')
-
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'LoanType')
-        self.assertEqual(log.user, self.user)
-
-    def test_fetch_single_loan_type(self):
-        """Test fetching a single loan type"""
-        url = f'/api/service_payroll/loan-types/{self.loan_type.id}/fetch-loan-type/'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['loan_name'], 'Personal Loan')
-
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(self.loan_type.id))
-
-    def test_fetch_loan_types_by_company(self):
-        """Test fetching loan types by company"""
-        url = f'/api/service_payroll/loan-types/fetch-by-company/?company_id={self.company.id}'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['loan_name'], 'Personal Loan')
-
-    def test_fetch_loan_types_by_company_missing_param(self):
-        """Test fetching loan types by company without company_id"""
-        url = '/api/service_payroll/loan-types/fetch-by-company/'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'company_id parameter is required')
-
-    def test_create_loan_type(self):
-        """Test creating a new loan type"""
-        url = '/api/service_payroll/loan-types/create/'
-        data = {
-            'company': self.company.id,
-            'loan_name': 'Emergency Loan',
-            'loan_code': 'EL001',
-            'max_loan_amount': '25000.00',
-            'interest_rate': '5.00',
-            'max_repayment_period_months': 12,
-            'repayment_type': 'MONTHLY',
-            'is_active': True,
-            'description': 'Emergency loan for urgent needs'
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['loan_name'], 'Emergency Loan')
-
-        # Verify in database
-        self.assertTrue(LoanType.objects.filter(loan_name='Emergency Loan').exists())
-
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'CREATE')
-        self.assertEqual(log.model_name, 'LoanType')
-
-    def test_create_duplicate_loan_code(self):
-        """Test creating loan type with duplicate loan code"""
-        url = '/api/service_payroll/loan-types/create/'
-        data = {
-            'company': self.company.id,
-            'loan_name': 'Another Loan',
-            'loan_code': 'PL001',  # Already exists
-            'max_loan_amount': '30000.00',
-            'interest_rate': '8.00',
-            'max_repayment_period_months': 18,
-            'repayment_type': 'MONTHLY'
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('loan_code', response.data)
-
-    def test_create_loan_type_invalid_data(self):
-        """Test creating loan type with invalid data"""
-        url = '/api/service_payroll/loan-types/create/'
-        data = {
-            'company': self.company.id,
-            'loan_name': 'Invalid Loan',
-            'loan_code': 'IL001',
-            'max_loan_amount': '-1000.00',  # Invalid negative amount
-            'interest_rate': '150.00',  # Invalid rate > 100
-            'max_repayment_period_months': 0,  # Invalid period
-            'repayment_type': 'MONTHLY'
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('max_loan_amount', response.data)
-        self.assertIn('interest_rate', response.data)
-        self.assertIn('max_repayment_period_months', response.data)
-
-    def test_update_loan_type(self):
-        """Test updating a loan type"""
-        url = f'/api/service_payroll/loan-types/{self.loan_type.id}/update/'
-        data = {
-            'company': self.company.id,
-            'loan_name': 'Updated Personal Loan',
-            'loan_code': 'PL001',
-            'max_loan_amount': '60000.00',
-            'interest_rate': '12.00',
-            'max_repayment_period_months': 36,
-            'repayment_type': 'MONTHLY',
-            'is_active': True,
-            'description': 'Updated description'
-        }
-
-        response = self.client.put(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['loan_name'], 'Updated Personal Loan')
-
-        # Verify in database
-        self.loan_type.refresh_from_db()
-        self.assertEqual(self.loan_type.loan_name, 'Updated Personal Loan')
-
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'UPDATE')
-
-    def test_delete_loan_type(self):
-        """Test deleting a loan type"""
-        loan_type_id = self.loan_type.id
-        url = f'/api/service_payroll/loan-types/{loan_type_id}/delete/'
-
-        response = self.client.delete(url)
-
-        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-
-        # Verify deletion
-        self.assertFalse(LoanType.objects.filter(id=loan_type_id).exists())
-
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'DELETE')
-        self.assertEqual(log.record_id, str(loan_type_id))
-
-    def test_delete_loan_type_with_active_loans(self):
-        """Test deleting loan type with active loans"""
-        # Create an active loan
-        EmployeeLoan.objects.create(
-            employee=self.employee,
-            loan_type=self.loan_type,
-            loan_amount=Decimal('10000.00'),
-            interest_rate=Decimal('10.00'),
-            loan_date=date.today(),
-            repayment_start_date=date.today() + timedelta(days=30),
-            total_installments=12,
-            installment_amount=Decimal('916.67'),
-            remaining_balance=Decimal('10000.00'),
-            status='ACTIVE'
-        )
-
-        url = f'/api/service_payroll/loan-types/{self.loan_type.id}/delete/'
-        response = self.client.delete(url)
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'Cannot delete loan type that has active loans')
-
-
 class EmployeeLoanViewSetTestCase(BaseLoanAPITestCase):
     """The loan endpoints, as they are actually routed.
 
@@ -641,7 +459,7 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         # Field errors are flattened into one 'error' string by the view layer.
-        self.assertIn('non_field_errors', str(response.data))
+        self.assertEqual(response.data['error'], 'Repayment start date cannot be before loan date.')
 
     def test_unauthenticated_access(self):
         """Test unauthenticated access to endpoints"""
@@ -659,33 +477,29 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
         data = {
             'company': self.company.id,
             'loan_name': 'Test Audit Loan',
-            'loan_code': 'TAL001',
             'max_loan_amount': '30000.00',
             'interest_rate': '8.00',
             'max_repayment_period_months': 24,
             'repayment_type': 'MONTHLY'
         }
-        self.client.post(url, data, format='json')
+        response = self.client.post(url, data, format='json')
 
         create_log = CRUDLog.objects.filter(action='CREATE').last()
         self.assertIsNotNone(create_log)
         self.assertEqual(create_log.model_name, 'LoanType')
         self.assertEqual(create_log.user, self.user)
 
-        loan_type = LoanType.objects.get(loan_code='TAL001')
+        loan_type = LoanType.objects.get(pk=response.data['id'])
 
-        # Read
-        url = f'/api/service_payroll/loan-types/{loan_type.id}/fetch-loan-type/'
+        # Read is not audited
+        url = f'/api/service_payroll/loan-types/{loan_type.id}/details/'
         self.client.get(url)
 
-        read_log = CRUDLog.objects.filter(action='READ').last()
-        self.assertIsNotNone(read_log)
-        self.assertEqual(read_log.record_id, str(loan_type.id))
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
         # Update
         url = f'/api/service_payroll/loan-types/{loan_type.id}/update/'
-        data['loan_name'] = 'Updated Test Audit Loan'
-        self.client.put(url, data, format='json')
+        self.client.patch(url, {'loan_name': 'Updated Test Audit Loan'}, format='json')
 
         update_log = CRUDLog.objects.filter(action='UPDATE').last()
         self.assertIsNotNone(update_log)

@@ -1,16 +1,20 @@
 import io,os
 import logging
 from decimal import Decimal
-from django.db.models import Q, Prefetch
+from django.db.models import DecimalField, OuterRef, Prefetch, Q, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
 from django.db import transaction
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
-from ..models import MessFoodingHeader, MessFooding, MessFoodingDebited
+from ..models import (
+    MessFoodingHeader, MessFooding, MessFoodingCredited, MessFoodingDebited,
+    MessFoodingPayrollCollection,
+)
 from ..serializer.mess_fooding_header_serializer import (
-    MessFoodingHeaderListSerializer, MessFoodingHeaderDetailSerializer,
+    MessFoodingHeaderDetailSerializer, MessFoodingHeaderTableSerializer,
     MessFoodingHeaderCreateSerializer, MessFoodingHeaderUpdateSerializer,
 )
 from system_manager.utils.pagination import Pagination
@@ -25,10 +29,39 @@ from business_company.serializers import CompanyListSerializer
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
 from notification.utils.service import notification_service
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError
+from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.metadata_builder import MetadataBuilder
 
 logger = logging.getLogger(__name__)
+
+#: The most headers one bulk submit / finalize request may name.
+BULK_ACTION_LIMIT = 500
+
+
+def _header_total(model):
+    """Sum of `model.amount` for the outer header, as a correlated subquery (0 when none)."""
+    total = (
+        model.objects
+        .filter(mess_fooding_header=OuterRef('pk'))
+        .values('mess_fooding_header')
+        .annotate(total=Sum('amount'))
+        .values('total')[:1]
+    )
+    return Coalesce(
+        Subquery(total), Value(Decimal('0.00')),
+        output_field=DecimalField(max_digits=14, decimal_places=2),
+    )
+
+
+def with_totals(qs):
+    """Headers annotated with what MessFoodingHeaderTableSerializer reads."""
+    return qs.annotate(
+        total_disbursed=_header_total(MessFoodingCredited),
+        total_collectable=_header_total(MessFoodingDebited),
+        total_collected=_header_total(MessFoodingPayrollCollection),
+    )
 
 
 class MessFoodingHeaderUtil(AuditLogMixin):
@@ -70,6 +103,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
             qs = MessFoodingHeader.objects.filter(
                 mess_fooding__company__id=company_id,
                 mess_fooding__location__in=self.locations,
+            ).select_related(
+                'mess_fooding__company', 'mess_fooding__location', 'pay_period',
             ).order_by('-created_at')
 
             if mess_fooding_id:
@@ -86,10 +121,10 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 )
 
             paginator = Pagination()
-            page = paginator.paginate_queryset(qs, self.request)
+            page = paginator.paginate_queryset(with_totals(qs), self.request)
             # Resolved for the whole page at once — two queries, not two per row. See
             # MessFoodingHeaderListSerializer.get_payroll_collections.
-            serializer = MessFoodingHeaderListSerializer(
+            serializer = MessFoodingHeaderTableSerializer(
                 page, many=True,
                 context={
                     'payroll_collections': collections_for_headers(
@@ -98,6 +133,17 @@ class MessFoodingHeaderUtil(AuditLogMixin):
                 },
             )
             data = paginator.get_paginated_response(serializer.data)
+
+            # A pay period's grand totals, across every matching header — not just this page —
+            # for the list's footer row.
+            if pay_period_id:
+                fields = ('total_disbursed', 'total_collectable', 'total_collected')
+                sums = with_totals(qs).aggregate(**{f'sum_{field}': Sum(field) for field in fields})
+                sums = {field: sums[f'sum_{field}'] or Decimal('0.00') for field in fields}
+                data['totals'] = {
+                    **{key: f'{value:.2f}' for key, value in sums.items()},
+                    'net_balance': f"{sums['total_disbursed'] - sums['total_collectable']:.2f}",
+                }
 
             self.log_action(
                 request=self.request,
@@ -625,87 +671,162 @@ class MessFoodingHeaderUtil(AuditLogMixin):
         buffer.seek(0)
         return buffer
 
+    # ── Submit / finalize ────────────────────────────────────────────────────
+    #
+    # One header and many share the same two steps; the bulk versions run each header in its
+    # own transaction so one that cannot move (no entries, wrong status) does not hold back
+    # the rest, and report per header what happened.
+
+    def _scoped_header(self, pk, company_id=None):
+        """A header the caller may act on, or MessFoodingHeader.DoesNotExist."""
+        qs = MessFoodingHeader.objects.select_related(
+            'mess_fooding__company', 'mess_fooding__location', 'pay_period',
+        ).filter(
+            mess_fooding__company__in=self.companies,
+            mess_fooding__location__in=self.locations,
+        )
+        if company_id:
+            qs = qs.filter(mess_fooding__company__id=company_id)
+        instance = qs.get(pk=pk)
+        PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
+        return instance
+
+    def _submit(self, instance):
+        if not MessFoodingDebited.objects.filter(mess_fooding_header=instance).exists():
+            raise ValidationError("No Employees added. Cannot submit")
+        if instance.status != 'DRAFT':
+            raise ValidationError(
+                f"Cannot submit. Header is already in '{instance.get_status_display()}' status."
+            )
+
+        instance.status = 'SUBMITTED'
+        instance.save(update_fields=['status', 'updated_at'])
+        self.log_action(
+            request=self.request,
+            action='UPDATE',
+            model_name='MessFoodingHeader',
+            record_id=str(instance.pk),
+            changes={'status': {'old': 'Draft', 'new': 'Submitted'}}
+        )
+
+    def _finalize(self, instance):
+        if instance.status != 'SUBMITTED':
+            raise ValidationError(
+                f"Cannot finalize. Header is already in '{instance.get_status_display()}' status."
+            )
+
+        instance.status = 'FINALIZED'
+        instance.save(update_fields=['status', 'updated_at'])
+        self.log_action(
+            request=self.request,
+            action='UPDATE',
+            model_name='MessFoodingHeader',
+            record_id=str(instance.pk),
+            changes={'status': {'old': 'Submitted', 'new': 'Finalized'}}
+        )
+
+    def _notify_finalizers(self, headers):
+        """Tell everyone who can finalize that `headers` are waiting — one notification."""
+        permissions = Permission.objects.filter(
+            feature__name='mess-fooding-management',
+            action__name__in=['finalize']
+        )
+        users = ManagePermission.get_users_with_permission(permissions)
+        company = headers[0].mess_fooding.company
+
+        if len(headers) == 1:
+            header = headers[0]
+            link = f'mess-fooding/mess-fooding-management/{header.pk}?company={company.pk}'
+            description = (
+                f"Finalize Mess Fooding Record for the pay period: {header.pay_period.period_name}. "
+                f"Location: {header.mess_fooding.location.name}"
+            )
+        else:
+            periods = {header.pay_period_id: header.pay_period.period_name for header in headers}
+            link = f'mess-fooding/mess-fooding-management?company={company.pk}'
+            if len(periods) == 1:
+                link += f'&pay_period_id={next(iter(periods))}'
+            locations = ', '.join(sorted({header.mess_fooding.location.name for header in headers}))
+            description = (
+                f"Finalize {len(headers)} Mess Fooding Records for the pay period: "
+                f"{', '.join(sorted(periods.values()))}. Locations: {locations}"
+            )
+
+        notification = notification_service.create_notification(
+            title="Finalize Mess Fooding Records",
+            description=description,
+            link=notification_service.generate_link(link),
+            company=company,
+        )
+        notification_service.send_to_multiple_users(notification=notification, users=users)
+
     @transaction.atomic
     def submit_mess_fooding_header(self, pk):
-        try:
-            from rest_framework.serializers import ValidationError
-            instance = MessFoodingHeader.objects.select_related('mess_fooding').get(
-                mess_fooding__company__in=self.companies,
-                mess_fooding__location__in=self.locations,
-                pk=pk,
-            )
-            PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
-
-            if not MessFoodingDebited.objects.filter(mess_fooding_header=instance).exists():
-                raise ValidationError("No Employees added. Cannot submit")
-
-            if instance.status != 'DRAFT':
-                from django.core.exceptions import ValidationError
-                raise ValidationError(
-                    f"Cannot submit. Header is already in '{instance.get_status_display()}' status."
-                )
-
-            instance.status = 'SUBMITTED'
-            instance.save(update_fields=['status', 'updated_at'])
-
-            permissions = Permission.objects.filter(
-                feature__name='mess-fooding-header',
-                action__name__in=['finalize']
-            )
-            users = ManagePermission.get_users_with_permission(permissions)
-
-            link = notification_service.generate_link(f'mess-fooding/mess-fooding-management/{instance.pk}?company={instance.mess_fooding.company.pk}')
-            notification_description = f"Finalize Mess Fooding Record for the pay period: {instance.pay_period.period_name}. Location: {instance.mess_fooding.location.name}"
-
-            notification = notification_service.create_notification(
-                title=f"Finalize Mess Fooding Records",
-                description=notification_description,
-                link=link,
-                company=instance.mess_fooding.company
-            )
-            notification_service.send_to_multiple_users(notification=notification, users=users)
-
-            self.log_action(
-                request=self.request,
-                action='UPDATE',
-                model_name='MessFoodingHeader',
-                record_id=str(instance.pk),
-                changes={'status': {'old': 'Draft', 'new': 'Submitted'}}
-            )
-
-            return MessFoodingHeaderDetailSerializer(instance).data
-
-        except Exception:
-            raise
+        instance = self._scoped_header(pk)
+        self._submit(instance)
+        self._notify_finalizers([instance])
+        return MessFoodingHeaderDetailSerializer(instance).data
 
     @transaction.atomic
     def finalize_mess_fooding_header(self, pk):
-        try:
-            instance = MessFoodingHeader.objects.select_related('mess_fooding').get(
-                mess_fooding__company__in=self.companies,
-                mess_fooding__location__in=self.locations,
-                pk=pk,
-            )
-            PrivateUserData.can_action(self.request, instance.mess_fooding.company.id, instance.mess_fooding.location.id)
+        instance = self._scoped_header(pk)
+        self._finalize(instance)
+        return MessFoodingHeaderDetailSerializer(instance).data
 
-            if instance.status != 'SUBMITTED':
-                from django.core.exceptions import ValidationError
-                raise ValidationError(
-                    f"Cannot finalize. Header is already in '{instance.get_status_display()}' status."
-                )
+    def _bulk(self, step, done_message):
+        """
+        Run `step` on every header in `request.data['ids']`, each in its own transaction.
 
-            instance.status = 'FINALIZED'
-            instance.save(update_fields=['status', 'updated_at'])
+        Returns `(payload, headers that moved)`. A header that is missing, outside the
+        caller's scope or in the wrong status is reported, not raised.
+        """
+        company_id = self.request.data.get('company_id')
+        ids = self.request.data.get('ids')
+        if not company_id:
+            raise ValidationError("Company ID is required")
+        if not isinstance(ids, list) or not ids:
+            raise ValidationError("Select at least one mess fooding header.")
+        if len(ids) > BULK_ACTION_LIMIT:
+            raise ValidationError(f"At most {BULK_ACTION_LIMIT} headers can be processed at once.")
+        PrivateUserData.can_action(self.request, company_id)
 
-            self.log_action(
-                request=self.request,
-                action='UPDATE',
-                model_name='MessFoodingHeader',
-                record_id=str(instance.pk),
-                changes={'status': {'old': 'Submitted', 'new': 'Finalized'}}
-            )
+        results, moved = [], []
+        for pk in dict.fromkeys(ids):
+            row = {'id': pk, 'location': None, 'pay_period': None}
+            try:
+                with transaction.atomic():
+                    instance = self._scoped_header(pk, company_id=company_id)
+                    row['location'] = instance.mess_fooding.location.name
+                    row['pay_period'] = instance.pay_period.period_name
+                    step(instance)
+            except (MessFoodingHeader.DoesNotExist, ValueError, TypeError):
+                row.update(success=False, message='Not found, or outside the locations you can manage.')
+            except (ValidationError, DjangoValidationError) as e:
+                row.update(success=False, message=flatten_error(e))
+            except Exception as e:
+                logger.error(f"Bulk action failed for mess fooding header {pk}: {flatten_error(e)}", exc_info=True)
+                row.update(success=False, message=f'Could not be processed: {flatten_error(e)}')
+            else:
+                moved.append(instance)
+                row.update(success=True, status=instance.get_status_display(), message=done_message)
+            results.append(row)
 
-            return MessFoodingHeaderDetailSerializer(instance).data
+        succeeded = len(moved)
+        return {
+            'results': results,
+            'success_count': succeeded,
+            'failed_count': len(results) - succeeded,
+        }, moved
 
-        except Exception:
-            raise
+    def bulk_submit_mess_fooding_headers(self):
+        payload, moved = self._bulk(self._submit, 'Submitted for finalization.')
+        if moved:
+            # One notification for the batch, not one per header.
+            self._notify_finalizers(moved)
+        payload['message'] = f"{payload['success_count']} of {len(payload['results'])} header(s) submitted."
+        return payload
+
+    def bulk_finalize_mess_fooding_headers(self):
+        payload, _moved = self._bulk(self._finalize, 'Finalized.')
+        payload['message'] = f"{payload['success_count']} of {len(payload['results'])} header(s) finalized."
+        return payload

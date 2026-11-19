@@ -8,6 +8,7 @@ from service_payroll.models import (PayrollSignatoryApprovalLayer,
 from mess_fooding.models import MessFoodingHeader
 from mess_fooding.util.mess_fooding_payroll_collection_util import record_collections
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
+from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll import payroll_sync
 from service_payroll.utils._utils_loan.utils_loan_schedule import settle_installment
 from decimal import Decimal
@@ -173,7 +174,9 @@ class PayrollApprovalUtil:
 
                     if advance.remaining_balance <= 0:
                         advance.remaining_balance = 0
-                        advance.status = 'RECOVERED'
+                        # Part-paid: what was paid is back, but more is still to come.
+                        if advance.status != 'PARTIALLY_DISBURSED':
+                            advance.status = 'RECOVERED'
 
                     advance_recovery_records.append(AdvanceRecovery(
                         advance=advance,
@@ -195,6 +198,10 @@ class PayrollApprovalUtil:
         
         if repayment_records:
             LoanRepayment.objects.bulk_create(repayment_records)
+
+        # Arrears this run collected off earlier months' rows. Calculation only recorded them
+        # as pending; this is what takes them off the stored balance.
+        outstanding_recovery.settle_consumption(payroll_run)
 
         # Update overtime and bonus records
         self._update_overtime_bonus_status(payroll_run)

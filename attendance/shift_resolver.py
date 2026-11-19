@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Optional
 
 import pytz
@@ -44,12 +44,39 @@ DEFAULT_END_TIME = dt.time(18, 0)
 DEFAULT_GRACE_MINUTES = 15
 DEFAULT_BREAK_MINUTES = 60
 
-#: How far either side of a shift a punch may fall and still belong to that shift.
-#: Someone who arrives an hour early or lingers an hour after their shift is still
-#: punching for *that* shift, not the next one. Both are clamped so that consecutive
-#: days can never claim the same punch - see :func:`ownership_window`.
-DEFAULT_LOOKBACK = dt.timedelta(hours=3)
-DEFAULT_LOOKAHEAD = dt.timedelta(hours=3)
+
+@dataclass(frozen=True)
+class PunchPolicy:
+    """
+    Which punches a shift accepts, from AttendanceSettings or a location's override.
+
+    This used to be a hardcoded three hours either side of the shift, and a punch
+    outside every window was dropped without trace: a 00:03 punch against a 10:00-18:00
+    shift belonged to no day at all, and the day was marked absent.
+    """
+
+    #: ``None`` means any time - the limit is the neighbouring day's boundary.
+    before: Optional[dt.timedelta] = None
+    after: Optional[dt.timedelta] = None
+    #: Where one attendance day hands over to the next, for shifts that do not cross it.
+    day_start: dt.time = dt.time(0, 0)
+
+    @classmethod
+    def from_settings(cls, settings_obj) -> 'PunchPolicy':
+        if settings_obj is None:
+            return cls()
+
+        def minutes(value):
+            return None if value is None else dt.timedelta(minutes=value)
+
+        return cls(
+            before=minutes(settings_obj.punch_before_shift_minutes),
+            after=minutes(settings_obj.punch_after_shift_minutes),
+            day_start=settings_obj.day_start_time or dt.time(0, 0),
+        )
+
+
+DEFAULT_POLICY = PunchPolicy()
 
 
 def company_tz(company) -> dt.tzinfo:
@@ -108,6 +135,11 @@ class ShiftWindow:
     #: we fell back. Surfacing this is what makes a misconfigured schedule visible
     #: instead of silently producing plausible-looking wrong numbers.
     source: str = 'assigned'
+    #: The punch times this shift owns, set by :func:`resolve_windows` from the
+    #: neighbouring days and the punch policy. ``None`` on a bare ``build_window``.
+    own_lower: Optional[dt.datetime] = None
+    own_upper: Optional[dt.datetime] = None
+    policy: PunchPolicy = DEFAULT_POLICY
 
     @property
     def duration_hours(self) -> float:
@@ -176,36 +208,61 @@ def build_window(employee_id: int, date: dt.date, workshift, tz: dt.tzinfo) -> S
     )
 
 
+def _day_boundary(earlier: ShiftWindow, later: ShiftWindow, policy: PunchPolicy,
+                  tz: dt.tzinfo) -> dt.datetime:
+    """
+    Where ``earlier``'s day hands over to ``later``'s, for consecutive dates.
+
+    The configured day start when it falls in the gap between the two shifts - so a
+    00:03 punch after a 10:00-18:00 shift is the next day's, as BioTime shows it. When
+    the day start falls *inside* a shift (a 22:00-06:00 night shift, a 24-hour shift)
+    the shift keeps its own punches and the handover moves to the middle of the gap
+    instead, which keeps the 06:00 check-out on the shift's start date.
+    """
+    cutoff = make_aware_in(dt.datetime.combine(later.date, policy.day_start), tz)
+    if earlier.end_dt <= cutoff <= later.start_dt:
+        return cutoff
+    if earlier.end_dt >= later.start_dt:
+        return later.start_dt
+    return earlier.end_dt + (later.start_dt - earlier.end_dt) / 2
+
+
+def _with_ownership(window: ShiftWindow, previous: ShiftWindow, following: ShiftWindow,
+                    policy: PunchPolicy, tz: dt.tzinfo) -> ShiftWindow:
+    lower = _day_boundary(previous, window, policy, tz)
+    upper = _day_boundary(window, following, policy, tz)
+    if policy.before is not None:
+        lower = max(lower, window.start_dt - policy.before)
+    if policy.after is not None:
+        upper = min(upper, window.end_dt + policy.after)
+    return replace(window, own_lower=lower, own_upper=max(upper, lower), policy=policy)
+
+
 def ownership_window(window: ShiftWindow) -> tuple[dt.datetime, dt.datetime]:
     """
     The half-open interval ``[start, end)`` of punch times that belong to this shift.
 
     An attendance record is filed under its **shift start date** (the confirmed
-    convention), so a 22:00 Mar-3 -> 06:00 Mar-4 shift owns punches from ~19:00 Mar-3
-    to ~09:00 Mar-4, and the 06:00 punch is that shift's check-out rather than Mar-4's
-    check-in.
+    convention), so a 22:00 Mar-3 -> 06:00 Mar-4 shift owns its 06:00 punch as a
+    check-out rather than letting it become Mar-4's check-in.
 
-    The old code approximated this with two overlapping conditions where the second
-    was a strict superset of the first, and nothing stopped the following day from
-    claiming the previous night's early-morning punches.
-
-    A 24-hour shift owns exactly ``[start, start + 24h)`` - no slack, because any
-    slack would overlap the adjacent day's identical window.
+    With no limits configured, consecutive days' windows meet exactly, so every punch
+    belongs to one day and none to two. Limits from the punch policy cut each window
+    back to that far either side of the shift; punches left outside are ignored, which
+    is now an admin's choice rather than a hardcoded three hours.
     """
-    if window.is_24h:
-        return window.start_dt, window.end_dt
+    if window.own_lower is not None and window.own_upper is not None:
+        return window.own_lower, window.own_upper
 
-    lookback = DEFAULT_LOOKBACK
-    lookahead = DEFAULT_LOOKAHEAD
-
-    # Never let the slack reach halfway into the neighbouring day's window, or two
-    # consecutive days would both claim the same punch.
-    gap = dt.timedelta(days=1) - (window.end_dt - window.start_dt)
-    if gap < (lookback + lookahead):
-        half = max(gap / 2, dt.timedelta(0))
-        lookback = lookahead = half
-
-    return window.start_dt - lookback, window.end_dt + lookahead
+    # A window built on its own has no neighbours to meet, so assume the same shift
+    # either side - the common case, and what an unchanged schedule means.
+    tz = window.start_dt.tzinfo
+    if getattr(tz, 'zone', None):
+        tz = pytz.timezone(tz.zone)  # the zone, not the fixed offset pytz attached
+    previous = build_window(window.employee_id, window.date - dt.timedelta(days=1), window.workshift, tz)
+    following = build_window(window.employee_id, window.date + dt.timedelta(days=1), window.workshift, tz)
+    resolved = _with_ownership(window, previous, following, window.policy, tz)
+    return resolved.own_lower, resolved.own_upper
 
 
 def _schedule_sort_key(schedule):
@@ -255,15 +312,20 @@ def resolve_windows(employees, dates, tz: Optional[dt.tzinfo] = None, company=No
     if not employees or not dates:
         return {}
 
+    source_company = company or getattr(employees[0], 'employee_company', None)
     if tz is None:
-        source_company = company or getattr(employees[0], 'employee_company', None)
         tz = company_tz(source_company) if source_company else timezone.get_default_timezone()
 
+    company_policy, location_policies = load_punch_policies(source_company)
+
+    # Each day's ownership ends where the next day's begins, so the shifts either side
+    # of the requested range are resolved too - read in the same query.
+    one_day = dt.timedelta(days=1)
     employee_ids = [e.pk for e in employees]
     schedules_by_employee: dict[int, list] = {}
     for schedule in (
         EmployeeWorkSchedule.objects
-        .filter(_overlap_q(dates[0], dates[-1]), employee_id__in=employee_ids)
+        .filter(_overlap_q(dates[0] - one_day, dates[-1] + one_day), employee_id__in=employee_ids)
         .select_related('workshift')
     ):
         schedules_by_employee.setdefault(schedule.employee_id, []).append(schedule)
@@ -271,18 +333,55 @@ def resolve_windows(employees, dates, tz: Optional[dt.tzinfo] = None, company=No
     for candidates in schedules_by_employee.values():
         candidates.sort(key=_schedule_sort_key, reverse=True)
 
+    def window_for(employee, candidates, date):
+        workshift = None
+        for schedule in candidates:
+            if _covers(schedule, date) and schedule.workshift_id:
+                workshift = schedule.workshift
+                break
+        return build_window(employee.pk, date, workshift, tz)
+
     windows = {}
     for employee in employees:
         candidates = schedules_by_employee.get(employee.pk, ())
+        policy = location_policies.get(
+            getattr(employee, 'employee_working_location_id', None), company_policy,
+        )
+        bare = {}
         for date in dates:
-            workshift = None
-            for schedule in candidates:
-                if _covers(schedule, date) and schedule.workshift_id:
-                    workshift = schedule.workshift
-                    break
-            windows[(employee.pk, date)] = build_window(employee.pk, date, workshift, tz)
+            for day in (date - one_day, date, date + one_day):
+                if day not in bare:
+                    bare[day] = window_for(employee, candidates, day)
+        for date in dates:
+            windows[(employee.pk, date)] = _with_ownership(
+                bare[date], bare[date - one_day], bare[date + one_day], policy, tz,
+            )
 
     return windows
+
+
+def load_punch_policies(company) -> tuple[PunchPolicy, dict]:
+    """
+    ``(company_policy, {location_id: policy})`` for one company.
+
+    The company's AttendanceSettings is usually already cached on the instance by
+    :func:`company_tz`, so this is normally one query for the location overrides.
+    """
+    if company is None:
+        return DEFAULT_POLICY, {}
+
+    from attendance.models import AttendanceSettings, LocationAttendanceSettings
+
+    try:
+        company_policy = PunchPolicy.from_settings(company.attendance_settings)
+    except AttendanceSettings.DoesNotExist:
+        company_policy = DEFAULT_POLICY
+
+    location_policies = {
+        row.location_id: PunchPolicy.from_settings(row)
+        for row in LocationAttendanceSettings.objects.filter(company=company)
+    }
+    return company_policy, location_policies
 
 
 def resolve_window(employee, date: dt.date) -> ShiftWindow:

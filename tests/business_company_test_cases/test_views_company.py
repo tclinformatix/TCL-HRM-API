@@ -69,11 +69,8 @@ class IndustryViewSetTestCase(BaseAPITestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['name'], 'Technology')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'Industry')
-        self.assertEqual(log.user, self.user)
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_single_industry(self):
         """Test fetching a single industry"""
@@ -83,10 +80,8 @@ class IndustryViewSetTestCase(BaseAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['name'], 'Technology')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(self.industry.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_non_existent_industry(self):
         """Test fetching non-existent industry"""

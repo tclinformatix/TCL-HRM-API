@@ -198,6 +198,7 @@ class VoidBatchMemberTests(BaseLoanAPITestCase):
         return disbursement
 
     def _void(self, disbursement, **body):
+        body.setdefault('reason', 'Paid in error')
         return self.client.post(
             f'/api/service_payroll/loan/{disbursement.pk}/void-disbursement/',
             body, format='json')
@@ -206,10 +207,19 @@ class VoidBatchMemberTests(BaseLoanAPITestCase):
         with mock.patch(f'{CLIENT}.reverse_voucher') as reverse:
             response = self._void(self.first)
         self.assertEqual(response.status_code, 400)
-        self.assertIn('void_siblings', response.data['error'])
+        self.assertEqual(response.data['code'], 'SHARED_VOUCHER')
+        self.assertEqual(
+            [row['disbursement_id'] for row in response.data['siblings']], [self.second.pk])
         reverse.assert_not_called()
         self.second.refresh_from_db()
         self.assertEqual(self.second.status, LoanDisbursement.STATUS_POSTED)
+
+    def test_a_void_without_a_reason_is_refused(self):
+        with mock.patch(f'{CLIENT}.reverse_voucher') as reverse:
+            response = self._void(self.first, reason='  ', void_siblings=True)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('reason', response.data['error'])
+        reverse.assert_not_called()
 
     def test_confirming_voids_every_member_by_journal_entry(self):
         with mock.patch(f'{CLIENT}.reverse_voucher',

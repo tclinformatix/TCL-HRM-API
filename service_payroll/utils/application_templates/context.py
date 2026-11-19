@@ -7,6 +7,7 @@ there is only one place either can get it from — the same property
 ``BaseSectionReport.preview()`` gives the reports.
 """
 
+import logging
 from decimal import Decimal
 
 from report_engine.formatting import ZERO, fmt_date, fmt_number, fmt_percent, to_decimal
@@ -19,6 +20,8 @@ from ...reports.base.recovery import (
 )
 from . import blocks as block_schema
 from . import placeholders as placeholder_lib
+
+logger = logging.getLogger(__name__)
 
 MODULE_LOAN = ApplicationTemplate.MODULE_LOAN
 MODULE_ADVANCE = ApplicationTemplate.MODULE_SALARY_ADVANCE
@@ -36,7 +39,7 @@ SIGNATORY_TASK_TYPE = {
 #: prints no approvals at all.
 APPROVED_RECORD_STATUSES = {
     MODULE_LOAN: ('APPROVED', 'DISBURSED', 'ACTIVE', 'COMPLETED'),
-    MODULE_ADVANCE: ('APPROVED', 'DISBURSED', 'PAID', 'RECOVERED'),
+    MODULE_ADVANCE: ('APPROVED', 'PARTIALLY_DISBURSED', 'DISBURSED', 'PAID', 'RECOVERED'),
 }
 
 
@@ -78,7 +81,8 @@ class ApplicationContextBuilder:
             'placeholders': placeholder_lib.build_context(
                 self.record, self.module, employee=self.employee,
                 company=self.company, salary=salary),
-            'request_details': self.request_details(),
+            'request_details': self.request_details(salary),
+            'advance_deductions': None if self.is_loan else self.advance_deductions(),
             'salary': salary,
             'salary_rows': self.salary_rows(salary),
             'history': self.history(),
@@ -102,6 +106,7 @@ class ApplicationContextBuilder:
                 self.record, self.module, employee=self.employee,
                 company=self.company, salary={}),
             'request_details': self.request_details(),
+            'advance_deductions': None,
             'payroll_breakdown': self.payroll_breakdown(),
             'salary': {},
             'salary_rows': {},
@@ -110,7 +115,7 @@ class ApplicationContextBuilder:
         }
 
     # ── request details ─────────────────────────────────────────────────────
-    def request_details(self):
+    def request_details(self, salary=None):
         """``{field_key: (label, display_value)}`` for the whole allowed set.
 
         The whole set is resolved regardless of which fields the template
@@ -142,9 +147,13 @@ class ApplicationContextBuilder:
                 'total_installments': str(record.total_installments),
                 'installment_amount': fmt_number(record.installment_amount),
                 'loan_date': fmt_date(record.loan_date),
-                'repayment_start_date': fmt_date(
-                    record.repayment_start_date or record.loan_date),
+                'repayment_start_date': (
+                    (record.repayment_start_date or record.loan_date).strftime('%B %Y')),
                 'status': record.get_status_display(),
+                'monthly_gross': (fmt_number(salary['monthly_gross'])
+                                  if salary and salary['monthly_gross'] is not None
+                                  else 'Not assigned'),
+                'bank_account': self.bank_account_with_bank() or 'N/A',
             }
         else:
             period = getattr(record, 'recovery_start_period', None)
@@ -156,10 +165,57 @@ class ApplicationContextBuilder:
                 'advance_date': fmt_date(record.advance_date),
                 'recovery_start_period': period.period_name if period else '—',
                 'status': record.get_status_display(),
+                'monthly_gross': (fmt_number(salary['monthly_gross'])
+                                  if salary and salary['monthly_gross'] is not None
+                                  else 'Not assigned'),
+                'bank_account': self.bank_account_with_bank() or 'N/A',
             }
         labels = dict(block_schema.REQUEST_DETAIL_FIELDS[self.module])
         return {key: (labels.get(key, key.replace('_', ' ').title()), value)
                 for key, value in values.items()}
+
+    def advance_deductions(self):
+        """What the recovery period's salary already loses, as request_details rows.
+
+        The same evaluation the advance form's headroom card runs, so the letter
+        lists the deductions behind the figure the applicant was shown. Ends with
+        a bold ``Total Deduction`` row, which stands alone (at 0.00) when there is
+        nothing to deduct. ``None`` when the figures cannot be worked out — a
+        printed 0.00 would claim a salary is untouched when it is merely unknown.
+        """
+        from ..utils_salary_advance.utils_advance_headroom import AdvanceHeadroom
+
+        record = self.record
+        period = getattr(record, 'recovery_start_period', None)
+        if period is None:
+            return None
+        try:
+            evaluation = AdvanceHeadroom(self.employee, period, exclude_pk=record.pk).evaluate()
+        except Exception:
+            logger.exception('Could not project deductions for salary advance %s', record.pk)
+            return None
+
+        rows = []
+        for item in (evaluation.get('projection') or {}).get('deductions') or []:
+            # Once disbursed, payroll recovers this advance itself; it is the
+            # request, not a deduction standing against it.
+            if item.get('advance_id') == record.pk:
+                continue
+            amount = to_decimal(item['amount'])
+            # The engine always emits a tax line, 0.00 when none is due; a row
+            # that takes nothing is not a deduction.
+            if amount > ZERO:
+                rows.append({'label': item['label'], 'amount': amount})
+        # Advances the payroll engine cannot see yet still come off this salary.
+        pending = to_decimal((evaluation.get('headroom') or {}).get('pending_same_period_advances'))
+        if pending > ZERO:
+            rows.append({'label': f'Other Advances Recovering from {period.period_name}',
+                         'amount': pending})
+
+        total = sum((row['amount'] for row in rows), ZERO)
+        return ([{**row, 'value': fmt_number(row['amount'])} for row in rows]
+                + [{'label': 'Total Deduction', 'value': fmt_number(total),
+                    'amount': total, 'is_total': True}])
 
     # ── payroll breakdown (payment collection only) ─────────────────────────
     def payroll_breakdown(self):
@@ -218,6 +274,12 @@ class ApplicationContextBuilder:
         return {
             'summary': [
                 _row('Gross Salary', totals['gross_salary'], is_total=True),
+                # Earned pay: Gross Pay is built from the earned salary, and the unpaid
+                # days are stated, not subtracted - see payroll_collection_breakdown.
+                *([_row('Earned Salary', totals['earned_salary'], is_total=True),
+                   _row('Unpaid Days (not paid, for information)',
+                        totals['total_unpaid_attendance'], is_total=True)]
+                  if totals.get('salary_basis') == 'EARNED' else []),
                 _row('Total Allowance', totals['total_allowance'], is_total=True),
                 _row('Gross Pay', totals['gross_pay'], is_total=True),
                 _row('Total Attendance Deduction',
@@ -253,6 +315,19 @@ class ApplicationContextBuilder:
             return self.employee.employeebankinformation.account_number or None
         except Exception:
             return None
+
+    def bank_account_with_bank(self):
+        """``'0016-0316015051 - TBL'``: the account and the bank it is held at."""
+        from ..bank_advice_templates.generation import bank_short_code
+
+        account = self.bank_account()
+        if not account:
+            return None
+        try:
+            bank = bank_short_code(self.employee.employeebankinformation.bank_name)
+        except Exception:
+            bank = ''
+        return f'{account} - {bank}' if bank else account
 
     # ── salary context ──────────────────────────────────────────────────────
     def salary_context(self):

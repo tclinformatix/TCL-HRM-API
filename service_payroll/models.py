@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.core.exceptions import ValidationError
@@ -12,6 +13,10 @@ from django.db.models import Q
 from django.db import transaction
 from .utils.utils_payroll import attendance_rules
 # Create your models here.
+
+#: Derived on every payroll record save (see ``calculate_earned_amounts``), so a save
+#: restricted by ``update_fields`` must still write them.
+EARNED_AMOUNT_FIELDS = frozenset({'earned_base_salary', 'earned_gross'})
 
 class PayrollSettings(models.Model):
     """Company-specific payroll settings and configurations"""
@@ -1732,6 +1737,8 @@ class SalaryAdvance(models.Model):
         ('DRAFT','Draft'),
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
+        # Some of the approved amount has been paid out, not all of it.
+        ('PARTIALLY_DISBURSED', 'Partially Disbursed'),
         ('DISBURSED', 'Disbursed'),
         # Legacy. Everything that held it was migrated to DISBURSED (migration 0099); it
         # stays in the choices so historical audit rows still render a label, and is never
@@ -1749,21 +1756,23 @@ class SalaryAdvance(models.Model):
     # undisbursed advance takes an installment out of the salary of somebody who has received
     # nothing — the employee is repaying a loan they never got. Recovery starts when the money
     # actually leaves, which is what AdvanceDisbursement records and what sets DISBURSED.
+    # PARTIALLY_DISBURSED recovers too, but only what has been paid out so far: its
+    # remaining_balance is capped at disbursed_amount (see save()).
     #
     # Run `manage.py audit_advance_recovery` to see advances that were recovered against under
     # the old rule before relying on this.
-    RECOVERABLE_STATUSES = ('DISBURSED',)
+    RECOVERABLE_STATUSES = ('PARTIALLY_DISBURSED', 'DISBURSED')
 
     # Exists and is not finished. PAID is included because historical rows may still carry
     # it: it is the retired value DISBURSED replaced, and a statistic that dropped it would
     # under-report every advance paid out before this module existed.
-    LIVE_STATUSES = ('APPROVED', 'DISBURSED', 'PAID')
+    LIVE_STATUSES = ('APPROVED', 'PARTIALLY_DISBURSED', 'DISBURSED', 'PAID')
 
     # The "paid out" bucket in a status breakdown. See EmployeeLoan.APPROVED_STATUSES —
     # same reasoning: DISBURSED is what PAID became, and a count of one without the other
     # reports zero for advances that plainly were paid.
-    PAID_STATUSES = ('DISBURSED', 'PAID')
-    
+    PAID_STATUSES = ('PARTIALLY_DISBURSED', 'DISBURSED', 'PAID')
+
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_advances')
     advance_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     
@@ -1777,7 +1786,11 @@ class SalaryAdvance(models.Model):
     
     total_recovered = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     remaining_balance = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
-    
+    #: Posted AdvanceDisbursement total, kept by the disbursement utils. Payroll recovers a
+    #: PARTIALLY_DISBURSED advance only up to this.
+    disbursed_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0,
+                                           validators=[MinValueValidator(0)])
+
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     
     approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, 
@@ -1788,6 +1801,9 @@ class SalaryAdvance(models.Model):
     # Matches EmployeeLoan.purpose so both modules report purpose the same way.
     purpose = models.CharField(max_length=30, blank=True, choices=BORROWING_PURPOSE_CHOICES)
     remarks = models.TextField(blank=True)
+    #: ``[{run, key, source}]``: arrears HR left out of this advance's limit check. Payroll
+    #: is unaffected. See ``utils_salary_advance/outstanding_skips.py``.
+    skipped_outstandings = models.JSONField(default=list, blank=True)
 
     created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_created_by')
     updated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_updated_by')
@@ -1801,9 +1817,19 @@ class SalaryAdvance(models.Model):
     
     def save(self, *args, **kwargs):
         self.installment_amount = self.advance_amount / self.recovery_installments
-        self.remaining_balance = self.advance_amount - self.total_recovered
+        self.remaining_balance = self.recoverable_base() - self.total_recovered
+        if self.status == 'PARTIALLY_DISBURSED' and self.remaining_balance < 0:
+            self.remaining_balance = 0
         super().save(*args, **kwargs)
-    
+
+    def recoverable_base(self):
+        """What the employee can owe right now: only what has been paid out while the
+        advance is part-paid, the whole approved amount otherwise. Legacy DISBURSED rows
+        carry no disbursement total, which is why the full amount is the default."""
+        if self.status == 'PARTIALLY_DISBURSED':
+            return self.disbursed_amount
+        return self.advance_amount
+
     def __str__(self):
         return f"{self.employee.employee_id} - Advance - {self.advance_amount}"
     
@@ -1921,6 +1947,11 @@ class PayrollRun(models.Model):
     total_deductions_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
     total_net_pay_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0) 
 
+    # Sums of the records' ``earned_gross`` - gross pay less the unearned attendance
+    # deductions. ``total_gross_pay`` stays the entitlement the sheet reconciles against.
+    total_earned_gross = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_earned_gross_system_generated = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+
     include_overtime = models.BooleanField(default=False)
     include_bonuses = models.BooleanField(default=False)
     include_loans = models.BooleanField(default=False)
@@ -1947,6 +1978,14 @@ class PayrollRun(models.Model):
                                    related_name='approved_payroll_runs')
     
     notes = models.TextField(blank=True)
+
+    #: Which deduction waterfall the run was calculated under — see
+    #: ``utils_payroll.calculation.waterfall.STAGE_PLANS``. ``1`` is the original order
+    #: (attendance, regular, tax, loan, advance, then every carried arrear last); ``2``
+    #: collects TDS first and each family's carried arrears just before its current amount.
+    #: Runs that existed before v2 keep ``1`` so editing one never re-orders who was paid;
+    #: a full calculate or recalculate moves a run onto the current version.
+    deduction_policy_version = models.PositiveSmallIntegerField(default=2)
 
     created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_by_payroll_runs')
     updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True, related_name='updated_by_payroll_runs')
@@ -1992,6 +2031,12 @@ class PayrollRecordSystemGenerated(models.Model):
     payroll_location = models.ForeignKey(
         CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
         related_name='+')
+    #: Where the employee worked, as of this calculation. Display only - every payroll
+    #: grouping and filter uses ``payroll_location`` - but frozen like the rest, so moving
+    #: someone to another site does not rewrite the runs they were paid in.
+    working_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
+        related_name='+')
     department = models.ForeignKey(
         CompanyDepartment, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
         related_name='+')
@@ -2008,7 +2053,32 @@ class PayrollRecordSystemGenerated(models.Model):
     remaining_amount_after_company_tax_policy = models.JSONField(default=dict,null=True,blank=True)
     total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
-    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    # What the period's attendance actually earned. ``gross_salary`` is the entitlement -
+    # the full contract base plus allowances - and stays that way because the record sheet
+    # and the payslip net the attendance deductions off it. These two take the unearned part
+    # of those deductions (absence, half days, unpaid leave, unrecorded and not-employed
+    # days; not the late penalty) off up front. Derived on every save; never written directly.
+    earned_base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
+    earned_gross = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
+
+    # How `gross_salary` was built - see attendance_rules.SALARY_BASIS_*. FULL is every
+    # record calculated before earned pay existed (full salary, absence deducted), so they
+    # keep reading exactly as they were finalised. EARNED records pay rate x paid days
+    # (`earned_base_salary`), and their unpaid days live in `unpaid_attendance`.
+    salary_basis = models.CharField(
+        max_length=10, default=attendance_rules.SALARY_BASIS_FULL,
+        choices=[(attendance_rules.SALARY_BASIS_FULL, 'Full salary less attendance'),
+                 (attendance_rules.SALARY_BASIS_EARNED, 'Earned (rate x paid days)')])
+    #: The daily wage the record was priced at, whole taka.
+    per_day_rate = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    #: `{status: pay%}` as applied, so the record sheet recomputes earned pay live with the
+    #: same rules the calculation used.
+    attendance_pay_rates = models.JSONField(default=dict, null=True, blank=True)
+    #: EARNED only. `{description: amount}` of the days not paid - Absent Deduction, Unpaid
+    #: Days (Not Employed), ... Display only: never summed into any deduction or total.
+    unpaid_attendance = models.JSONField(default=dict, null=True, blank=True)
     
     # Deductions
     regular_deductions = models.JSONField(default=dict,null=True,blank=True)
@@ -2126,8 +2196,15 @@ class PayrollRecordSystemGenerated(models.Model):
         self.total_deductions = total_deductions
 
 
+    @property
+    def is_earned_basis(self):
+        return self.salary_basis == attendance_rules.SALARY_BASIS_EARNED
+
     def calculate_gross_salary(self):
-        self.gross_salary = max(0,Decimal(self.total_allowances + self.base_salary ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        # EARNED: the salary the attendance earned, never the full contract salary - a
+        # re-save must not quietly pay the unpaid days back.
+        base = self.earned_base_salary if self.is_earned_basis else self.base_salary
+        self.gross_salary = max(0,Decimal(self.total_allowances + Decimal(str(base or 0))).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
@@ -2139,10 +2216,31 @@ class PayrollRecordSystemGenerated(models.Model):
         self.calculate_total_deductions()
         self.calculate_gross_salary()
         self.calculate_net_salary()
-    
+
+    def calculate_earned_amounts(self):
+        """Derive ``earned_base_salary`` and ``earned_gross`` from the stored fields.
+
+        Reads only - it never touches gross, deductions or net - so it is safe on the
+        ``skip_recalculate`` path, where those are the waterfall's and must stay as written.
+        """
+        if self.is_earned_basis:
+            # Priced by the calculation (rate x paid days); nothing to derive.
+            earned_base = Decimal(str(self.earned_base_salary or 0))
+        else:
+            unearned = attendance_rules.unearned_amount(self.attendance_deductions)
+            earned_base = max(Decimal('0'), Decimal(str(self.base_salary or 0)) - unearned)
+            self.earned_base_salary = earned_base.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        self.earned_gross = max(
+            Decimal('0'), earned_base + Decimal(str(self.total_allowances or 0)),
+        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
     def save(self, *args, **kwargs):
         if not kwargs.pop('skip_recalculate', False):
             self.recalculate_totals()
+        self.calculate_earned_amounts()
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | EARNED_AMOUNT_FIELDS
         snapshot_employee_on_insert(self)
         super().save(*args, **kwargs)
     
@@ -2163,6 +2261,12 @@ class PayrollRecord(models.Model):
     payroll_location = models.ForeignKey(
         CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
         related_name='+')
+    #: Where the employee worked, as of this calculation. Display only - every payroll
+    #: grouping and filter uses ``payroll_location`` - but frozen like the rest, so moving
+    #: someone to another site does not rewrite the runs they were paid in.
+    working_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
+        related_name='+')
     department = models.ForeignKey(
         CompanyDepartment, on_delete=models.SET_NULL, null=True, blank=True, editable=False,
         related_name='+')
@@ -2179,7 +2283,32 @@ class PayrollRecord(models.Model):
     remaining_amount_after_company_tax_policy = models.JSONField(default=dict,null=True,blank=True)
     total_allowances = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     
-    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0) 
+    gross_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    # What the period's attendance actually earned. ``gross_salary`` is the entitlement -
+    # the full contract base plus allowances - and stays that way because the record sheet
+    # and the payslip net the attendance deductions off it. These two take the unearned part
+    # of those deductions (absence, half days, unpaid leave, unrecorded and not-employed
+    # days; not the late penalty) off up front. Derived on every save; never written directly.
+    earned_base_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
+    earned_gross = models.DecimalField(max_digits=15, decimal_places=2, default=0, editable=False)
+
+    # How `gross_salary` was built - see attendance_rules.SALARY_BASIS_*. FULL is every
+    # record calculated before earned pay existed (full salary, absence deducted), so they
+    # keep reading exactly as they were finalised. EARNED records pay rate x paid days
+    # (`earned_base_salary`), and their unpaid days live in `unpaid_attendance`.
+    salary_basis = models.CharField(
+        max_length=10, default=attendance_rules.SALARY_BASIS_FULL,
+        choices=[(attendance_rules.SALARY_BASIS_FULL, 'Full salary less attendance'),
+                 (attendance_rules.SALARY_BASIS_EARNED, 'Earned (rate x paid days)')])
+    #: The daily wage the record was priced at, whole taka.
+    per_day_rate = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    #: `{status: pay%}` as applied, so the record sheet recomputes earned pay live with the
+    #: same rules the calculation used.
+    attendance_pay_rates = models.JSONField(default=dict, null=True, blank=True)
+    #: EARNED only. `{description: amount}` of the days not paid - Absent Deduction, Unpaid
+    #: Days (Not Employed), ... Display only: never summed into any deduction or total.
+    unpaid_attendance = models.JSONField(default=dict, null=True, blank=True)
     
     # Deductions
     regular_deductions = models.JSONField(default=dict,null=True,blank=True)
@@ -2284,6 +2413,10 @@ class PayrollRecord(models.Model):
         verbose_name = "Payroll Record"
         verbose_name_plural = "Payroll Records"
         unique_together = ('payroll_run', 'employee')
+        permissions = [
+            ('change_payroll_record_location',
+             'Can correct the salary location of a calculated payroll record'),
+        ]
         ordering = ['employee']
         indexes = [
             # The disbursement report groups by batch, and the run page counts by method.
@@ -2340,8 +2473,15 @@ class PayrollRecord(models.Model):
         self.total_deductions = total_deductions
 
 
+    @property
+    def is_earned_basis(self):
+        return self.salary_basis == attendance_rules.SALARY_BASIS_EARNED
+
     def calculate_gross_salary(self):
-        self.gross_salary = max(0,Decimal(self.total_allowances + self.base_salary ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        # EARNED: the salary the attendance earned, never the full contract salary - a
+        # re-save must not quietly pay the unpaid days back.
+        base = self.earned_base_salary if self.is_earned_basis else self.base_salary
+        self.gross_salary = max(0,Decimal(self.total_allowances + Decimal(str(base or 0))).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     
     def calculate_net_salary(self):
         """Calculate net salary after deductions"""
@@ -2353,10 +2493,31 @@ class PayrollRecord(models.Model):
         self.calculate_total_deductions()
         self.calculate_gross_salary()
         self.calculate_net_salary()
-    
+
+    def calculate_earned_amounts(self):
+        """Derive ``earned_base_salary`` and ``earned_gross`` from the stored fields.
+
+        Reads only - it never touches gross, deductions or net - so it is safe on the
+        ``skip_recalculate`` path, where those are the waterfall's and must stay as written.
+        """
+        if self.is_earned_basis:
+            # Priced by the calculation (rate x paid days); nothing to derive.
+            earned_base = Decimal(str(self.earned_base_salary or 0))
+        else:
+            unearned = attendance_rules.unearned_amount(self.attendance_deductions)
+            earned_base = max(Decimal('0'), Decimal(str(self.base_salary or 0)) - unearned)
+            self.earned_base_salary = earned_base.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        self.earned_gross = max(
+            Decimal('0'), earned_base + Decimal(str(self.total_allowances or 0)),
+        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+
     def save(self, *args, **kwargs):
         if not kwargs.pop('skip_recalculate', False):
             self.recalculate_totals()
+        self.calculate_earned_amounts()
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | EARNED_AMOUNT_FIELDS
         snapshot_employee_on_insert(self)
         super().save(*args, **kwargs)
 
@@ -2428,6 +2589,11 @@ class PayrollRecordPayment(models.Model):
     payroll_record = models.ForeignKey(
         PayrollRecord, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='payments')
+
+    #: A record whose net salary is zero - every taka went to TDS, mess, a loan or an
+    #: advance recovery - is paid by those deductions, not by cash. It is settled with a
+    #: zero payment under this method so the run can reach PAID; no ERP voucher is raised.
+    METHOD_SETTLED = 'SETTLED'
 
     amount = models.DecimalField(max_digits=15, decimal_places=2)
     payment_date = models.DateField()
@@ -2904,6 +3070,10 @@ class OutstandingDeductionsSystemGenerated(models.Model):
         default=dict, null=True, blank=True,
         help_text="Which advance or loan each carried amount came out of. See "
                   "OutstandingDeductions.outstanding_sources.")
+    outstanding_families = models.JSONField(
+        default=dict, null=True, blank=True,
+        help_text="The deduction family each carried key was raised from. See "
+                  "OutstandingDeductions.outstanding_families.")
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -2936,6 +3106,11 @@ class OutstandingDeductions(models.Model):
     #: fooding and tax arrears have no source, because this row *is* their ledger. Rows
     #: written before this field existed have ``{}`` and behave as they always did.
     outstanding_sources = models.JSONField(default=dict, null=True, blank=True)
+    #: ``{"Outstanding Mess Fooding": "MESS"}`` — the deduction family each carried key was
+    #: raised from (``calculation.families``). The v2 waterfall collects an arrear in its own
+    #: family's slot, so it has to know the family without guessing from the name. Rows
+    #: written before this field existed are classified by ``families.family_for_arrears_key``.
+    outstanding_families = models.JSONField(default=dict, null=True, blank=True)
     payment_history = models.JSONField(default=list,null=True,blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -3558,6 +3733,10 @@ class ERPVoucherReference(models.Model):
     # point is that no disbursement was ever recorded for it.
     SOURCE_EMP_LOAN_OPENING = 'EMP_LOAN_OPENING'
     SOURCE_EMP_ADV_OPENING = 'EMP_ADV_OPENING'
+    # A payroll record moved to another salary location after its run was accrued: the
+    # voucher that moves that employee's lines between cost centres. Keyed
+    # "<run_id>:<record_id>:<change_id>", one per PayrollRecordLocationChange.
+    SOURCE_PAYROLL_CC_RECLASS = 'PAYROLL_CC_RECLASS'
 
     SOURCE_TYPE_CHOICES = [
         (SOURCE_PAYROLL_ACCRUAL, 'Payroll Accrual'),
@@ -3566,6 +3745,7 @@ class ERPVoucherReference(models.Model):
         (SOURCE_EMP_ADV_DISB, 'Employee Advance Disbursement'),
         (SOURCE_EMP_LOAN_OPENING, 'Employee Loan Opening Balance'),
         (SOURCE_EMP_ADV_OPENING, 'Employee Advance Opening Balance'),
+        (SOURCE_PAYROLL_CC_RECLASS, 'Payroll Cost Centre Reclass'),
     ]
 
     # Raised in ERP and balanced, but outside ERP's BALANCE_STATUSES until a human posts
@@ -3576,6 +3756,10 @@ class ERPVoucherReference(models.Model):
     # Undone before it was ever posted: archived in ERP, no mirror voucher, no GL effect.
     STATUS_CANCELLED = 'CANCELLED'
     STATUS_FAILED = 'FAILED'
+    # ERP, asked directly, does not have this voucher: it was posted into some other ERP
+    # database, or deleted there. Kept for the audit trail, never treated as standing - see
+    # ``utils_voucher_reconcile``.
+    STATUS_MISSING = 'MISSING'
 
     STATUS_CHOICES = [
         (STATUS_SUBMITTED, 'Submitted'),
@@ -3583,6 +3767,7 @@ class ERPVoucherReference(models.Model):
         (STATUS_REVERSED, 'Reversed'),
         (STATUS_CANCELLED, 'Cancelled'),
         (STATUS_FAILED, 'Failed'),
+        (STATUS_MISSING, 'Missing in ERP'),
     ]
 
     #: Statuses meaning "this voucher stands in ERP" — it exists and has not been undone,
@@ -3629,6 +3814,72 @@ class ERPVoucherReference(models.Model):
 
     def __str__(self):
         return f"{self.source_type}:{self.source_id} -> {self.voucher_no or self.status}"
+
+
+class PayrollRecordLocationChange(models.Model):
+    """
+    An admin's correction of a payroll record's salary location, and what it did to ERP.
+
+    The record's location is a snapshot taken at calculation and normally changes only by
+    recalculating - which an approved or paid run can no longer do. When the snapshot itself
+    was wrong (July 2026's salary locations were), it is corrected in place through the
+    admin, and this row is the audit trail: who moved whom, from where to where, why, and
+    whether the ledger followed.
+
+    ``erp_status`` says what happened to the accrual already posted for the run:
+    NOT_REQUIRED (nothing was posted yet - the accrual will use the new location), PENDING
+    (a reclass voucher is queued), POSTED, NO_CHANGE (both locations resolve to the same cost
+    centre) or FAILED (``last_error`` carries ERP's message; the admin can retry).
+    """
+
+    ERP_NOT_REQUIRED = 'NOT_REQUIRED'
+    ERP_PENDING = 'PENDING'
+    ERP_POSTED = 'POSTED'
+    ERP_NO_CHANGE = 'NO_CHANGE'
+    ERP_FAILED = 'FAILED'
+    ERP_STATUS_CHOICES = [
+        (ERP_NOT_REQUIRED, 'Not required'),
+        (ERP_PENDING, 'Pending'),
+        (ERP_POSTED, 'Reclass posted'),
+        (ERP_NO_CHANGE, 'Same cost centre'),
+        (ERP_FAILED, 'Failed'),
+    ]
+
+    payroll_record = models.ForeignKey(
+        PayrollRecord, on_delete=models.CASCADE, related_name='location_changes')
+    payroll_run = models.ForeignKey(
+        PayrollRun, on_delete=models.CASCADE, related_name='record_location_changes')
+    employee = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.CASCADE, related_name='+')
+    old_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    new_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    reason = models.TextField()
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+')
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    reclass_date = models.DateField(null=True, blank=True)
+    erp_status = models.CharField(max_length=20, choices=ERP_STATUS_CHOICES,
+                                  default=ERP_NOT_REQUIRED)
+    erp_voucher_no = models.CharField(max_length=50, blank=True, default='')
+    last_error = models.TextField(blank=True, default='')
+    attempts = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = 'Payroll Record Location Change'
+        verbose_name_plural = 'Payroll Record Location Changes'
+        ordering = ['-changed_at', '-pk']
+
+    def __str__(self):
+        return (f"{self.employee.employee_id}: {self.old_location} -> {self.new_location} "
+                f"({self.payroll_run.run_name})")
+
+    @property
+    def erp_source_id(self):
+        return f"{self.payroll_run_id}:{self.payroll_record_id}:{self.pk}"
 
 
 class PayrollDisbursementSettings(models.Model):
@@ -4317,6 +4568,9 @@ class PayrollSyncIssue(models.Model):
     record in a CALCULATED or FINALIZED run for the affected period. The record no longer
     reflects its inputs until it is recalculated, and recalculating it (the whole run, or the
     one employee) resolves every open issue for that employee in that run.
+
+    A user can dismiss an open issue — snoozed for a while, or until it is next detected.
+    Either way the next change to the same object clears the dismissal and shows it again.
     """
 
     CHANGE_CREATED = 'CREATED'
@@ -4326,6 +4580,13 @@ class PayrollSyncIssue(models.Model):
         (CHANGE_CREATED, 'Created'),
         (CHANGE_UPDATED, 'Updated'),
         (CHANGE_DELETED, 'Deleted'),
+    ]
+
+    DISMISS_SNOOZED = 'SNOOZED'
+    DISMISS_PERMANENT = 'DISMISSED'
+    DISMISS_CHOICES = [
+        (DISMISS_SNOOZED, 'Snoozed'),
+        (DISMISS_PERMANENT, 'Dismissed'),
     ]
 
     payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='sync_issues')
@@ -4346,6 +4607,14 @@ class PayrollSyncIssue(models.Model):
     last_detected_at = models.DateTimeField(default=timezone.now)
     resolved_at = models.DateTimeField(null=True, blank=True)
 
+    #: Hidden from the run's warning until ``dismissed_until`` (snoozed) or the next change
+    #: to the object (dismissed). Blank when visible.
+    dismissal = models.CharField(max_length=10, choices=DISMISS_CHOICES, blank=True, default='')
+    dismissed_at = models.DateTimeField(null=True, blank=True)
+    dismissed_until = models.DateTimeField(null=True, blank=True)
+    dismissed_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                     null=True, blank=True, related_name='+')
+
     class Meta:
         verbose_name = 'Payroll Sync Issue'
         verbose_name_plural = 'Payroll Sync Issues'
@@ -4365,6 +4634,47 @@ class PayrollSyncIssue(models.Model):
 
     def __str__(self):
         return f'{self.source_label} #{self.object_id} — {self.employee_id} in run {self.payroll_run_id}'
+
+
+class PayrollRunCalculationSkip(models.Model):
+    """An employee in a run that the last whole-run calculation could not pay.
+
+    Rewritten by every whole-run calculate (``utils_payroll.calculation_skips``): an employee
+    no longer skipped loses their row, and every snooze or dismissal is cleared so each skip
+    shows again.
+    """
+
+    DISMISS_SNOOZED = 'SNOOZED'
+    DISMISS_PERMANENT = 'DISMISSED'
+    DISMISS_CHOICES = [
+        (DISMISS_SNOOZED, 'Snoozed'),
+        (DISMISS_PERMANENT, 'Dismissed'),
+    ]
+
+    payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='calculation_skips')
+    employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE,
+                                 related_name='payroll_calculation_skips')
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    dismissal = models.CharField(max_length=10, choices=DISMISS_CHOICES, blank=True, default='')
+    dismissed_at = models.DateTimeField(null=True, blank=True)
+    dismissed_until = models.DateTimeField(null=True, blank=True)
+    dismissed_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                     null=True, blank=True, related_name='+')
+
+    class Meta:
+        verbose_name = 'Payroll Run Calculation Skip'
+        verbose_name_plural = 'Payroll Run Calculation Skips'
+        ordering = ['employee__employee_id']
+        constraints = [
+            models.UniqueConstraint(fields=['payroll_run', 'employee'],
+                                    name='uniq_payroll_run_calculation_skip'),
+        ]
+
+    def __str__(self):
+        return f'{self.employee_id} skipped in run {self.payroll_run_id}: {self.reason}'
 
 
 class PayrollRunSimulation(models.Model):
@@ -4394,6 +4704,7 @@ class PayrollRunSimulation(models.Model):
 
     total_employees = models.IntegerField(default=0)
     total_gross_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_earned_gross = models.DecimalField(max_digits=18, decimal_places=2, default=0)
     total_deductions = models.DecimalField(max_digits=18, decimal_places=2, default=0)
     total_net_pay = models.DecimalField(max_digits=18, decimal_places=2, default=0)
 

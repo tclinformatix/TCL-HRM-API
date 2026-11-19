@@ -60,7 +60,9 @@ from django.db.models import F, Sum
 from django.utils import timezone
 
 from service_payroll import payroll_sync
-from service_payroll.models import PayrollRecord, PayrollRun, PayrollSettings, SalaryAdvance
+from service_payroll.models import (
+    OutstandingDeductions, PayrollRecord, PayrollRun, PayrollSettings, SalaryAdvance,
+)
 
 from .deductions import mess_fooding, ordering
 from .employment_period import get_paid_window, get_salary_structure_for_period
@@ -181,6 +183,7 @@ class NetPayProjection:
         self.company = employee.employee_company
         self.assumptions = []
         self.warnings = []
+        self.arrears_items = []
 
     # ── Entry point ──────────────────────────────────────────────────────────────────────
 
@@ -294,13 +297,18 @@ class NetPayProjection:
         except Exception:
             return None
         from service_payroll.utils.utils_salary_advance.loan_adjustments import LOAN_OVERRIDES
+        from service_payroll.utils.utils_salary_advance.outstanding_skips import SKIP_OVERRIDES
 
         # HR's loan adjustments for an advance being raised change the salary; saved ones
         # are already in the domain fingerprint.
         overrides = (LOAN_OVERRIDES.get() or {}).get((self.employee.pk, self.pay_period.pk))
         loans = ','.join(f'{pk}={amount}' for pk, (amount, _) in sorted((overrides or {}).items()))
+        skips = ','.join(sorted(
+            f'{run}|{source}|{key}' for run, key, source
+            in (SKIP_OVERRIDES.get() or {}).get((self.employee.pk, self.pay_period.pk), ())
+        ))
         raw = (f'{self.employee.pk}:{self.pay_period.pk}:{self.today.isoformat()}:'
-               f'{self.options.fingerprint()}:{fingerprint}:{loans}')
+               f'{self.options.fingerprint()}:{fingerprint}:{loans}:{skips}')
         return f'{CACHE_PREFIX}:{hashlib.sha1(raw.encode()).hexdigest()}'
 
     # ── Computation ──────────────────────────────────────────────────────────────────────
@@ -388,6 +396,7 @@ class NetPayProjection:
 
     def _calculate(self, flags):
         """The engine, on a throwaway run. Tax that cannot be computed is reported, not fatal."""
+        from .calculation import outstanding as outstanding_recovery
         from .utils_payroll import PayrollUtils
 
         run = PayrollRun.objects.create(
@@ -400,6 +409,10 @@ class NetPayProjection:
         if location is not None:
             run.location.set([location])
         run.employees.set([self.employee])
+        # Before calculating, which draws the same rows down.
+        self.arrears_items = outstanding_recovery.ArrearsLedger(
+            OutstandingDeductions, self.employee, run,
+        ).owed_items()
 
         def attempt(settings):
             with transaction.atomic():
@@ -768,7 +781,7 @@ class NetPayProjection:
         record = PayrollRecord.objects.get(pk=record.pk)
         estimated_mess = any(a['code'].startswith('MESS_ESTIMATED') for a in self.assumptions)
 
-        earnings, deductions = [], []
+        earnings, deductions, unpaid = [], [], []
         for item in record.line_items.all().order_by('pk'):
             family = ordering.family_for_line_item_type(item.line_item_type)
             row = {
@@ -777,6 +790,15 @@ class NetPayProjection:
                 'explanation': item.explanation,
                 'formula': item.formula,
             }
+            line_item_type = str(item.line_item_type or '')
+            if line_item_type.startswith('MONTHLY-EARNED-'):
+                continue  # the earned base itself: reported as `earned_base`, not an earning
+            if line_item_type.startswith('MONTHLY-UNPAID-'):
+                # Days not paid on an EARNED record: never earned, so neither an earning
+                # nor a deduction - listed so the gap to the full salary is explained.
+                row['line_item_type'] = item.line_item_type
+                unpaid.append(row)
+                continue
             if family is None:
                 earnings.append(row)
                 continue
@@ -805,12 +827,18 @@ class NetPayProjection:
             scenario,
             basic=_money(self.structure.salary_amount if self.structure is not None
                          else record.base_salary),
+            salary_basis=record.salary_basis,
+            earned_base=_money(record.earned_base_salary if record.is_earned_basis
+                               else record.base_salary),
+            unpaid=unpaid,
+            unpaid_total=sum((row['amount'] for row in unpaid), ZERO),
             gross_pay=_money(record.gross_salary),
             total_allowances=_money(record.total_allowances),
             total_deductions=_money(record.total_deductions),
             net=_money(record.net_salary),
             carried_forward=carried,
             carried_forward_total=sum(carried.values(), ZERO),
+            arrears_items=self.arrears_items,
             earnings=earnings,
             deductions=deductions,
             totals={

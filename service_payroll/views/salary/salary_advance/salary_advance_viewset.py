@@ -28,6 +28,7 @@ from ....utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient, ERPAccountingError,
 )
 from ....utils._utils_erp_accounting.utils_lookup_proxy import ERPDisbursementLookupMixin
+from ....utils._utils_erp_accounting.utils_disbursement import SharedVoucherRefusal
 
 
 class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.ViewSet):
@@ -79,6 +80,8 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 # HR only: skip or reduce loan installments for the period. Absent means
                 # "as saved on the excluded advance".
                 request.query_params.get('loan_adjustments'),
+                # HR only: outstandings to leave out of the limit. Absent means as saved.
+                request.query_params.get('outstanding_skips'),
             )
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
@@ -334,6 +337,9 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                 'needs_attention': response.get('needs_attention') or [],
                 'voided_with_it': response.get('voided_with_it') or [],
             }, status=status.HTTP_200_OK)
+        except SharedVoucherRefusal as e:
+            # Structured, so the page can name the other disbursements and ask to void all.
+            return Response(e.response_data(), status=status.HTTP_400_BAD_REQUEST)
         except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:

@@ -1,6 +1,6 @@
 from rest_framework import serializers
-from attendance.models import AttendanceSettings
-from business_company.models import Company
+from attendance.models import AttendanceSettings, LocationAttendanceSettings
+from business_company.models import Company, CompanyLocation
 
 class AttendanceSettingsSerializer(serializers.ModelSerializer):
     company = serializers.PrimaryKeyRelatedField(
@@ -27,6 +27,9 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
             'auto_lock_enabled',
             'lock_day_of_month',
             'week_start_date',
+            'punch_before_shift_minutes',
+            'punch_after_shift_minutes',
+            'day_start_time',
             'created_at', 
             'updated_at'
         ]
@@ -64,3 +67,29 @@ class AttendanceSettingsSerializer(serializers.ModelSerializer):
         ordered_days = [day_display_map[k] for k in self.WORKING_DAYS_ORDER if k in working_days_keys]
         rep['working_days'] = ordered_days
         return rep
+
+
+class LocationAttendanceSettingsSerializer(serializers.ModelSerializer):
+    location_name = serializers.CharField(source='location.name', read_only=True)
+
+    class Meta:
+        model = LocationAttendanceSettings
+        fields = [
+            'id',
+            'company',
+            'location',
+            'location_name',
+            'punch_before_shift_minutes',
+            'punch_after_shift_minutes',
+            'day_start_time',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['created_at', 'updated_at']
+
+    def validate(self, data):
+        company = data.get('company', self.instance.company if self.instance else None)
+        location = data.get('location', self.instance.location if self.instance else None)
+        if location is not None and company is not None and location.company_id != company.pk:
+            raise serializers.ValidationError("The location does not belong to this company.")
+        return data

@@ -37,7 +37,7 @@ from service_payroll.models import (
     PayrollPaymentCollection, PayrollRecord, PayrollRecordPayment, SalaryAdvance,
 )
 
-ADVANCE_IN_FLIGHT = ('DRAFT', 'PENDING', 'APPROVED')
+ADVANCE_IN_FLIGHT = ('DRAFT', 'PENDING', 'APPROVED', 'PARTIALLY_DISBURSED')
 ADVANCE_PAID_OUT = ('DISBURSED', 'PAID', 'RECOVERED')
 ADVANCE_DEAD = ('REJECTED', 'CANCELLED')
 
@@ -190,7 +190,11 @@ def refresh(record, actor=None):
             Record.SOURCE_PAYROLL_EXTERNAL, Record.SOURCE_EARLY_PAYOUT_REQUEST) else Event.RESOLVED
         text = f'Resolved — {_SOURCE_TEXT.get(source, "resolved")}.'
         advance = record.salary_advance
-        if route == Record.ROUTE_PAYROLL and advance is not None and advance.status in ADVANCE_IN_FLIGHT:
+        # A part-paid advance is left out: its balance can still be paid, see
+        # AdvanceDisbursementUtilsBase.assert_disbursable.
+        if (route == Record.ROUTE_PAYROLL and advance is not None
+                and advance.status in ADVANCE_IN_FLIGHT
+                and advance.status != 'PARTIALLY_DISBURSED'):
             text += (f' Salary advance #{advance.pk} ({advance.get_status_display().lower()}) can no '
                      'longer be approved or disbursed and should be cancelled.')
         log_event(record, event, text, actor)
@@ -250,6 +254,7 @@ _ADVANCE_EVENTS = {
     'APPROVED': (Event.ADVANCE_APPROVED, 'approved'),
     'REJECTED': (Event.ADVANCE_REJECTED, 'rejected — raise a new advance or wait for payroll'),
     'CANCELLED': (Event.ADVANCE_REJECTED, 'cancelled'),
+    'PARTIALLY_DISBURSED': (Event.ADVANCE_UPDATED, 'partially disbursed'),
     'DISBURSED': (Event.ADVANCE_DISBURSED, 'disbursed'),
     'PAID': (Event.ADVANCE_DISBURSED, 'disbursed'),
     'RECOVERED': (Event.ADVANCE_RECOVERED, 'fully recovered from salary'),
@@ -283,7 +288,7 @@ def _advance_post_save(sender, instance, created, raw=False, **kwargs):
     if record is None:
         return
     event, text = _ADVANCE_EVENTS.get(instance.status, (Event.ADVANCE_UPDATED, instance.status.lower()))
-    if old == 'DISBURSED' and instance.status == 'APPROVED':
+    if old == 'DISBURSED' and instance.status in ('APPROVED', 'PARTIALLY_DISBURSED'):
         event, text = Event.ADVANCE_VOIDED, 'disbursement voided — waiting to be disbursed again'
     log_event(record, event, f'Salary advance #{instance.pk} {text}.',
               advance_id=instance.pk, advance_status=instance.status)

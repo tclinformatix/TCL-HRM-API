@@ -8,6 +8,8 @@ only difference downstream is whether the resolved blocks are handed to
 ReportLab or serialised.
 """
 
+import re
+
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle
@@ -85,21 +87,89 @@ class ApplicationRenderer:
                 'date': self.context['placeholders']['today']}
 
     def _resolve_recipient(self, block):
-        return {**block, 'rendered': self._text(block['text'])}
+        rendered = self._text(block['text'])
+        lines = rendered.splitlines()
+        if lines and lines[0].strip() in ('The Management', 'The Management Director'):
+            lines[0] = 'The Managing Director'
+            rendered = '\n'.join(lines)
+        return {**block, 'rendered': rendered}
 
-    _resolve_subject = _resolve_recipient
     _resolve_salutation = _resolve_recipient
-    _resolve_body = _resolve_recipient
     _resolve_declaration = _resolve_recipient
     _resolve_note = _resolve_recipient
 
+    def _resolve_subject(self, block):
+        rendered = self._text(block['text'])
+        if (self.module == 'SALARY_ADVANCE'
+                and rendered.strip() == 'Application for Salary Advance'):
+            placeholders = self.context['placeholders']
+            month = placeholders.get('advance_month') or ''
+            year = placeholders.get('advance_year') or ''
+            rendered = f'Application for Salary Advance for {month} - {year}'
+        return {**block, 'rendered': rendered}
+
+    def _resolve_body(self, block):
+        rendered = self._text(block['text'])
+        if self.module != 'LOAN':
+            return {**block, 'rendered': rendered}
+
+        placeholders = self.context['placeholders']
+        amount = str(placeholders.get('amount') or '')
+        month = str(placeholders.get('recovery_month') or '')
+        year = str(placeholders.get('recovery_year') or '')
+        if amount and month and year:
+            phrase = re.compile(
+                rf'loan of (?:\*\*)?{re.escape(amount)}(?:\*\*)? for the month of '
+                rf'(?:\*\*)?{re.escape(month)} {re.escape(year)}(?:\*\*)?',
+                flags=re.IGNORECASE)
+
+            def highlight_loan_phrase(match):
+                if (rendered[match.start() - 2:match.start()] == '=='
+                        and rendered[match.end():match.end() + 2] == '=='):
+                    return match.group(0)
+                return f'=={match.group(0)}=='
+
+            rendered = phrase.sub(highlight_loan_phrase, rendered, count=1)
+
+        reason = str(placeholders.get('reason') or '')
+        reason_label = re.search(r'\*{0,2}Reason:\*{0,2}', rendered, flags=re.IGNORECASE)
+        if reason and reason_label:
+            start = rendered.find(reason, reason_label.end())
+            if start >= 0:
+                end = start + len(reason)
+                if rendered[start - 2:start] != '==' and rendered[end:end + 2] != '==':
+                    rendered = f'{rendered[:start]}=={reason}=={rendered[end:]}'
+        return {**block, 'rendered': rendered}
+
     def _resolve_request_details(self, block):
         available = self.context['request_details']
+        emphasised = block_schema.EMPHASISED_REQUEST_DETAIL_FIELDS.get(self.module, set())
+        if self.module == 'LOAN':
+            chosen = block_schema.LOAN_REQUEST_DETAIL_LAYOUT
+            rows = []
+            for key in chosen:
+                if key is None:
+                    rows.append({'key': None, 'label': '', 'value': '',
+                                 'is_total': False})
+                elif key in available:
+                    rows.append({'key': key, 'label': available[key][0],
+                                 'value': available[key][1],
+                                 'is_total': key in emphasised})
+            return {**block, 'rows': rows}
+
         chosen = block['fields'] or list(available.keys())
-        return {**block,
-                'rows': [{'key': key, 'label': available[key][0],
-                          'value': available[key][1]}
-                         for key in chosen if key in available]}
+        resolved = {**block,
+                    'rows': [{'key': key, 'label': available[key][0],
+                              'value': available[key][1],
+                              'is_total': key in emphasised}
+                             for key in chosen if key in available]}
+        if self.module == 'SALARY_ADVANCE':
+            period = available.get('recovery_start_period', (None, ''))[1]
+            resolved['deduction_title'] = (
+                f'Deductions from {period} Salary' if period and period != '—'
+                else 'Deductions from Salary')
+            resolved['deduction_rows'] = self.context.get('advance_deductions') or []
+        return resolved
 
     def _resolve_salary_context(self, block):
         available = self.context['salary_rows']
@@ -146,9 +216,26 @@ class ApplicationRenderer:
         return {**block, 'boxes': boxes}
 
     def _resolve_applicant_signature(self, block):
-        return {**block,
-                'name': self.context['placeholders']['employee_name'],
-                'employee_id': self.context['placeholders']['employee_id']}
+        employee = self.context.get('employee')
+        resolved = {**block,
+                    'name': self.context['placeholders']['employee_name'],
+                    'employee_id': self.context['placeholders']['employee_id']}
+        if self.module == 'SALARY_ADVANCE':
+            # The advance letter names only the project the applicant works at.
+            resolved['working_location'] = (
+                getattr(getattr(employee, 'employee_working_location', None),
+                        'name', '') or '—')
+        elif self.module == 'LOAN':
+            resolved.update({
+                'designation': (getattr(getattr(employee, 'employee_designation', None),
+                                        'title', '') or '—'),
+                'department': (getattr(getattr(employee, 'employee_department', None),
+                                       'name', '') or '—'),
+                'working_location': (
+                    getattr(getattr(employee, 'employee_working_location', None),
+                            'name', '') or '—'),
+            })
+        return resolved
 
     # ── JSON preview ────────────────────────────────────────────────────────
     def preview(self):
@@ -187,6 +274,10 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         self.renderer = renderer
         context = renderer.context
         company = context['company']
+        # Loan and advance application documents get a modest size increase
+        # across their dense tables and signature details. Other documents keep
+        # the shared renderer's established sizing.
+        self.DENSE_FONT_SIZE = 8 if renderer.module in ('LOAN', 'SALARY_ADVANCE') else 7
         module_name = block_schema.MODULE_LABELS.get(renderer.module, 'Application')
         self.DOCUMENT_LABEL = f'{module_name} Application'
         super().__init__(
@@ -197,12 +288,16 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         self._setup_application_styles(renderer.style())
 
     def _setup_application_styles(self, style):
-        size = style['body_font_size']
+        size = style['body_font_size'] + (
+            1 if self.renderer.module in ('LOAN', 'SALARY_ADVANCE') else 0)
         accent = self._accent(style['accent_color'])
         self.letter_body = ParagraphStyle(
             'LetterBody', parent=self.styles['Normal'], fontName=UNICODE_FONT,
             fontSize=size, leading=size * 1.45, alignment=TA_LEFT,
             wordWrap='CJK', spaceAfter=size * 0.35)
+        self.applicant_signature_style = ParagraphStyle(
+            'ApplicantSignature', parent=self.letter_body,
+            alignment=TA_CENTER, spaceAfter=0)
         self.letter_subject = ParagraphStyle(
             'LetterSubject', parent=self.letter_body, fontName='Helvetica-Bold',
             fontSize=size + 1, alignment=TA_CENTER, spaceAfter=size * 0.6)
@@ -285,18 +380,18 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         elements = []
         logo = self._get_company_logo() if block['show_logo'] else ''
         name = Paragraph(self._escape(block['company_name']), self.company_name_style)
-        if logo:
-            width = self._get_available_width()
-            header = Table([[logo, name, '']],
-                           colWidths=[width * 0.18, width * 0.64, width * 0.18])
-            header.setStyle(TableStyle([
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('ALIGN', (0, 0), (0, 0), 'LEFT'),
-                ('ALIGN', (1, 0), (1, 0), 'CENTER'),
-            ]))
-            elements.append(header)
-        else:
-            elements.append(name)
+        # The product mark sits top right on every application, as it does on
+        # the reports, whether or not the company logo is shown.
+        width = self._get_available_width()
+        header = Table([[logo, name, self._get_nexora_logo()]],
+                       colWidths=[width * 0.18, width * 0.64, width * 0.18])
+        header.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+            ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+            ('ALIGN', (2, 0), (2, 0), 'RIGHT'),
+        ]))
+        elements.append(header)
         if block['show_address'] and block['company_address']:
             elements.append(Paragraph(self._escape(block['company_address']),
                                       self.company_address_style))
@@ -337,10 +432,10 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         return [Spacer(1, max(int(block['height']), 0))]
 
     def _draw_request_details(self, block):
-        if not block['rows']:
-            return []
-        return self._compact_pairs_element(
-            'Request Details', [(None, block['rows'])], value_align='left')
+        groups = [(None, block['rows'])]
+        if block.get('deduction_rows'):
+            groups.append((block['deduction_title'], block['deduction_rows']))
+        return self._compact_pairs_element('Request Details', groups, value_align='left')
 
     def _draw_salary_context(self, block):
         if not block['rows']:
@@ -400,7 +495,8 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
                     else:
                         value_style = (self.dense_total_right if is_total
                                        else self.dense_cell_right)
-                    cells += [Paragraph(self._escape(row['label']) + ':', key_style),
+                    label = self._escape(row['label'])
+                    cells += [Paragraph(label + (':' if label else ''), key_style),
                               Paragraph(self._escape(row['value']), value_style)]
                 table_data.append(cells + [''] * (4 - len(cells)))
 
@@ -443,11 +539,17 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
 
     def _draw_applicant_signature(self, block):
         width = self._get_available_width()
-        label = Paragraph(self._escape(block['label']), self.signatory_meta_style)
+        label = Paragraph(self._escape(block['label']), self.applicant_signature_style)
         name = Paragraph(self._escape(f"{block['name']} ({block['employee_id']})"),
-                         self.signatory_name_style)
-        box = Table([[''], [name], [label]], colWidths=[width * 0.34],
-                    rowHeights=[0.32 * inch, None, None])
+                         self.applicant_signature_style)
+        applicant_details = [
+            Paragraph(self._escape(f"{block[key]}"), self.applicant_signature_style)
+            for key in ('designation', 'department', 'working_location')
+            if key in block
+        ]
+        box = Table([[''], [name], *[[detail] for detail in applicant_details], [label]],
+                    colWidths=[width * 0.34],
+                    rowHeights=[0.32 * inch] + [None] * (len(applicant_details) + 2))
         box.setStyle(TableStyle([
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
             ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),

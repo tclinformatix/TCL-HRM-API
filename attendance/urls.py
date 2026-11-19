@@ -2,9 +2,11 @@ from django.urls import path, include, re_path
 from rest_framework.routers import DefaultRouter
 from . import consumers
 from .viewset.attendance_settings_viewset import AttendanceSettingsViewSet
+from .viewset.location_attendance_settings_viewset import LocationAttendanceSettingsViewSet
 from .viewset.workshift_views import WorkShiftViewSet
 from .viewset.attendance_record_viewset import AttendanceRecordViewSet
 from .viewset.manual_attendance_record_viewset import ManualAttendanceViewSet
+from .viewset.manual_attendance_bulk_viewset import ManualAttendanceBulkUploadViewSet
 from .viewset.company_holiday_viewset import CompanyHolidayViewSet
 from .viewset.employee_holiday_viewset import EmployeeSpecificHolidayViewset
 from .viewset.overtime_type_viewset import OvertimeTypeViewSet
@@ -15,8 +17,11 @@ from .viewset.my_regularization_request_viewset import MyRegularizationRequestVi
 # Create a router and register our viewset with it
 router = DefaultRouter()
 router.register('attendance-settings', AttendanceSettingsViewSet,basename='attendance-settings')
+router.register('attendance-location-settings', LocationAttendanceSettingsViewSet,basename='attendance-location-settings')
 router.register('workshifts',WorkShiftViewSet,basename='workshifts')
 router.register('attendance-records',AttendanceRecordViewSet,basename='attendance-records')
+# Registered before 'manual-attendance' so `bulk/...` is not read as a record pk.
+router.register('manual-attendance/bulk',ManualAttendanceBulkUploadViewSet,basename='manual-attendance-bulk')
 router.register('manual-attendance',ManualAttendanceViewSet,basename='manual-attendance')
 router.register('company-holiday',CompanyHolidayViewSet,basename='company-holiday')
 router.register('employee-specific-holiday',EmployeeSpecificHolidayViewset,basename='employee-specific-holiday')

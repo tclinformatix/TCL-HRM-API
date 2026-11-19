@@ -25,6 +25,7 @@ SAMPLE_EMPLOYEE = {
     'employee_id': 'TCL10042',
     'designation': 'Senior Operator',
     'department': 'Production',
+    'working_location': 'Head Office',
     'joining_date': '12 Mar 2019',
     'employee_email': 'rafiqul.islam@example.com',
     'employee_phone': '+8801712345678',
@@ -123,7 +124,7 @@ def _payment_collection_sample_context(company):
         'payroll_run': ('Payroll Run', 'August 2026 Payroll'),
         'pay_period': ('Pay Period', 'August 2026'),
         'amount': ('Net Wage to Collect', fmt_number(net)),
-        'bank_account': ('Bank A/C', '1234567890123'),
+        'bank_account': ('Bank A/C & Bank', '1234567890123'),
         'reason': ('Reason', 'Salary not received in bank account'),
         'remarks': ('Remarks', '—'),
         'status': ('Status', 'Approved'),
@@ -233,18 +234,22 @@ def sample_context(module, company):
             'total_installments': ('Number of Installments', str(installments)),
             'installment_amount': ('Monthly Installment', fmt_number(installment)),
             'loan_date': ('Loan Date', '10 Aug 2026'),
-            'repayment_start_date': ('Repayment Starts', '01 Sep 2026'),
+            'repayment_start_date': ('Recovery From', '01 Sep 2026'),
             'status': ('Status', 'Pending Approval'),
+            'monthly_gross': ('Monthly Salary', fmt_number(gross)),
+            'bank_account': ('Bank A/C & Bank', '0123456789'),
         }
     else:
         request_values = {
             'purpose': ('Purpose', 'Medical'),
-            'advance_amount': ('Advance Amount', fmt_number(amount)),
+            'advance_amount': ('Advance Requested Amount', fmt_number(amount)),
             'recovery_installments': ('Number of Installments', str(installments)),
             'installment_amount': ('Monthly Recovery', fmt_number(installment)),
-            'advance_date': ('Advance Date', '10 Aug 2026'),
-            'recovery_start_period': ('Recovery Starts', 'September 2026'),
+            'advance_date': ('Request Date', '10 Aug 2026'),
+            'recovery_start_period': ('Recovery Period', 'September 2026'),
             'status': ('Status', 'Pending Approval'),
+            'monthly_gross': ('Monthly Salary', fmt_number(gross)),
+            'bank_account': ('Bank A/C & Bank', '0123456789 - TBL'),
         }
 
     salary = {
@@ -267,6 +272,20 @@ def sample_context(module, company):
                             fmt_percent(salary['installment_pct'])),
     }
 
+    advance_deductions = None
+    if not is_loan:
+        deduction_rows = [('Monthly Tax', Decimal('1250.00')),
+                          ('Mess Fooding', Decimal('2400.00')),
+                          ('Personal Loan', Decimal('6666.67'))]
+        advance_deductions = [
+            {'label': label, 'value': fmt_number(value), 'amount': value}
+            for label, value in deduction_rows
+        ]
+        deduction_total = sum((value for _, value in deduction_rows), Decimal('0.00'))
+        advance_deductions.append({'label': 'Total Deduction',
+                                   'value': fmt_number(deduction_total),
+                                   'amount': deduction_total, 'is_total': True})
+
     history = SAMPLE_HISTORY if is_loan else [
         {**row, 'type': 'Salary Advance'} for row in SAMPLE_HISTORY[:2]]
 
@@ -277,6 +296,7 @@ def sample_context(module, company):
         'company': company,
         'placeholders': placeholders,
         'request_details': request_values,
+        'advance_deductions': advance_deductions,
         'salary': salary,
         'salary_rows': salary_rows,
         'history': history,

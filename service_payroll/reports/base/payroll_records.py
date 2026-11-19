@@ -18,7 +18,8 @@ from decimal import Decimal
 from report_engine.formatting import ZERO, to_decimal
 
 from ...models import PayrollRecord
-from ...utils.utils_payroll import summary
+from ...utils.utils_payroll import sheet_layout, summary
+from ...utils.utils_payroll.calculation import families
 from ...utils.utils_payroll.deductions import ordering
 from ...utils.utils_payroll.payroll_location import (
     RECORD_SNAPSHOT_SELECT, record_department_name, record_designation_title,
@@ -46,7 +47,9 @@ def records_for(run=None, period=None, params=None):
     their resolved labels come back for the info section — a stale or cross-company id
     prints as "Unknown" rather than silently reading as "All".
     """
-    queryset = PayrollRecord.objects.select_related(*SELECT_RELATED)
+    # Line items feed sheet_values (carried arrears by family) without a query per record.
+    queryset = (PayrollRecord.objects.select_related(*SELECT_RELATED)
+                .prefetch_related('line_items'))
 
     if run is not None:
         queryset = queryset.filter(payroll_run=run)
@@ -154,3 +157,75 @@ def totals_for(records):
 
 def money(value):
     return to_decimal(value).quantize(Decimal('0.01'))
+
+
+# ---------------------------------------------------------------------------
+# The payroll sheet's figures
+# ---------------------------------------------------------------------------
+#
+# The headline figures come from ``sheet_layout.sheet_values`` - what the payroll sheet and
+# its PDF/Excel export print - not from the record's cached columns. They differ for an
+# earned-basis record: its ``gross_salary`` already has the unpaid days taken out, while the
+# sheet shows the contract salary and takes those days off as attendance deductions.
+
+def sheets_for(records):
+    """``{record.pk: sheet_values}`` for ``records``, one classifier per company."""
+    classifiers = {}
+    sheets = {}
+    for record in records:
+        company = getattr(record.payroll_run, 'company', None)
+        classifier = classifiers.get(company)
+        if classifier is None:
+            classifier = classifiers[company] = families.Classifier(company=company)
+        sheets[record.pk] = sheet_layout.sheet_values(
+            record, list(record.line_items.all()), classifier)
+    return sheets
+
+
+def monthly_total(sheet):
+    """Total Monthly Salary: the sheet's Monthly Salary + Total Benefits."""
+    return sheet['monthly_salary'] + sheet['total_benefits']
+
+
+def attendance_total(sheet):
+    return sum((sheet[key] for key, _label in sheet_layout.ATTENDANCE_DEDUCTION_COLUMNS), ZERO)
+
+
+def deductions_total(sheet):
+    """Total Deductions: the attendance columns plus the Other Deductions' Total Adjustment,
+    so ``monthly_total - deductions_total`` is Net Payable for every salary basis."""
+    return attendance_total(sheet) + sheet['deduction_total']
+
+
+def net_payable(sheet):
+    return sheet['net_payable']
+
+
+ATTENDANCE_GROUP = 'Attendance'
+OTHER_DEDUCTIONS_GROUP = 'Other Deductions'
+
+
+def deduction_lines(sheets):
+    """``[(key, group, label, value(sheet))]`` - the sheet's deduction lines, in its order.
+
+    Absent, Late, Unrecorded (and Other Att. when used), then the compact Other Deductions
+    columns: TDS, Mess Fooding, each other regular deduction, Loan, and Advance with every
+    family's carried arrears - the same lines as the export's Summary of Salary.
+    """
+    sheets = list(sheets)
+    lines = []
+    for key, label in sheet_layout.ATTENDANCE_DEDUCTION_COLUMNS:
+        if key == 'att_other' and not any(sheet[key] for sheet in sheets):
+            continue
+        lines.append((key, ATTENDANCE_GROUP, label, lambda sheet, key=key: sheet[key]))
+    deduction_cols = sheet_layout.deduction_columns(sheet['deductions'] for sheet in sheets)
+    for key, label, value in sheet_layout.compact_deduction_columns(deduction_cols):
+        lines.append((key, OTHER_DEDUCTIONS_GROUP, label,
+                      lambda sheet, value=value: value(sheet['deductions'])))
+    return lines
+
+
+def carried_total(sheet):
+    """Arrears from earlier payrolls collected this period, of every family."""
+    return sum((amount for key, amount in sheet['deductions'].items()
+                if key.endswith(':carried')), ZERO)

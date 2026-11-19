@@ -386,6 +386,27 @@ class BulkUploadSpec:
     #: Instructional lines written into every template.
     instructions: tuple = ()
 
+    #: Header texts of a retired template layout. A file carrying any of them is refused
+    #: with ``legacy_headers_message`` instead of being mapped: after a column is renamed
+    #: its old header can name a *different* column of the new layout, and an edit typed
+    #: into it would be read into the wrong field or silently dropped.
+    legacy_headers: tuple = ()
+    legacy_headers_message: str = ''
+
+    #: Header texts of a retired template layout. A file carrying any of them is refused
+    #: with ``legacy_headers_message`` instead of being mapped: after a column is renamed
+    #: its old header can name a *different* column of the new layout, and an edit typed
+    #: into it would be read into the wrong field or silently dropped.
+    legacy_headers: tuple = ()
+    legacy_headers_message: str = ''
+
+    #: Header texts of a retired template layout. A file carrying any of them is refused
+    #: with ``legacy_headers_message`` instead of being mapped: after a column is renamed
+    #: its old header can name a *different* column of the new layout, and an edit typed
+    #: into it would be read into the wrong field or silently dropped.
+    legacy_headers: tuple = ()
+    legacy_headers_message: str = ''
+
     # ── Introspection helpers ────────────────────────────────────────────────
 
     @property
@@ -434,6 +455,26 @@ class BulkUploadSpec:
             for reference in section.references:
                 seen.setdefault(reference.key, reference)
         return tuple(seen.values())
+
+    # ── Context binding ──────────────────────────────────────────────────────
+
+    def for_context(self, ctx):
+        """
+        This spec as it applies to `ctx` — the one place a spec's shape may
+        depend on its request.
+
+        The default is the spec itself. A spec whose columns come from data
+        (one column per allowance a payroll run actually holds, say) returns a
+        copy with `columns` resolved for `ctx.params`. The engine binds the
+        spec once at each entry point that has a context — template build,
+        validation, commit and the error report — and everything downstream
+        reads the bound spec's `columns` exactly as it reads a static one.
+
+        Must be deterministic for the same company and params: the template
+        a user downloads and the file they upload are bound separately, and
+        must agree column for column.
+        """
+        return self
 
     # ── Template hooks ───────────────────────────────────────────────────────
 

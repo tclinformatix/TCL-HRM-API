@@ -28,6 +28,9 @@ from service_payroll.models import (
     AttendancePayrollRule, EmployeeSalaryStructure, PayPeriod, PayrollRun,
     PayrollSettings, SalaryStructure,
 )
+from service_payroll.utils.utils_payroll.employment_period import (
+    annotate_exit_date, employment_overlap_filter, get_paid_window, is_employed_during,
+)
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 
@@ -501,11 +504,58 @@ class EmploymentWindowTests(WorkingDataTestCase):
 
         data = PayrollUtils._calculate_working_data(leaver, self.period)
 
-        # The exit date is the last paid day, so the 16th onwards is unpaid.
-        self.assertEqual(data['unpaid_days'], 16)
+        # The exit date is the first day gone, so the 14th is the last paid day and the
+        # 15th onwards is unpaid.
+        self.assertEqual(data['unpaid_days'], 17)
         self.assertEqual(data['weekly_holidays'],
-                         self._weekend_count(date(2025, 1, 1), date(2025, 1, 15)))
+                         self._weekend_count(date(2025, 1, 1), date(2025, 1, 14)))
         self.assertDaysReconcile(data)
+
+    def test_every_exit_field_ends_employment_the_day_before(self):
+        for field in ('employee_termination_date', 'employee_resigned_date',
+                      'employee_retired_date', 'employee_inactive_date'):
+            with self.subTest(field=field):
+                leaver = self._employee(f'EMP-{field[9:13]}', **{field: date(2025, 1, 15)})
+
+                data = PayrollUtils._calculate_working_data(leaver, self.period)
+
+                self.assertEqual(data['unpaid_days'], 17)
+                self.assertDaysReconcile(data)
+
+    def test_absence_on_the_exit_date_is_not_counted(self):
+        # The TCL17010 case: worked the 5th-8th, resigned on the 9th, and the sync wrote
+        # an absent row for the 9th. The 9th is the first day gone, not a missed day.
+        leaver = self._employee('EMP-RESIGN', employee_resigned_date=date(2025, 1, 9))
+        # 1-9 Jan: Wed 1, Thu 2, (Fri 3, Sat 4 off), Sun 5, Mon 6, Tue 7, Wed 8, Thu 9.
+        for day in (1, 2, 5, 6, 7, 8):
+            self._record(leaver, day, AttendanceStatus.PRESENT)
+        self._record(leaver, 9, AttendanceStatus.ABSENT)
+
+        data = PayrollUtils._calculate_working_data(leaver, self.period)
+
+        self.assertEqual(data['total_working_days'], 6)
+        self.assertEqual(data['days_present'], 6)
+        self.assertEqual(data['days_absent'], 0)
+        self.assertEqual(data['unpaid_days'], 23)
+        self.assertDaysReconcile(data)
+
+    def test_leaving_on_the_period_start_is_not_employed_in_it(self):
+        leaver = self._employee('EMP-START', employee_resigned_date=date(2025, 1, 1))
+
+        self.assertFalse(is_employed_during(leaver, self.period))
+        data = PayrollUtils._calculate_working_data(leaver, self.period)
+        self.assertEqual(data['total_working_days'], 0)
+        self.assertEqual(data['unpaid_days'], 31)
+
+    def test_leaving_the_day_after_the_period_start_pays_one_day(self):
+        leaver = self._employee('EMP-ONE', employee_resigned_date=date(2025, 1, 2))
+
+        self.assertTrue(is_employed_during(leaver, self.period))
+        self.assertEqual(get_paid_window(leaver, self.period), (date(2025, 1, 1), date(2025, 1, 1)))
+        self.assertTrue(
+            annotate_exit_date(EmployeeBasicInformation.objects.filter(pk=leaver.pk))
+            .filter(employment_overlap_filter(self.period)).exists()
+        )
 
     def test_someone_not_employed_at_all_gets_a_fully_unpaid_period(self):
         outsider = self._employee('EMP-LATE', joining=date(2025, 6, 1))

@@ -27,6 +27,7 @@ from service_payroll.models import (
 )
 from service_payroll.reports.catalogue.registry import PAYROLL_REPORTS, catalogue
 from service_payroll.reports.urls import PAYROLL_REPORT_VIEWSETS
+from service_payroll.utils.utils_payroll import attendance_rules, sheet_layout
 
 User = get_user_model()
 
@@ -169,7 +170,7 @@ class PayrollReportTestCase(APITestCase):
         headers = [col['label'] for col in table['columns']]
         # Deduction columns sit between Gross and Total Deductions.
         self.assertIn('Total Deductions', headers)
-        self.assertIn('Net Pay', headers)
+        self.assertIn('Net Payable', headers)
 
     def test_the_deduction_summary_reports_families_in_waterfall_order(self):
         response = self.client.get(
@@ -178,16 +179,87 @@ class PayrollReportTestCase(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         table = next(s for s in response.data['sections'] if s['kind'] == 'table')
-        # One row per description, aggregated across employees — both employees carry
-        # Mess Fooding, so it is a single row of 1,800.
-        families = [row['family'] for row in table['rows']]
+        # The payroll sheet's lines, in the order payroll applies them, aggregated across
+        # employees — both employees carry Mess Fooding, so it is a single row of 1,800.
         self.assertEqual(
-            families,
-            ['Attendance', 'Regular Deductions', 'Tax', 'Loan Recovery'],
+            [row['description'] for row in table['rows']],
+            ['Absent', 'TDS', 'Mess Fooding', 'Loan'],
+        )
+        self.assertEqual(
+            [row['family'] for row in table['rows']],
+            ['Attendance', 'Other Deductions', 'Other Deductions', 'Other Deductions'],
         )
         mess = next(row for row in table['rows'] if row['description'] == 'Mess Fooding')
         self.assertEqual(Decimal(str(mess['amount'])), Decimal('1800.00'))
         self.assertEqual(mess['employees'], 2)
+
+    def _earned_basis_run(self):
+        """A run with one earned-basis employee: three unpaid absent days, an advance
+        and a carried advance recovery."""
+        run = PayrollRun.objects.create(
+            company=self.company, pay_period=self.period,
+            run_name='January Earned', status='CALCULATED',
+        )
+        run.location.set([self.location_a])
+        employee = self._employee('EMP-E', self.location_a)
+        run.employees.set([employee])
+        record = PayrollRecord.objects.create(
+            payroll_run=run, employee=employee,
+            base_salary=Decimal('30000.00'),
+            salary_basis=attendance_rules.SALARY_BASIS_EARNED,
+            earned_base_salary=Decimal('27000.00'),
+            unpaid_attendance={sheet_layout.ABSENT_DEDUCTION: '3000.00'},
+            allowances={'Transport': '2000.00'},
+            advance_deductions={'Salary Advance': '1000.00'},
+            outstanding_deductions={'Paid Outstanding Advance Recovery': '700.00'},
+        )
+        return run, record
+
+    def test_reports_use_the_payroll_sheets_figures_for_an_earned_basis_record(self):
+        """gross_salary is the earned 29,000; the sheet shows the contract 32,000 and takes
+        the 3,000 unpaid off as an attendance deduction. Net Payable is the same either way."""
+        run, record = self._earned_basis_run()
+        self.assertEqual(record.gross_salary, Decimal('29000'))
+        self.assertEqual(record.net_salary, Decimal('27300'))
+
+        def preview(slug):
+            response = self.client.get(
+                f'/api/service_payroll/payroll/reports/{slug}/preview/?payroll_run_id={run.pk}')
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return response.data['sections']
+
+        breakdown = next(s for s in preview('payroll-location-summary')
+                         if s['kind'] == 'breakdown')
+        row = breakdown['rows'][0]
+        self.assertEqual(Decimal(str(row['gross'])), Decimal('32000.00'))
+        self.assertEqual(Decimal(str(row['deductions'])), Decimal('4700.00'))
+        self.assertEqual(Decimal(str(row['net'])), Decimal('27300.00'))
+
+        register = next(s for s in preview('payroll-register') if s['kind'] == 'table')
+        labels = {c['key']: c['label'] for c in register['columns']}
+        row = register['rows'][0]
+        deduction_keys = [key for key in labels if key.startswith('ded_')]
+        self.assertEqual(sum(Decimal(str(row[key])) for key in deduction_keys),
+                         Decimal(str(row['total_deductions'])))
+        self.assertEqual(Decimal(str(row['gross_salary'])) - Decimal(str(row['total_deductions'])),
+                         Decimal(str(row['net_salary'])))
+        by_label = {labels[key]: Decimal(str(row[key])) for key in deduction_keys}
+        self.assertEqual(by_label['Absent'], Decimal('3000.00'))
+        # Advance carries the arrears, as on the sheet.
+        self.assertEqual(by_label['Advance'], Decimal('1700.00'))
+
+        detail = next(s for s in preview('payroll-deduction-summary') if s['kind'] == 'table')
+        amounts = {r['description']: Decimal(str(r['amount'])) for r in detail['rows']}
+        self.assertEqual(amounts, {'Absent': Decimal('3000.00'), 'Advance': Decimal('1700.00')})
+
+        # The same lines the payroll export's Summary of Salary prints.
+        summary = sheet_layout.SummaryAccumulator()
+        summary.add('all', sheet_layout.sheet_values(record))
+        lines, _formulas = summary.rows(['all'])
+        values = {label: v['all'] for label, v, _total in lines}
+        self.assertEqual(values['Less: Absent Deduction'], amounts['Absent'])
+        self.assertEqual(values['Less: Advance'], amounts['Advance'])
+        self.assertEqual(values['Total Salary Payable'], Decimal('27300.00'))
 
     def test_the_disbursement_report_splits_paid_from_unpaid(self):
         response = self.client.get(
@@ -247,6 +319,23 @@ class PayrollReportTestCase(APITestCase):
         breakdown = next(s for s in response.data['sections']
                          if s['kind'] == 'breakdown')
         self.assertEqual({row['location'] for row in breakdown['rows']}, {'SA', 'SB'})
+
+    def test_the_location_summary_shows_disbursed_and_due_instead_of_share(self):
+        response = self.client.get(
+            f'/api/service_payroll/payroll/reports/payroll-location-summary/preview/'
+            f'?payroll_run_id={self.run.pk}')
+
+        sections = response.data['sections']
+        breakdown = next(s for s in sections if s['kind'] == 'breakdown')
+        self.assertEqual([c['key'] for c in breakdown['columns']][-3:],
+                         ['net', 'paid', 'due'])
+        self.assertIsNone(breakdown['share_column'])
+        for row in breakdown['rows']:
+            self.assertEqual(Decimal(str(row['due'])),
+                             Decimal(str(row['net'])) - Decimal(str(row['paid'])))
+
+        detail = next(s for s in sections if s['kind'] == 'table')
+        self.assertEqual([c['key'] for c in detail['columns']][-2:], ['paid', 'due'])
 
     def test_the_tax_summary_rates_against_total_income_not_gross(self):
         """Attendance comes off before tax, so a rate against gross understates it."""

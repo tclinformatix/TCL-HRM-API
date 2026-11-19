@@ -21,6 +21,9 @@ from service_payroll.models import ERPVoucherReference
 from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
     ERPAccountingClient, ERPAccountingError,
 )
+from service_payroll.utils._utils_erp_accounting.utils_voucher_reconcile import (
+    unreconciled_findings,
+)
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
     record_reversed, vouchers_for_payroll_run,
 )
@@ -50,9 +53,45 @@ def reverse_payroll_run_vouchers(payroll_run, reason=None, reversal_date=None,
     client = ERPAccountingClient()
     outcomes = []
 
+    # Reversal is steered entirely by HRM's references, so they must first be true. A
+    # reference to a voucher this ERP never had would be "reversed" into an error, and a
+    # voucher ERP holds that HRM has no reference for would be left standing - the accrual
+    # reversed with its disbursements still live, which is how run 300 was found.
+    unreconciled = unreconciled_findings(payroll_run, client)
+    if unreconciled:
+        listed = '; '.join(f'{f.kind} {f.detail}' for f in unreconciled[:5])
+        raise ERPAccountingError(
+            f"Payroll run {payroll_run.pk}'s vouchers do not match ERP ({listed}). Run "
+            f"'manage.py reconcile_payroll_vouchers --run {payroll_run.pk} --repair' first.")
+
     existing = vouchers_for_payroll_run(payroll_run.pk)
 
-    # Payment batches first — see the module docstring for why the order matters.
+    # Cost-centre reclasses first: they move lines the disbursements and the accrual
+    # posted, so they come off before what they adjust. Addressed by journal entry id -
+    # one voucher per salary-location correction.
+    for reference in ERPVoucherReference.objects.filter(
+        source_type=ERPVoucherReference.SOURCE_PAYROLL_CC_RECLASS,
+        source_id__startswith=f"{payroll_run.pk}:",
+        status__in=ERPVoucherReference.LIVE_STATUSES,
+    ).exclude(journal_entry_id=''):
+        response = client.reverse_voucher(
+            company_reference_id=company_reference_id,
+            journal_entry_id=reference.journal_entry_id,
+            reversal_date=reversal_date,
+            reason=reason,
+            release_key=release_key,
+        )
+        record_reversed(
+            source_type=ERPVoucherReference.SOURCE_PAYROLL_CC_RECLASS,
+            source_id=reference.source_id, response=response, reason=reason,
+        )
+        outcomes.append({
+            'source_type': ERPVoucherReference.SOURCE_PAYROLL_CC_RECLASS,
+            'outcome': response.get('outcome'),
+            'reversed_by_voucher_no': response.get('voucher_no'),
+        })
+
+    # Payment batches next — see the module docstring for why the order matters.
     for reference in ERPVoucherReference.objects.filter(
         source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
         source_id__startswith=f"{payroll_run.pk}:",
@@ -130,7 +169,8 @@ def has_live_vouchers(payroll_run):
     ).filter(
         source_id__in=[str(payroll_run.pk)]
     ).exists() or ERPVoucherReference.objects.filter(
-        source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
+        source_type__in=[ERPVoucherReference.SOURCE_PAYROLL_DISB,
+                         ERPVoucherReference.SOURCE_PAYROLL_CC_RECLASS],
         source_id__startswith=f"{payroll_run.pk}:",
         status__in=ERPVoucherReference.LIVE_STATUSES,
     ).exists()

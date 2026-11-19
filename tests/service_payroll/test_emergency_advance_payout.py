@@ -16,7 +16,7 @@ yet. These cases pin:
 * **sync issues** for real payroll inputs still open and close as before.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest import mock
 
@@ -418,6 +418,18 @@ class PayrollWarningTests(_EmergencyFixture):
         data = self.client.get(f'{BASE}for-run/', {'payroll_run_id': run.pk}).data
         self.assertEqual([g['key'] for g in data['groups']], ['advance_in_flight'])
 
+    def test_a_record_whose_advance_was_rejected_needs_no_attention(self):
+        run = self._calculated_october_run(self.ho_employee)
+        state = self._state(self.ho_employee, self.october).data
+        record = self._record(self.ho_employee, self.october, amount=str(min(Decimal('1000'), state['max_amount'])))
+        self._start_advance(record)
+        advance = SalaryAdvance.objects.get(emergency_source=record)
+        advance.status = 'REJECTED'
+        advance.save()
+        data = self.client.get(f'{BASE}for-run/', {'payroll_run_id': run.pk}).data
+        self.assertEqual(data['groups'], [])
+        self.assertEqual(data['record_count'], 0)
+
     def test_records_no_longer_raise_sync_issues(self):
         run = self._calculated_october_run(self.ho_employee)
         state = self._state(self.ho_employee, self.october).data
@@ -517,6 +529,61 @@ class PayrollSyncTests(_EmergencyFixture):
         advance.save()
         self.assertEqual(self._issues().get().source, 'salary_advance')
 
+    # --- dismissing ---
+
+    def _shown(self):
+        data = self.client.get(SYNC_FOR_RUN, {'payroll_run_id': self.october_run.pk}).data
+        return [issue['id'] for employee in data['employees'] for issue in employee['issues']], data
+
+    def _dismiss(self, issue, mode):
+        return self.client.post(f'/api/service_payroll/payroll-sync-issues/{issue.pk}/dismiss/',
+                                {'mode': mode}, format='json')
+
+    def test_a_dismissed_issue_is_hidden_until_the_input_changes_again(self):
+        allowance = self._allowance(self.ho_employee)
+        issue = self._issues().get()
+        response = self._dismiss(issue, 'dismiss')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        shown, data = self._shown()
+        self.assertEqual(shown, [])
+        self.assertEqual(data['dismissed_count'], 1)
+
+        allowance.amount = Decimal('1800')
+        allowance.save()
+        issue.refresh_from_db()
+        self.assertEqual(issue.dismissal, '')
+        self.assertEqual(self._shown()[0], [issue.pk])
+
+    def test_a_snoozed_issue_comes_back_after_the_snooze_or_a_change(self):
+        allowance = self._allowance(self.ho_employee)
+        issue = self._issues().get()
+        self.assertEqual(self._dismiss(issue, 'snooze').status_code, status.HTTP_200_OK)
+        issue.refresh_from_db()
+        self.assertEqual(issue.dismissal, 'SNOOZED')
+        self.assertEqual(self._shown()[0], [])
+
+        PayrollSyncIssue.objects.filter(pk=issue.pk).update(
+            dismissed_until=timezone.now() - timedelta(minutes=1))
+        self.assertEqual(self._shown()[0], [issue.pk])
+
+        self._dismiss(issue, 'snooze')
+        allowance.amount = Decimal('1800')
+        allowance.save()
+        self.assertEqual(self._shown()[0], [issue.pk])
+
+    def test_recalculating_still_resolves_a_dismissed_issue(self):
+        self._allowance(self.ho_employee)
+        self._dismiss(self._issues().get(), 'dismiss')
+        payroll_sync.resolve_issues(self.october_run)
+        self.assertFalse(self._issues().exists())
+
+    def test_dismiss_rejects_a_bad_mode_and_a_resolved_issue(self):
+        self._allowance(self.ho_employee)
+        issue = self._issues().get()
+        self.assertEqual(self._dismiss(issue, 'forever').status_code, status.HTTP_400_BAD_REQUEST)
+        payroll_sync.resolve_issues(self.october_run)
+        self.assertEqual(self._dismiss(issue, 'dismiss').status_code, status.HTTP_404_NOT_FOUND)
+
 
 class DataMigrationTests(_EmergencyFixture):
     """0124–0126 carry the old NOT_MIGRATED / MIGRATED / DISBURSED rows over.
@@ -541,15 +608,18 @@ class DataMigrationTests(_EmergencyFixture):
     def test_old_rows_are_carried_over(self):
         response, _ = self._pay(['ADV002'])  # ADV002's June salary is paid, under an old placeholder
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        old = self._migrate(self.BEFORE).get_model('service_payroll', 'EmergencyAdvancePayout')
+        old_apps = self._migrate(self.BEFORE)
+        old = old_apps.get_model('service_payroll', 'EmergencyAdvancePayout')
+        # The schema is at BEFORE here, so the model has to be as it was at BEFORE too.
+        OldSalaryAdvance = old_apps.get_model('service_payroll', 'SalaryAdvance')
         november = PayPeriod.objects.create(
             company=self.company, period_name='November 2026',
             start_date=date(2026, 11, 1), end_date=date(2026, 11, 30), payment_date=date(2026, 12, 5))
 
         def advance(advance_status, period):
-            return SalaryAdvance.objects.create(
-                employee=self.ho_employee, advance_amount=Decimal('1000'), advance_date=date(2026, 10, 1),
-                recovery_start_period=period, recovery_installments=1, installment_amount=Decimal('1000'),
+            return OldSalaryAdvance.objects.create(
+                employee_id=self.ho_employee.pk, advance_amount=Decimal('1000'), advance_date=date(2026, 10, 1),
+                recovery_start_period_id=period.pk, recovery_installments=1, installment_amount=Decimal('1000'),
                 remaining_balance=Decimal('1000'), status=advance_status)
 
         common = dict(amount=Decimal('1000'), amount_source='SALARY_DEFAULT', default_amount=Decimal('50000'))

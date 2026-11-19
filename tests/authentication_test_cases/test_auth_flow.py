@@ -717,7 +717,7 @@ class HelperMethodsTest(TestCase):
         request.META['HTTP_USER_AGENT'] = 'Test Browser'
         view.request = request
 
-        with patch('system_manager.utils.PrivateUserData._get_client_ip', return_value='127.0.0.1'):
+        with patch('system_manager.utils.private_user_data.PrivateUserData._get_client_ip', return_value='127.0.0.1'):
             view._log_authentication(self.user, 'LOGIN', {'test': 'data'})
 
         log = AuthenticationLog.objects.filter(user=self.user).last()
@@ -830,57 +830,56 @@ class EmailSendingTest(TestCase):
         self.assertIn("Contact information not found", message)
 
     def test_send_reset_email_with_employee(self):
-        """Test sending password reset email to employee"""
+        """Test queueing password reset email to employee"""
         view = PasswordResetRequestView()
 
-        with patch('utils.services.email.automated_email_service.AutomatedEmailService.send_email') as mock_email:
-            mock_email.return_value = (True, "Email sent", 1)
-
+        with patch('authentication.views.send_email.delay') as mock_delay:
             email_status, email_message, log_id = view._send_reset_email(self.user, '123456')
 
         self.assertTrue(email_status)
-        self.assertEqual(email_message, "Email sent")
-        self.assertEqual(log_id, 1)
+        self.assertEqual(email_message, "Email queued")
+        self.assertIsNone(log_id)
 
-        # Verify email was called with correct parameters
-        mock_email.assert_called_once()
-        args, kwargs = mock_email.call_args
+        # Verify the task was queued with correct parameters
+        mock_delay.assert_called_once()
+        args, kwargs = mock_delay.call_args
 
         # Check recipients
         self.assertIn('john.doe@example.com', kwargs['to_emails'])
 
-        # Check context
+        # Subject and context carry the employee ID
+        self.assertEqual(kwargs['subject'], 'Password Reset Code - TSTCO001')
         context = kwargs['context_data']
         self.assertEqual(context['reset_code'], '123456')
         self.assertEqual(context['user_id'], self.user.id)
+        self.assertEqual(context['employee_id'], 'TSTCO001')
 
     def test_send_reset_email_admin_user(self):
-        """Test sending password reset email to admin user"""
+        """Test queueing password reset email to admin user"""
         view = PasswordResetRequestView()
 
-        with patch('utils.services.email.automated_email_service.AutomatedEmailService.send_email') as mock_email:
-            mock_email.return_value = (True, "Email sent", 1)
-
+        with patch('authentication.views.send_email.delay') as mock_delay:
             email_status, email_message, log_id = view._send_reset_email(self.admin_user, '123456')
 
         self.assertTrue(email_status)
 
-        # Verify email was sent to admin's email
-        mock_email.assert_called_once()
-        args, kwargs = mock_email.call_args
+        # Verify email was queued to admin's email
+        mock_delay.assert_called_once()
+        args, kwargs = mock_delay.call_args
         self.assertEqual(kwargs['to_emails'], ['admin@example.com'])
+        self.assertEqual(kwargs['subject'], 'Password Reset Code - admin')
 
     def test_send_reset_email_exception(self):
-        """Test handling exception in email sending"""
+        """Test handling exception in queueing the email"""
         view = PasswordResetRequestView()
 
-        with patch('utils.services.email.automated_email_service.AutomatedEmailService.send_email') as mock_email:
-            mock_email.side_effect = Exception("Email service error")
+        with patch('authentication.views.send_email.delay') as mock_delay:
+            mock_delay.side_effect = Exception("Broker unavailable")
 
             email_status, email_message, log_id = view._send_reset_email(self.user, '123456')
 
         self.assertFalse(email_status)
-        self.assertIn("Email service error", email_message)
+        self.assertIn("Broker unavailable", email_message)
         self.assertIsNone(log_id)
 
 

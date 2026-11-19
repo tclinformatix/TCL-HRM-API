@@ -345,12 +345,50 @@ def _build_cheque(raw_cheque):
         'erp_cost_center_id': _clean_id(raw_cheque.get('erp_cost_center_id')),
     }
 
+    # Which cheque page(s) to write on — chosen in the disburse window. Absent means the
+    # book's next free page, as it always did, so an older caller is unaffected.
+    leaf_id = _clean_id(raw_cheque.get('cheque_leaf_id'))
+    assignments = _clean_leaf_assignments(raw_cheque.get('leaf_assignments'))
+    if leaf_id and mode != CHEQUE_CONSOLIDATED:
+        raise ValidationError(
+            "A single cheque page was chosen for a one-cheque-per-employee run. Choose a page "
+            "for each employee instead.")
+    if assignments and mode != CHEQUE_PER_EMPLOYEE:
+        raise ValidationError(
+            "Cheque pages were chosen per employee for a single consolidated cheque. Choose "
+            "the one page that cheque is written on instead.")
+    if leaf_id:
+        cheque['cheque_leaf_id'] = leaf_id
+    if assignments:
+        cheque['leaf_assignments'] = assignments
+
     if mode == CHEQUE_PER_EMPLOYEE and cheque['payee_name']:
         raise ValidationError(
             "A per-employee cheque run is made out to each employee, so a single payee name "
             "cannot apply to it. Remove the payee, or switch to one consolidated cheque."
         )
     return cheque
+
+
+def _clean_leaf_assignments(raw):
+    """``{employee_id: leaf_id}`` as strings, refusing one page chosen twice."""
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValidationError(
+            "'leaf_assignments' must map employee ids to the cheque page each is written on.")
+    cleaned = {}
+    for employee_id, leaf_id in raw.items():
+        employee_id = str(employee_id or '').strip()
+        leaf_id = _clean_id(leaf_id)
+        if employee_id and leaf_id:
+            cleaned[employee_id] = leaf_id
+    pages = list(cleaned.values())
+    if len(pages) != len(set(pages)):
+        raise ValidationError(
+            "The same cheque page was chosen for more than one employee. Each cheque needs a "
+            "page of its own.")
+    return cleaned
 
 
 def _build_exception_cheque(raw_cheque):
@@ -411,6 +449,28 @@ def _require_cheque_config(instruction, employees):
             f"but no cheque book was chosen for the exception cheques. Pick one on the "
             f"Exceptions step."
         )
+
+    # Pages may only be chosen for people that book actually writes a cheque for.
+    for label, block, payees in (
+            ('batch', instruction.cheque or {}, batch_payees),
+            ('exception', instruction.exception_cheque or {}, exception_payees)):
+        assigned = set((block.get('leaf_assignments') or {}).keys())
+        strangers = sorted(assigned - {str(e.employee_id) for e in payees})
+        if strangers:
+            raise ValidationError(
+                f"Cheque pages were chosen on the {label} cheque book for "
+                f"{', '.join(strangers[:5])}, who {'is' if len(strangers) == 1 else 'are'} "
+                f"not paid from it in this batch.")
+
+    batch_pages = set((instruction.cheque or {}).get('leaf_assignments', {}).values())
+    if (instruction.cheque or {}).get('cheque_leaf_id'):
+        batch_pages.add(instruction.cheque['cheque_leaf_id'])
+    shared = batch_pages & set(
+        (instruction.exception_cheque or {}).get('leaf_assignments', {}).values())
+    if shared:
+        raise ValidationError(
+            "The same cheque page was chosen for a batch cheque and an exception cheque. Each "
+            "cheque needs a page of its own.")
 
 
 def _name_a_few(employees, limit=3):

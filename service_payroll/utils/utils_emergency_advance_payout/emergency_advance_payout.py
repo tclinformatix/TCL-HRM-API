@@ -132,7 +132,8 @@ NEXT_ACTION_Q = {
     S.START_ADVANCE: Q(status=Record.STATUS_UNRESOLVED) & ~_PAYABLE,
     S.SUBMIT_ADVANCE: Q(status=Record.STATUS_IN_PROGRESS, salary_advance__status='DRAFT'),
     S.AWAIT_APPROVAL: Q(status=Record.STATUS_IN_PROGRESS, salary_advance__status='PENDING'),
-    S.DISBURSE_ADVANCE: Q(status=Record.STATUS_IN_PROGRESS, salary_advance__status='APPROVED'),
+    S.DISBURSE_ADVANCE: Q(status=Record.STATUS_IN_PROGRESS,
+                          salary_advance__status__in=('APPROVED', 'PARTIALLY_DISBURSED')),
     S.NONE: Q(status=Record.STATUS_RESOLVED),
 }
 
@@ -217,7 +218,7 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
             builder.add_choices('route', Record.ROUTE_CHOICES)
             builder.add_choices('next_action', S.NEXT_ACTION_CHOICES)
         if params.get('employee') == 'true':
-            builder.add_employee(status=['Active'])
+            builder.add_employee(status=['Active'],all=True)
         if params.get('pay_period') == 'true':
             self._add_pay_periods(builder)
         return builder.build()
@@ -592,6 +593,9 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
         by_employee = {}
         for record in records:
             advance = record.salary_advance
+            if advance is not None and advance.status == 'REJECTED':
+                # A signatory already turned this request down — the payroll has nothing to act on.
+                continue
             if advance is not None and advance.status in ADVANCE_IN_FLIGHT:
                 key = 'advance_in_flight'
             elif approved and not record.payroll_is_paid:

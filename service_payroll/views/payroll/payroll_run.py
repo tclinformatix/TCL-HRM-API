@@ -29,6 +29,11 @@ from service_payroll.utils.utils_payroll.payroll_location import (
 )
 from signatory_bridge.client import ERPSignatoryError
 from service_payroll.utils.utils_payroll.calculation.outstanding import carried_to_next_period
+from service_payroll.utils.utils_payroll.calculation import families
+from service_payroll.utils.utils_payroll import sheet_layout
+from service_payroll.utils.utils_payroll.run_summary import (
+    build_run_summary, payroll_statement_payment_details,
+)
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from system_manager.utils.error_handler import flatten_error
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -85,16 +90,21 @@ def deduction_category_for(line_item_type, description):
     """
     Bucket a deduction line item as absent/late/advance/loan/tax, or None when it
     belongs in the free-form 'other' bucket keyed by description. User-override
-    attendance items reuse the system descriptions, so they are routed by description.
+    attendance items and legacy bare 'DEDUCTION' items (written by
+    `PayrollWorkflowManager`) reuse the system descriptions, so they are routed by
+    description - otherwise e.g. "Absent Deduction" shows up twice in the summary.
     """
     line_item_type = line_item_type or ''
     description = description or ''
+    routed_by_description = (
+        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') or line_item_type == 'DEDUCTION'
+    )
     if line_item_type.startswith('MONTHLY-ATTENDANCE-ABSENT-DEDUCTION') or (
-        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'absent' in description.lower()
+        routed_by_description and 'absent' in description.lower()
     ):
         return 'absent'
     if line_item_type.startswith('MONTHLY-ATTENDANCE-LATE-DEDUCTION') or (
-        line_item_type.startswith('MONTHLY-ATTENDANCE-USER-OVERRIDE') and 'late' in description.lower()
+        routed_by_description and 'late' in description.lower()
     ):
         return 'late'
     if line_item_type.startswith('MONTHLY-ADVANCE') or line_item_type == 'ADVANCE':
@@ -104,6 +114,29 @@ def deduction_category_for(line_item_type, description):
     if line_item_type.startswith('MONTHLY-TAX') or line_item_type == 'TAX':
         return 'tax'
     return None
+
+
+def requested_location_ids(query_params):
+    """Location ids an export is filtered to, as strings; empty means every location.
+
+    Read from ``location_ids``, ``location_ids[]`` or ``locations`` - each repeatable and
+    comma-separated. The export modal sends ``locations``, which these views used to ignore,
+    so a location choice there exported every location regardless.
+    """
+    location_ids = []
+    for key in ('location_ids', 'location_ids[]', 'locations'):
+        for val in query_params.getlist(key):
+            location_ids += [part.strip() for part in str(val or '').split(',') if part.strip()]
+    return location_ids
+
+
+def requested_employee_ids(query_params, key):
+    """Employee ids (the business ``employee_id``, not the pk) from a repeatable,
+    comma-separated ``key``; empty means the parameter was not sent."""
+    employee_ids = []
+    for val in query_params.getlist(key):
+        employee_ids += [part.strip() for part in str(val or '').split(',') if part.strip()]
+    return employee_ids
 
 
 class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
@@ -807,6 +840,27 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({'error': flatten_error(e)},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['payroll-run-management'], ['view'])
+    @action(detail=True, methods=['get'], url_path='cost-center-coverage')
+    def cost_center_coverage(self, request, pk=None):
+        """
+        Which of this run's employees ERP cannot charge to a cost centre - leavers included,
+        at the location frozen on each record. Finalizing is refused while any are listed.
+        """
+        from service_payroll.utils._utils_erp_accounting.utils_payroll_accounting import (
+            run_cost_center_coverage,
+        )
+        try:
+            payroll_run = get_object_or_404(PayrollRun, pk=pk)
+            PrivateUserData.can_action(request, payroll_run.company_id)
+            return Response(run_cost_center_coverage(payroll_run), status=status.HTTP_200_OK)
+        except ERPAccountingError as e:
+            return Response({'unassigned_employee_count': None, 'unassigned_employees': [],
+                             'error': flatten_error(e)}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({'error': flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     ######################################################################################################################
 
     @require_permission(DISBURSEMENT_FEATURES,['view','mark-as-pay'])
@@ -963,6 +1017,24 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
+    @require_permission(['payroll-run-management'], ['view'])
+    @action(detail=True, methods=['get'])
+    def get_run_summary(self, request, pk=None):
+        """The run export's Summary of Salary page as JSON, for the records page's Summary tab.
+
+        Saved records at every location, as an export with no location filter prints it.
+        """
+        payroll_run = get_object_or_404(
+            PayrollRun.objects.select_related('company', 'pay_period'), pk=pk)
+        PrivateUserData.can_action(request, payroll_run.company.pk)
+        try:
+            return Response(build_run_summary(payroll_run), status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to build the payroll run summary: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     #TODO: REMOVE
     @require_permission(['restricted'],['view'])
     @action(detail=False, methods=['post'])
@@ -1104,6 +1176,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         - locations: Comma-separated location IDs (optional)
         - payroll_run: Payroll run ID (optional)
         - employee_id: Employee ID (optional)
+        - employee_ids: Comma-separated employee IDs to include (optional)
+        - exclude_employee_ids: Comma-separated employee IDs to leave out (optional).
+          The export modal sends whichever of the two lists is shorter, to keep the URL short.
         - start_date: Start date for filtering (YYYY-MM-DD)
         - end_date: End date for filtering (YYYY-MM-DD)
         """
@@ -1112,31 +1187,19 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             # Get query parameters
             export_format = request.query_params.get('type', 'excel').lower()
             company_id = request.query_params.get('company')
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             employee_id = request.query_params.get('employee_id')
+            employee_ids = requested_employee_ids(request.query_params, 'employee_ids')
+            exclude_employee_ids = requested_employee_ids(request.query_params, 'exclude_employee_ids')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             system_generated = request.query_params.get('system_generated',False)
 
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
-
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
-
-            if system_generated == 'false':
-                system_generated = False
-            else:
-                system_generated = True
+            # Only an explicit "true" selects the untouched "as calculated" mirror. A missing
+            # parameter used to fall through to True, so any caller that left it out was handed
+            # the mirror - figures that differ from the payroll actually saved and paid.
+            system_generated = str(system_generated).strip().lower() == 'true'
 
             if not company_id:
                 return Response({'error':'Company Id is required'})
@@ -1151,6 +1214,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'export_format': export_format,
                     'company_id': company_id,
                     'location_ids': location_ids,
+                    'employee_ids': employee_ids,
+                    'exclude_employee_ids': exclude_employee_ids,
                     'payroll_run_id': payroll_run_id,
                     'start_date': start_date,
                     'end_date': end_date,
@@ -1237,6 +1302,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
 
+            # Narrow to the employees picked in the export modal
+            if employee_ids:
+                query &= Q(employee__employee_id__in=employee_ids)
+            if exclude_employee_ids:
+                query &= ~Q(employee__employee_id__in=exclude_employee_ids)
+
             # Filter by date range if provided
             if start_date:
                 try:
@@ -1307,6 +1378,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             # own locations are not enough, since a salary location need not be attached
             # to the run - without this the export falls back to a generated abbreviation.
             export_location_short_names = {}
+            sheet_classifier = families.Classifier(company=company)
+            # This export prints tax arrears under TDS, not Advance.
+            sheet_summary = sheet_layout.SummaryAccumulator(tax_carried_in_tds=True)
             s_n = 1
             for record in payroll_records:
                 # Calculate additional fields
@@ -1320,8 +1394,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 days_on_leave = record.days_on_leave or 0
                 
                 employee_obj = record.employee
-                payment_method = PaymentMethod.objects.filter(employee=employee_obj).first()
-
                 employee_joining_date = employee_obj.employee_joining_date
                 leave_categories = record.leave_breakdown
                 deduction_categories = {}
@@ -1330,26 +1402,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     deduction_categories[_] = Decimal(k)
                     deduction_total += Decimal(k)
 
-                try:
-                    if payment_method:
-                        if payment_method.method_type == 'BANK':
-                            bank_info = record.employee.employeebankinformation
-                            bank_name = payment_method.credentials.get('bank_name') or bank_info.bank_name or "Not Available"
-                            account_number = payment_method.credentials.get('account_number') or bank_info.account_number or "Not Available"
-                            payment_method_type = 'BANK'
-                        else:
-                            bank_name = 'Cash'
-                            account_number = '-'
-                            payment_method_type = 'CASH'
-                    else:
-                        bank_info = record.employee.employeebankinformation
-                        bank_name = bank_info.bank_name or "Not Available"
-                        account_number = bank_info.account_number or "Not Available"
-                        payment_method_type = 'BANK'
-                except:
-                    bank_name = "Cash"
-                    account_number = "-"
-                    payment_method_type = 'CASH'
+                payment_method_type, bank_name, account_number = payroll_statement_payment_details(employee_obj)
 
                 # Location breakdowns follow the salary location, falling back to the
                 # working location - the same rule the location filter above applies.
@@ -1389,6 +1442,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     row_data.update(record.advance_deductions)
                 row_data.update(record.outstanding_deductions)
                 row_data.update(record.attendance_deductions)
+                # Earned pay: the unpaid days (Absent Deduction, ...) are reported, not
+                # deducted - Total Deductions below does not include them.
+                row_data.update(record.unpaid_attendance or {})
                 row_data.update({'Total Deductions': float(record.total_deductions or 0) })
                 row_data.update({
                     'Net Salary': max(0,float(record.net_salary or 0)),
@@ -1421,61 +1477,36 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 if export_settings['tax_calculation_enabled']:
                     row_data.update({'Tax Deduction Dictionary': record.tax_deductions or {}})
 
+                # The client's sheet layout, from the one definition every export shares
+                # (utils_payroll/sheet_layout.py): benefits then Monthly Salary, the
+                # Absent/Late Deduction block, Gross Salary, Other Deductions with each
+                # family's carried and current amounts, Net Payable.
+                record_line_items = list(
+                    record.line_items_system_generated.all() if system_generated
+                    else record.line_items.all()
+                )
+                sheet = sheet_layout.sheet_values(record, record_line_items, sheet_classifier)
+                sheet_summary.add(effective_location.name if effective_location else 'Unknown', sheet)
                 row_data_pdf = {
-                    'S/N':s_n,
-                    'EMP.ID':record.employee.employee_id,
-                    'Location':effective_location.name if effective_location else '',
-                    'Name':record.employee.employee_full_name(),
-                    'Designation':record_designation_title(record),
+                    'S/N': s_n,
+                    'EMP.ID': record.employee.employee_id,
+                    'Location': effective_location.name if effective_location else '',
+                    'Name': record.employee.employee_full_name(),
+                    'Designation': record_designation_title(record),
                     'J.Date': employee_joining_date,
-                    'Gross Salary':record.base_salary,
-                    'Work Days':record.total_working_days,
-                    'Absent Days':record.days_absent,
-                    'Holidays': record.weekly_holidays + record.special_holidays,
-                    'Late Days':record.days_late,
-                    'Leave Types':leave_categories
+                    'Leave Types': leave_categories,
+                    '_sheet': sheet,
+                    'Monthly Salary': sheet['monthly_salary'],
+                    'Total Benefits': sheet['total_benefits'],
+                    'Gross Salary': sheet['gross_salary'],
+                    'Net Payable': sheet['net_payable'],
+                    'Remarks': sheet['remarks'],
+                    # Balances, not deductions: what was owed coming in, and what goes on.
+                    'Arrears Owed': record.arrears_owed_at_period_start or {},
+                    'Outstanding for Current Month': carried_to_next_period(record),
                 }
-                row_data_pdf.update(record.allowances)
-
-                if export_settings['include_overtime']:
-                    row_data_pdf.update(record.overtime)
-                    row_data_pdf.update({'Overtime Hours':record.overtime_hours})
-                if export_settings['include_bonuses']:
-                    row_data_pdf.update(record.bonuses)
-                row_data_pdf['Benefits'] = record.total_allowances
-                row_data_pdf['Gross Pay'] = record.gross_salary
-
-                if system_generated:
-                    row_data_pdf['Absent'] = record.line_items_system_generated.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items_system_generated.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
-                    row_data_pdf['Late'] = record.line_items_system_generated.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items_system_generated.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
-                else:
-                    row_data_pdf['Absent'] = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-ABSENT-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
-                    row_data_pdf['Late'] = record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first().amount if record.line_items.filter(line_item_type__startswith=f'MONTHLY-ATTENDANCE-LATE-DEDUCTION-{payroll_run.pay_period.start_date.strftime("%B")}-{payroll_run.pay_period.end_date.year}').first() else 0
-                # Every attendance deduction that is not Absent or Late, as one column. The
-                # Excel builder rebuilds Total Income as a live formula and could only
-                # subtract the columns actually on the sheet, so the moment a company priced
-                # anything else - unrecorded days, half days, unpaid leave - its Total Income
-                # was too high by exactly that amount while the web sheet and the PDF, which
-                # compute it here in Python, were right.
-                row_data_pdf['Other Att.'] = max(0, (
-                    PayrollRunExportUtils.generate_total(record.attendance_deductions)
-                    - Decimal(str(row_data_pdf['Absent'] or 0)) - Decimal(str(row_data_pdf['Late'] or 0))
-                ))
-                row_data_pdf['Total Income'] = max(0,record.gross_salary - (PayrollRunExportUtils.generate_total(record.attendance_deductions) if PayrollRunExportUtils.generate_total(record.attendance_deductions) > 0 else 0))
-                # A dict, not a number, and that is load-bearing: both the PDF and Excel
-                # builders pick their dynamic deduction columns with an isinstance check on
-                # numbers, so a balance carried in from an earlier period cannot be swept
-                # into the SUM(Adv:Adjust) range that produces Total.
-                row_data_pdf['Arrears Owed'] = record.arrears_owed_at_period_start or {}
-                row_data_pdf['Adv'] = PayrollRunExportUtils.generate_total(record.advance_deductions) if PayrollRunExportUtils.generate_total(record.advance_deductions) > 0 else 0
-                row_data_pdf['Loan']=PayrollRunExportUtils.generate_total(record.loan_deductions) if PayrollRunExportUtils.generate_total(record.loan_deductions) >0 else 0
-                row_data_pdf['AIT'] = PayrollRunExportUtils.generate_total(record.tax_deductions) if PayrollRunExportUtils.generate_total(record.tax_deductions) >0 else 0
-                row_data_pdf.update(deduction_categories)
-                row_data_pdf['Adjust'] = PayrollRunExportUtils.generate_total(record.outstanding_deductions) if PayrollRunExportUtils.generate_total(record.outstanding_deductions) >0 else 0
-                row_data_pdf['Total'] =  row_data_pdf['Adv'] + row_data_pdf['Loan'] + deduction_total + row_data_pdf['Adjust'] + row_data_pdf['AIT']
-                row_data_pdf['Net Wages'] = max(0,((record.gross_salary) - record.total_deductions))
-                row_data_pdf['Remarks'] = record.remarks if record.remarks else ''
-                row_data_pdf['Outstanding for Current Month'] = carried_to_next_period(record)
+                if sheet['earned_basis']:
+                    row_data_pdf['_earned_basis'] = 'yes'
 
                 row_data_excel = dict(row_data_pdf)
                 row_data_excel['Payment Method'] = payment_method_type
@@ -1589,6 +1620,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 'deduction_totals': deduction_totals,
                 'location_wise_deductions': location_wise_deductions,
                 'location_wise_deduction_categories': location_wise_deduction_categories,
+                # The Summary of Salary page, per location, in the sheet's order.
+                'sheet_summary': sheet_summary,
                 'export_settings': export_settings,
                 'company': company.name,
                 'payroll_name': f'{payroll_run.pay_period.start_date.strftime("%B")} - {payroll_run.pay_period.end_date.year}',
@@ -1749,6 +1782,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             })
             payroll_location_short_names = {}
             runs_meta = []
+            sheet_classifier = families.Classifier(company=company)
+            sheet_summary = sheet_layout.SummaryAccumulator()
 
             for payroll_run in payroll_runs:
                 records = record_model.objects.filter(payroll_run=payroll_run).select_related(
@@ -1766,7 +1801,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 line_item_types = deduction_line_item_types_for(month, year)
 
                 run_locations = set()
-                for record in records:
+                for record in records.prefetch_related(
+                        'line_items_system_generated' if system_generated else 'line_items'):
                     # Salary location decides which site a record's money belongs to, the
                     # same rule `export_payroll_run` uses. Falling back to the working
                     # location only when no salary location is set keeps both exports on
@@ -1779,23 +1815,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     gross = Decimal(str(record.gross_salary or 0))
                     net = Decimal(str(max(0, record.net_salary or 0)))
 
-                    payment_method = PaymentMethod.objects.filter(employee=record.employee).first()
-                    try:
-                        if payment_method:
-                            if payment_method.method_type == 'BANK':
-                                bank_info = record.employee.employeebankinformation
-                                bank_name = payment_method.credentials.get('bank_name') or bank_info.bank_name or "Not Available"
-                                payment_method_type = 'BANK'
-                            else:
-                                bank_name = 'Cash'
-                                payment_method_type = 'CASH'
-                        else:
-                            bank_info = record.employee.employeebankinformation
-                            bank_name = bank_info.bank_name or "Not Available"
-                            payment_method_type = 'BANK'
-                    except Exception:
-                        bank_name = "Cash"
-                        payment_method_type = 'CASH'
+                    payment_method_type, bank_name, _account_number = payroll_statement_payment_details(record.employee)
 
                     is_bank = payment_method_type == 'BANK'
                     bank_name = str(bank_name or '').strip()
@@ -1810,6 +1830,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         loc_due_breakdown[key][payment_key] += net
 
                     line_items_related = record.line_items_system_generated if system_generated else record.line_items
+                    sheet_summary.add(key, sheet_layout.sheet_values(
+                        record, list(line_items_related.all()), sheet_classifier))
                     for item in line_items_related.filter(line_item_type__in=line_item_types):
                         deduction_type = item.description
                         location_wise_deductions[key][deduction_type] += Decimal(item.amount)
@@ -1847,6 +1869,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 'loc_due_breakdown': loc_due_breakdown,
                 'location_wise_deductions': location_wise_deductions,
                 'location_wise_deduction_categories': location_wise_deduction_categories,
+                'sheet_summary': sheet_summary,
                 'payroll_location_short_names': payroll_location_short_names,
             }
 
@@ -1920,7 +1943,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -1931,20 +1954,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             system_generated = request.query_params.get('system_generated',False)
             designation_id = request.query_params.get('designation')
 
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
-
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
-
             if not company_id:
                 return Response({'error':'Company Id is required'})
 
@@ -1954,10 +1963,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            if system_generated == 'false':
-                system_generated = False
-            else:
-                system_generated = True
+            # Only an explicit "true" selects the "as calculated" mirror (see export_payroll_run).
+            system_generated = str(system_generated).strip().lower() == 'true'
             
             # Log the request
             self.log_action(
@@ -2591,7 +2598,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -2599,20 +2606,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             include_inactive_locations = request.query_params.get('include_inactive_locations', 'false').lower() == 'true'
             export_format = request.query_params.get('type', '').lower()
             system_generated = request.query_params.get('system_generated', 'false').lower() == 'true'
-
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
-
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
 
             # Validate export format if provided
             if export_format and export_format not in ['csv', 'excel', 'pdf']:
@@ -3133,7 +3126,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         try:
             # Get query parameters
             company_id = request.query_params.get('company')
-            location_ids_raw = self.request.query_params.getlist('location_ids') or self.request.query_params.getlist('location_ids[]')
+            location_ids = requested_location_ids(request.query_params)
             payroll_run_id = request.query_params.get('payroll_run')
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
@@ -3145,24 +3138,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             export_format = request.query_params.get('export_format', 'excel').lower()
             system_generated = request.query_params.get('system_generated',False)
 
-            if not location_ids_raw:
-                single_val = self.request.query_params.get('location_ids') or self.request.query_params.get('location_ids[]')
-                if single_val:
-                    location_ids_raw = [single_val]
-
-            location_ids = []
-            for val in location_ids_raw:
-                if val:
-                    parts = str(val).split(',')
-                    for p in parts:
-                        p_stripped = p.strip()
-                        if p_stripped:
-                            location_ids.append(p_stripped)
-
-            if system_generated == 'false':
-                system_generated = False
-            else:
-                system_generated = True
+            # Only an explicit "true" selects the "as calculated" mirror (see export_payroll_run).
+            system_generated = str(system_generated).strip().lower() == 'true'
 
             if export_format not in ['excel', 'pdf']:
                 return Response(

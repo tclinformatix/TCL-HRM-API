@@ -128,9 +128,9 @@ def employees_in_scope(company, start: dt.date, end: dt.date, location=None):
     """
     Employees who were actually employed at some point in ``[start, end]``.
 
-    Same rule the old sync used - joined on or before the date, and not terminated,
-    resigned, retired or made inactive before it - expressed once instead of being
-    rebuilt per date.
+    Joined on or before the date, and not terminated, resigned, retired or made
+    inactive on or before it - expressed once instead of being rebuilt per date. An
+    exit date is the first day gone; the last working day is the day before it.
     """
     queryset = EmployeeBasicInformation.objects.filter(
         employee_company=company,
@@ -149,7 +149,7 @@ def employees_in_scope(company, start: dt.date, end: dt.date, location=None):
             'employee_inactive_date',
         )
     ).filter(
-        Q(employment_end_date__isnull=True) | Q(employment_end_date__gte=start)
+        Q(employment_end_date__isnull=True) | Q(employment_end_date__gt=start)
     )
 
 
@@ -157,7 +157,7 @@ def _employed_on(employee, date: dt.date) -> bool:
     if employee.employee_joining_date and employee.employee_joining_date > date:
         return False
     end = getattr(employee, 'employment_end_date', None)
-    return end is None or end >= date
+    return end is None or end > date
 
 
 # ---------------------------------------------------------------------------
@@ -272,11 +272,16 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
             # The shift has not started (a future day, or later today): nobody is absent yet.
             continue
 
-        if not punches and not mark_absent:
+        moved_away = record is not None and bool(record.source_punch_count)
+        if not punches and not mark_absent and not moved_away:
             # ``mark_absent=False`` means "only rewrite days we can actually see punches
             # for". The `record is not None` clause that used to be here inverted that
             # for days with no record yet: a repair pass over history would *create* an
             # absent row for every un-ingested employee-day it touched.
+            #
+            # A record built from punches that no longer land on this day is the
+            # exception: its punches are on disk, a punch-window change filed them under
+            # another day, and keeping it would count the same punches twice.
             continue
 
         location = employee.employee_working_location

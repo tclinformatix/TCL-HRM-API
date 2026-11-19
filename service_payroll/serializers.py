@@ -2728,6 +2728,163 @@ class LoanTypeSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Repayment period must be at least 1 month.")
         return value
 
+# ---------------------------------------------------------------------------
+# Loan type: list, detail, create, update
+# ---------------------------------------------------------------------------
+
+LOAN_TYPE_FIELDS = [
+    'id',
+    'loan_name',
+    'loan_code',
+    'max_loan_calculation_type',
+    'max_loan_calculation_type_display',
+    'max_loan_amount',
+    'max_loan_percentage',
+    'interest_rate',
+    'interest_method',
+    'interest_method_display',
+    'max_repayment_period_months',
+    'repayment_type',
+    'repayment_type_display',
+    'allow_multiple',
+    'is_active',
+]
+
+
+class LoanTypeListSerializer(serializers.ModelSerializer):
+    max_loan_calculation_type_display = serializers.CharField(source='get_max_loan_calculation_type_display', read_only=True)
+    interest_method_display = serializers.CharField(source='get_interest_method_display', read_only=True)
+    repayment_type_display = serializers.CharField(source='get_repayment_type_display', read_only=True)
+
+    class Meta:
+        model = LoanType
+        fields = LOAN_TYPE_FIELDS
+
+
+class LoanTypeDetailSerializer(LoanTypeListSerializer):
+    company_details = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LoanType
+        fields = LOAN_TYPE_FIELDS + ['company_details', 'description', 'created_at', 'updated_at']
+
+    def get_company_details(self, obj):
+        return company_details(obj)
+
+
+class LoanTypeCreateSerializer(serializers.ModelSerializer):
+    """Create a loan type with an automatically generated code."""
+
+    class Meta:
+        model = LoanType
+        fields = [
+            'id', 'company', 'loan_name', 'loan_code', 'max_loan_calculation_type', 'max_loan_amount',
+            'max_loan_percentage', 'interest_rate', 'interest_method', 'max_repayment_period_months',
+            'repayment_type', 'allow_multiple', 'is_active', 'description'
+        ]
+        read_only_fields = ['id', 'loan_code']
+        validators = []  # Validate the generated code during creation.
+
+    def validate_loan_name(self, value):
+        return validate_non_blank_name(value, 'Loan name')
+
+    def validate_max_loan_amount(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError("Maximum loan amount must be greater than 0.")
+        return value
+
+    def validate_max_loan_percentage(self, value):
+        if value is not None:
+            if value <= 0:
+                raise serializers.ValidationError("Maximum loan percentage must be greater than 0.")
+            if value > 1000:
+                raise serializers.ValidationError("Maximum loan percentage cannot exceed 1000%.")
+        return value
+
+    def validate_interest_rate(self, value):
+        if value < 0 or value > 100:
+            raise serializers.ValidationError("Interest rate must be between 0 and 100.")
+        return value
+
+    def validate_max_repayment_period_months(self, value):
+        if value < 1:
+            raise serializers.ValidationError("Repayment period must be at least 1 month.")
+        return value
+
+    def validate(self, attrs):
+        reject_supplied_code(self, 'loan_code', 'Loan')
+        instance = self.instance
+        calculation_type = attrs.get('max_loan_calculation_type', getattr(instance, 'max_loan_calculation_type', 'FIXED'))
+        max_loan_amount = attrs.get('max_loan_amount', getattr(instance, 'max_loan_amount', None))
+        max_loan_percentage = attrs.get('max_loan_percentage', getattr(instance, 'max_loan_percentage', None))
+        if calculation_type == 'FIXED' and not max_loan_amount:
+            raise serializers.ValidationError({
+                'max_loan_amount': 'Max loan amount is required when using fixed calculation type.'
+            })
+        if calculation_type == 'PERCENTAGE' and not max_loan_percentage:
+            raise serializers.ValidationError({
+                'max_loan_percentage': 'Max loan percentage is required when using percentage calculation type.'
+            })
+        return attrs
+
+    def create(self, validated_data):
+        return create_with_generated_code(self, validated_data, 'loan_code', 'loan_name', 'LOAN')
+
+
+class LoanTypeUpdateSerializer(LoanTypeCreateSerializer):
+    """Update a loan type; its company and code are fixed once created."""
+
+    class Meta(LoanTypeCreateSerializer.Meta):
+        read_only_fields = ['id', 'company', 'loan_code']
+
+
+# ---------------------------------------------------------------------------
+# Loan calculator: request bodies
+# ---------------------------------------------------------------------------
+
+LOAN_CALCULATION_METHOD_CHOICES = [
+    ('simple', 'Flat Rate (Simple Interest)'),
+    ('compound', 'Reducing Balance (EMI)'),
+]
+
+
+def validate_installment_ceiling(value):
+    # Imported here: utils_loan pulls in reportlab/openpyxl, which serializers should not load.
+    from .utils.utils_loan import MAX_INSTALLMENTS
+    if value > MAX_INSTALLMENTS:
+        raise serializers.ValidationError(f"Total installments cannot exceed {MAX_INSTALLMENTS}.")
+    return value
+
+
+class LoanCalculationInputSerializer(serializers.Serializer):
+    loan_amount = serializers.DecimalField(max_digits=15, decimal_places=2, min_value=Decimal('0.01'))
+    interest_rate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal('0'), max_value=Decimal('100'))
+    total_installments = serializers.IntegerField(min_value=1)
+    calculation_method = serializers.ChoiceField(choices=LOAN_CALCULATION_METHOD_CHOICES, default='simple')
+
+    def validate_total_installments(self, value):
+        return validate_installment_ceiling(value)
+
+
+class LoanScheduleInputSerializer(LoanCalculationInputSerializer):
+    start_date = serializers.DateField(default=date.today)
+
+
+class LoanEligibilityInputSerializer(serializers.Serializer):
+    employee_id = serializers.CharField()
+    loan_type_id = serializers.IntegerField(min_value=1)
+    requested_amount = serializers.DecimalField(max_digits=15, decimal_places=2, min_value=Decimal('0.01'))
+    total_installments = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+
+    def validate_total_installments(self, value):
+        return validate_installment_ceiling(value) if value is not None else value
+
+
+class LoanSettlementInputSerializer(serializers.Serializer):
+    settlement_date = serializers.DateField(default=date.today)
+    penalty_rate = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal('0'), default=Decimal('0'))
+
+
 class SignatoryBridgeMixin:
     """Resolves a record's ERP signatory strip in a single round-trip window.
 
@@ -3595,6 +3752,20 @@ class BulkLoanActionSerializer(serializers.Serializer):
         
         return value
     
+def advance_disbursed_total(advance):
+    """What has been paid out on ``advance``, kept on the row by the disbursement utils."""
+    return advance.disbursed_amount
+
+
+def advance_display_balance(advance):
+    """Remaining Balance as people read it: the approved amount less what has been recovered.
+
+    The model's ``remaining_balance`` differs for a part-paid advance — it holds only what
+    payroll may recover so far — so it is not shown as is.
+    """
+    return f'{advance.advance_amount - advance.total_recovered:.2f}'
+
+
 class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
     signatory_task_type = 'salary_advance'
@@ -3612,6 +3783,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_mark_as_paid = serializers.SerializerMethodField()
+    disbursed_total = serializers.SerializerMethodField()
+    outstanding_to_disburse = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
@@ -3622,6 +3795,10 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     # the context); read back as the saved rows. See loan_adjustments.py.
     loan_adjustments = serializers.ListField(child=serializers.DictField(), write_only=True,
                                              required=False)
+    # ``[{run, key, source}]``: arrears HR leaves out of this advance's limit check, stored
+    # in ``skipped_outstandings``. Payroll is unaffected. See outstanding_skips.py.
+    outstanding_skips = serializers.ListField(child=serializers.DictField(), write_only=True,
+                                              required=False)
 
     class Meta:
         model = SalaryAdvance
@@ -3633,12 +3810,14 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'approved_at', 'reason', 'purpose', 'purpose_display', 'remarks', 'created_at', 'updated_at',
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info',
-            'emergency_source', 'loan_adjustments',
+            'emergency_source', 'loan_adjustments', 'outstanding_skips',
+            'disbursed_total', 'outstanding_to_disburse',
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data['remaining_balance'] = advance_display_balance(instance)
         data['loan_adjustments'] = [
             {
                 'loan': row.loan_id,
@@ -3648,6 +3827,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             }
             for row in instance.loan_adjustments.select_related('loan__loan_type').order_by('loan_id')
         ] if instance.pk else []
+        data['outstanding_skips'] = instance.skipped_outstandings or []
         return data
 
     def create(self, validated_data):
@@ -3712,10 +3892,14 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return False
 
     def get_can_mark_as_paid(self,obj):
-        if obj.status == 'APPROVED':
-            return True
-        return False
-    
+        return obj.status in ('APPROVED', 'PARTIALLY_DISBURSED')
+
+    def get_disbursed_total(self, obj):
+        return advance_disbursed_total(obj)
+
+    def get_outstanding_to_disburse(self, obj):
+        return obj.advance_amount - advance_disbursed_total(obj)
+
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
         if obj.employee:
@@ -3810,6 +3994,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         # was raised with instalments before the rule existed.
         data['recovery_installments'] = 1
         self._validate_loan_adjustments(data)
+        self._validate_outstanding_skips(data)
         self._validate_headroom(data)
         return data
 
@@ -3830,8 +4015,28 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         employee = data.get('employee') or getattr(instance, 'employee', None)
         data['loan_adjustments'] = module.validate(employee, module.parse(data['loan_adjustments']))
 
+    def _validate_outstanding_skips(self, data):
+        """HR only, and only while the advance is editable. Moves the list to the model
+        field ``skipped_outstandings``."""
+        if 'outstanding_skips' not in data:
+            return
+        if not self.context.get('allow_loan_adjustments'):
+            raise serializers.ValidationError(
+                {'outstanding_skips': 'Outstanding deductions can only be skipped by HR.'})
+        from .utils.utils_salary_advance import loan_adjustments, outstanding_skips as module
+
+        instance = self.instance
+        if instance is not None and instance.status not in loan_adjustments.EDITABLE_STATUSES:
+            raise serializers.ValidationError(
+                {'outstanding_skips': 'Outstanding skips cannot change once an advance is approved.'})
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        period = data.get('recovery_start_period') or getattr(instance, 'recovery_start_period', None)
+        data['skipped_outstandings'] = module.to_saved(
+            module.validate(employee, period, module.parse(data.pop('outstanding_skips'))))
+
     def _validate_headroom(self, data):
         """Basic-salary and projected-net-pay caps. See utils_advance_headroom."""
+        from .utils.utils_salary_advance.outstanding_skips import from_saved
         from .utils.utils_salary_advance.utils_advance_headroom import AdvanceHeadroom
 
         instance = self.instance
@@ -3845,6 +4050,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             employee, period, exclude_pk=getattr(instance, 'pk', None),
             # Omitted: as saved on the advance being edited (none for a new one).
             loan_adjustments=data.get('loan_adjustments'),
+            outstanding_skips=(from_saved(data['skipped_outstandings'])
+                               if 'skipped_outstandings' in data else None),
         ).evaluate()
         if evaluation['headroom'] is None:
             raise serializers.ValidationError({
@@ -3898,20 +4105,33 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField(read_only=True)
     recovery_period_name = serializers.CharField(source='recovery_start_period.period_name', read_only=True)
     can_delete = serializers.SerializerMethodField()
+    disbursed_total = serializers.SerializerMethodField()
+    outstanding_to_disburse = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
         fields = [
             'id', 'employee_id', 'employee_name', 'advance_amount','installment_amount',
             'advance_date', 'recovery_period_name', 'recovery_installments',
-            'total_recovered', 'remaining_balance', 'status', 
-            'can_delete','created_at',
+            'total_recovered', 'remaining_balance', 'status',
+            'can_delete','created_at', 'disbursed_total', 'outstanding_to_disburse',
         ]
 
     def get_can_delete(self,obj):
         if obj.status == 'DRAFT':
             return True
         return False
+
+    def get_disbursed_total(self, obj):
+        return advance_disbursed_total(obj)
+
+    def get_outstanding_to_disburse(self, obj):
+        return obj.advance_amount - advance_disbursed_total(obj)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['remaining_balance'] = advance_display_balance(instance)
+        return data
 
     def get_employee_name(self, obj):
         """Get employee's full name"""
@@ -3969,10 +4189,10 @@ class SalaryAdvanceRecoverySerializer(serializers.ModelSerializer):
 
         if recovery_amount > 0:
             instance.total_recovered += recovery_amount
-            instance.remaining_balance = instance.advance_amount - instance.total_recovered
+            instance.remaining_balance = instance.recoverable_base() - instance.total_recovered
 
             # Update status if fully recovered
-            if instance.remaining_balance <= 0:
+            if instance.remaining_balance <= 0 and instance.status != 'PARTIALLY_DISBURSED':
                 instance.status = 'RECOVERED'
 
         # Update other fields
@@ -4014,7 +4234,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'company', 'company_name', 'locations','location','employees',
             'pay_period', 'fiscal_start_year','fiscal_end_year','pay_period_name', 'run_name', 'total_employees', 
-            'total_gross_pay', 'total_deductions', 'total_net_pay', 'status', 
+            'total_gross_pay', 'total_earned_gross', 'total_deductions', 'total_net_pay', 'status', 
             'calculation_started_at', 'calculation_completed_at', 'approved_at', 
             'include_overtime','include_bonuses','include_loans','include_advances',
             'override_rebate_requirement','apply_rebate_for_employees','skip_loan_for_employee','skip_loan_for_employees',
@@ -4092,6 +4312,7 @@ class PayrollRunSerializer(serializers.ModelSerializer):
                 {
                     "id": location.id,
                     "name": location.name,
+                    "short_name": location.short_name,
                 }
                 for location in obj.location.all()
             ]
@@ -4259,7 +4480,9 @@ class PayrollLineItemSerializer(serializers.ModelSerializer):
 class OutstandingDeductionsSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField()
-    employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    # Snapshotted on the record when it was calculated, like the payroll location below -
+    # not where the employee works today.
+    employee_working_location = serializers.SerializerMethodField()
     payroll_run = serializers.SerializerMethodField()
 
     class Meta:
@@ -4277,7 +4500,11 @@ class OutstandingDeductionsSerializer(serializers.ModelSerializer):
         return f"{obj.employee.employee_full_name()}"
     
     def get_employee_working_location(self, obj):
-        return f"{obj.employee.employee_working_location}"
+        from service_payroll.utils.utils_payroll.payroll_location import record_working_location_label
+        if obj.payroll_record_id:
+            return record_working_location_label(obj.payroll_record)
+        location = obj.employee.employee_working_location
+        return str(location) if location else ''
     
     def get_payroll_run(self,obj):
         if obj.payroll_run:
@@ -4291,7 +4518,9 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     employee_name = serializers.SerializerMethodField()
     employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
-    employee_working_location = serializers.CharField(source='employee.employee_working_location', read_only=True)
+    # Snapshotted on the record when it was calculated, like the payroll location below -
+    # not where the employee works today.
+    employee_working_location = serializers.SerializerMethodField()
     # The location the employee was paid against (salary, else working) when this record was
     # calculated. Every location filter and grouping on the record sheet reads these, never
     # the working location. Read from the record's snapshot, not the employee: changing the
@@ -4311,6 +4540,14 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
     total = serializers.SerializerMethodField()
     total_holidays = serializers.SerializerMethodField()
     deduction_order = serializers.SerializerMethodField()
+    # The Carried columns of the sheet: what this record collected from earlier payrolls'
+    # arrears, per deduction family (TAX, MESS, LOAN, ADVANCE, ...).
+    carried_by_family = serializers.SerializerMethodField()
+    # What was owed coming in, per family - the input the sheet's live recalculation needs
+    # to replay the deduction waterfall the server runs on save.
+    arrears_owed_by_family = serializers.SerializerMethodField()
+    deduction_policy_version = serializers.IntegerField(
+        source='payroll_run.deduction_policy_version', read_only=True)
     # Partial disbursement: what is still owed, and how far payment has got.
     outstanding_amount = serializers.DecimalField(
         source='outstanding', max_digits=15, decimal_places=2, read_only=True)
@@ -4323,13 +4560,15 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'employee_working_location','employee_payroll_location','employee_payroll_location_id','employee_location_short','employee_department','employee_designation','employee_joining_date','total_days_in_the_month',
             'allowances','overtime','overtime_hours','bonuses','base_salary','days_worked','days_present','days_absent',
             'days_late','days_half_day','days_on_leave','days_unrecorded','weekly_holidays','special_holidays','total_holidays','unpaid_days',
-            'leave','total_allowances','benefits','gross_salary','attendance_deductions','total_income',
+            'leave','total_allowances','benefits','gross_salary','earned_base_salary','earned_gross','attendance_deductions','total_income',
+            'salary_basis','per_day_rate','attendance_pay_rates','unpaid_attendance',
             'advance_deductions','loan_deductions','tax_deductions','regular_deductions','outstanding_deductions',
             'total','net_salary','outstanding_deductions_for_current_month','arrears_owed_at_period_start','remarks','total_deductions','total_working_days','remaining_amount_after_company_tax_policy',
             'outstanding_items','original_regular_deductions','original_loan_deductions','original_advance_deductions','original_attendance_deductions',
             'original_tax_deductions','original_outstanding_deductions_for_current_month',
             'is_paid','payment_date', 'amount_paid', 'outstanding_amount', 'payment_status',
-            'line_items', 'deduction_order', 'created_at', 'updated_at'
+            'line_items', 'deduction_order', 'carried_by_family', 'arrears_owed_by_family',
+            'deduction_policy_version', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             # `arrears_owed_at_period_start` is derived, and `update` below blind-setattrs
@@ -4340,6 +4579,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             'arrears_owed_at_period_start',
             # Written only by disbursement, for the same reason.
             'amount_paid',
+            # Priced by the calculation (earned pay), never taken from a client.
+            'salary_basis', 'per_day_rate', 'attendance_pay_rates', 'unpaid_attendance',
         ]
     def get_employee_payroll_location(self, obj):
         from service_payroll.utils.utils_payroll.payroll_location import record_location_name
@@ -4415,6 +4656,30 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
             return cached
         return ordering.record_deduction_order(obj)
     
+    def _family_classifier(self, obj):
+        from service_payroll.utils.utils_payroll.calculation import families
+
+        cache = self.context.setdefault('_family_classifiers', {}) if isinstance(self.context, dict) else {}
+        company_id = obj.payroll_run.company_id
+        if company_id not in cache:
+            cache[company_id] = families.Classifier(company=obj.payroll_run.company)
+        return cache[company_id]
+
+    def get_carried_by_family(self, obj):
+        from service_payroll.utils.utils_payroll.calculation import families
+
+        return families.carried_by_family(obj, list(obj.line_items.all()),
+                                          self._family_classifier(obj))
+
+    def get_arrears_owed_by_family(self, obj):
+        """``{family: {key: amount}}`` owed at the start of the period."""
+        classifier = self._family_classifier(obj)
+        owed = {}
+        for key, amount in (obj.arrears_owed_at_period_start or {}).items():
+            family = classifier.for_arrears_key(key)
+            owed.setdefault(family, {})[key] = amount
+        return owed
+
     def get_leave(self,obj):
         """The leave breakdown as it was frozen onto the record.
 
@@ -4437,7 +4702,12 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         # `id` breaks the tie: every line item of a record is written by one bulk_create, so
         # they share a created_at to the microsecond and ordering by it alone returned them
         # in a different order on each request. `id` is the order the engine emitted them.
-        items = obj.line_items.all().order_by('created_at', 'id')  # ascending
+        # A caller that prefetched them (the records sheet) ordered them the same way;
+        # `.order_by()` here would bypass that cache and query again.
+        if 'line_items' in getattr(obj, '_prefetched_objects_cache', {}):
+            items = obj.line_items.all()
+        else:
+            items = obj.line_items.all().order_by('created_at', 'id')  # ascending
         return PayrollLineItemSerializer(items, many=True).data
     
     def get_overtime_hours(self,obj):
@@ -4450,7 +4720,10 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         # Scope to this payroll record. Filtering by employee alone attached
         # every outstanding row the employee has ever had - including ones
         # raised in later pay periods - to every one of their past records.
-        records = OutstandingDeductions.objects.filter(payroll_record=obj)
+        if 'outstandingdeductions_set' in getattr(obj, '_prefetched_objects_cache', {}):
+            records = obj.outstandingdeductions_set.all()
+        else:
+            records = OutstandingDeductions.objects.filter(payroll_record=obj)
         serializer = OutstandingDeductionsSerializer(records,many=True)
         return serializer.data
 
@@ -4458,7 +4731,8 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
         return f"{obj.employee.employee_full_name()}"
     
     def get_employee_working_location(self, obj):
-        return f"{obj.employee.employee_working_location}"
+        from service_payroll.utils.utils_payroll.payroll_location import record_working_location_label
+        return record_working_location_label(obj)
 
     def validate(self, data):
         payroll_run = data.get('payroll_run', getattr(self.instance, 'payroll_run', None))
@@ -4481,6 +4755,11 @@ class PayrollRecordSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         """Custom update to handle calculated fields"""
+        # Typed amounts to the whole taka, as on the sheet's own save path. Imported here
+        # for the same circular-import reason as `get_total`.
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        validated_data = PayrollUtils._round_record_input(validated_data)
+
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
 
@@ -4796,6 +5075,12 @@ def payroll_record_breakdown(record, projected=False):
     }
 
     gross_salary = _decimal(record.base_salary)
+    # EARNED records pay rate x paid days. Their unpaid days are reported for information
+    # and are not part of the ladder: Gross Pay is Earned Salary + Total Allowance.
+    earned_basis = getattr(record, 'is_earned_basis', False)
+    earned_salary = _decimal(record.earned_base_salary) if earned_basis else gross_salary
+    unpaid = _amount_rows(record.unpaid_attendance) if earned_basis else []
+    total_unpaid = _total_of(unpaid)
 
     benefits = _benefit_rows(record)
     total_allowance = _decimal(record.total_allowances)
@@ -4838,6 +5123,19 @@ def payroll_record_breakdown(record, projected=False):
          'kind': 'amount', 'amount': gross_salary,
          'description': 'The employee\'s contractual base salary for the period.'},
 
+        *([
+            {'sequence': 1.1, 'key': 'earned_salary', 'label': 'Earned Salary',
+             'kind': 'amount', 'amount': earned_salary,
+             'formula': 'Daily Rate x Paid Days',
+             'description': 'The salary the attendance earned: present, late, paid leave and '
+                            'holidays at the daily rate, never more than the Gross Salary.'},
+            {'sequence': 1.2, 'key': 'unpaid_attendance', 'label': 'Unpaid Days',
+             'kind': 'lines', 'items': unpaid, 'informational': True,
+             'total_label': 'Not Paid (for information)', 'total': total_unpaid,
+             'description': 'Days not paid - absence and the like. Shown for information '
+                            'only: they were never earned, so nothing is deducted.'},
+        ] if earned_basis else []),
+
         {'sequence': 2, 'key': 'benefits', 'label': 'Benefits',
          'kind': 'lines', 'items': benefits,
          'total_label': 'Total Allowance', 'total': total_allowance,
@@ -4845,7 +5143,8 @@ def payroll_record_breakdown(record, projected=False):
 
         {'sequence': 3, 'key': 'gross_pay', 'label': 'Gross Pay',
          'kind': 'amount', 'amount': gross_pay,
-         'formula': 'Gross Salary + Total Allowance',
+         'formula': ('Earned Salary + Total Allowance' if earned_basis
+                     else 'Gross Salary + Total Allowance'),
          'description': 'Total earnings before anything is deducted.'},
 
         {'sequence': 4, 'key': 'attendance_deduction', 'label': 'Attendance Deduction',
@@ -4892,6 +5191,9 @@ def payroll_record_breakdown(record, projected=False):
 
         'totals': {
             'gross_salary': gross_salary,
+            'salary_basis': record.salary_basis,
+            'earned_salary': earned_salary,
+            'total_unpaid_attendance': total_unpaid,
             'total_allowance': total_allowance,
             'gross_pay': gross_pay,
             'total_attendance_deduction': total_attendance,
@@ -5140,6 +5442,8 @@ class PayrollSummarySerializer(serializers.Serializer):
 
     total_employees = serializers.IntegerField()
     total_gross_pay = serializers.DecimalField(max_digits=18, decimal_places=2)
+    # Gross less the unearned attendance deductions - see ``PayrollRecord.earned_gross``.
+    total_earned_gross = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_deductions = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_net_pay = serializers.DecimalField(max_digits=18, decimal_places=2)
     total_allowances = serializers.DecimalField(max_digits=18, decimal_places=2)
@@ -5719,7 +6023,7 @@ class PayrollSyncIssueSerializer(serializers.ModelSerializer):
             'id', 'payroll_run', 'payroll_run_name', 'payroll_run_status', 'employee_id',
             'employee_name', 'pay_period', 'source', 'source_label', 'object_id',
             'change_type', 'change_type_display', 'summary', 'changed_by_name',
-            'first_detected_at', 'last_detected_at',
+            'first_detected_at', 'last_detected_at', 'dismissal', 'dismissed_until',
         ]
 
     def get_employee_name(self, obj):

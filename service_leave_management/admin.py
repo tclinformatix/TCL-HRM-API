@@ -1,6 +1,69 @@
 from django.contrib import admin
+from django.forms.models import model_to_dict
+from audit.utils import log_system_action
 from .models import *
 # Register your models here.
+
+
+class CRUDLogAdminMixin:
+    """
+    Write a CRUDLog row for every change made through Django admin.
+
+    Admin saves bypass the API, so they left no audit trail - a leave request's dates
+    could be changed here and the record's history showed nothing.
+    """
+
+    def _snapshot(self, obj):
+        return model_to_dict(obj)
+
+    def _log(self, request, action, obj, changes, operation):
+        log_system_action(
+            action=action,
+            model_name=obj._meta.object_name,
+            record_id=obj.pk,
+            changes=changes,
+            operation=operation,
+            user=request.user,
+        )
+
+    def save_model(self, request, obj, form, change):
+        old_data = self._snapshot(type(obj).objects.get(pk=obj.pk)) if change else {}
+        super().save_model(request, obj, form, change)
+        new_data = self._snapshot(obj)
+        if change:
+            changes = {
+                key: {'old': old_data.get(key), 'new': value}
+                for key, value in new_data.items()
+                if old_data.get(key) != value
+            }
+            if changes:
+                self._log(request, 'UPDATE', obj, changes, 'Updated via Django admin')
+        else:
+            self._log(request, 'CREATE', obj, new_data, 'Created via Django admin')
+
+    def delete_model(self, request, obj):
+        data = self._snapshot(obj)
+        super().delete_model(request, obj)
+        self._log(request, 'DELETE', obj, data, 'Deleted via Django admin')
+
+    def delete_queryset(self, request, queryset):
+        deleted = list(queryset)
+        super().delete_queryset(request, queryset)
+        for obj in deleted:
+            self._log(request, 'DELETE', obj, self._snapshot(obj), 'Deleted via Django admin')
+
+    def _update_queryset_with_log(self, request, queryset, operation, **fields):
+        """``queryset.update`` skips ``save()``, so log each row's before/after here."""
+        rows = list(queryset)
+        queryset.update(**fields)
+        for obj in rows:
+            changes = {
+                key: {'old': getattr(obj, key), 'new': value}
+                for key, value in fields.items()
+                if getattr(obj, key) != value
+            }
+            if changes:
+                self._log(request, 'UPDATE', obj, changes, operation)
 
 @admin.register(CompanyLeavePolicy)
 class CompanyLeavePolicyAdmin(admin.ModelAdmin):
@@ -27,7 +90,7 @@ class CompanyLeaveSignatoryLayerAdmin(admin.ModelAdmin):
     get_signatories.short_description = 'Signatories' 
 
 @admin.register(LeaveRequest)
-class LeaveRequestAdmin(admin.ModelAdmin):
+class LeaveRequestAdmin(CRUDLogAdminMixin, admin.ModelAdmin):
     list_display = ('id','employee', 'leave_policy', 'leave_start_date', 'leave_end_date','replacement_employee','status','leave_days','created_by')
     search_fields = ('employee__employee_id', 'leave_policy__leave_type','replacement_employee__employee_id', 'status')
     list_filter = ('employee', 'leave_policy', 'status')
@@ -36,7 +99,7 @@ class LeaveRequestAdmin(admin.ModelAdmin):
     actions = ['approve_leave', 'reject_leave']
     
     def approve_leave(self, request, queryset):
-        queryset.update(status='Approved')
+        self._update_queryset_with_log(request, queryset, 'Approved via Django admin action', status='Approved')
         self.message_user(request, "Selected leave requests have been approved.")
 
 @admin.register(LeaveRequestDocuments)
@@ -50,7 +113,7 @@ class LeaveRequestDocumentsAdmin(admin.ModelAdmin):
     )
     
 @admin.register(LeaveRequestApproval)
-class LeaveRequestApprovalAdmin(admin.ModelAdmin):
+class LeaveRequestApprovalAdmin(CRUDLogAdminMixin, admin.ModelAdmin):
     list_display = ('id', 'leave_request', 'get_approver', 'signatory_layer', 'department_lead', 'status', 'updated_at')  
     search_fields = ('leave_request__employee__employee_id', 'signatory_employee__employee_id', 'department_lead__employee_id', 'status')  
     list_filter = ('status', 'signatory_layer', 'department_lead') 
@@ -68,7 +131,7 @@ class LeaveRequestApprovalAdmin(admin.ModelAdmin):
     get_approver.short_description = 'Approver' 
     
     def approve_leave(self, request, queryset):
-        queryset.update(status='Approved')
+        self._update_queryset_with_log(request, queryset, 'Approved via Django admin action', status='Approved')
         self.message_user(request, "Selected leave requests have been approved.")
 
 @admin.register(EmployeeLeaveBalance)

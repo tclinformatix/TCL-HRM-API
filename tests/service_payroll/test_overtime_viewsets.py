@@ -102,11 +102,8 @@ class OvertimeTypeViewSetTestCase(BaseOvertimeTestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['overtime_name'], 'Regular Overtime')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'OvertimeType')
-        self.assertEqual(log.user, self.user)
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_overtime_types_with_filters(self):
         """Test fetching overtime types with filters"""
@@ -148,10 +145,8 @@ class OvertimeTypeViewSetTestCase(BaseOvertimeTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['overtime_name'], 'Regular Overtime')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(self.overtime_type.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_non_existent_overtime_type(self):
         """Test fetching non-existent overtime type"""
@@ -363,10 +358,8 @@ class OvertimeRecordViewSetTestCase(BaseOvertimeTestCase):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['employee_id_display'], 'TC001')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'OvertimeRecord')
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_overtime_records_with_filters(self):
         """Test fetching overtime records with various filters"""
@@ -400,10 +393,8 @@ class OvertimeRecordViewSetTestCase(BaseOvertimeTestCase):
         self.assertEqual(response.data['hours_worked'], '3.00')
         self.assertEqual(response.data['status'], 'PENDING')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(self.overtime_record.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_create_overtime_record(self):
         """Test creating a new overtime record"""

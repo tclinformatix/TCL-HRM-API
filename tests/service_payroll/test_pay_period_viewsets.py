@@ -114,12 +114,8 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
             self.assertIn('period_name', period)
             self.assertIn('days_count', period)
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'PayPeriod')
-        self.assertEqual(log.record_id, 'all')
-        self.assertEqual(log.user, self.user)
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_single_pay_period(self):
         """Test fetching a single pay period by ID"""
@@ -133,10 +129,8 @@ class PayPeriodViewSetCRUDTestCase(BasePayPeriodTestCase):
         self.assertEqual(response.data['period_name'], 'January 2025')
         self.assertEqual(response.data['status'], 'OPEN')
         
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.record_id, str(self.pay_period1.id))
+        # Reads are not audited
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
     
     def test_fetch_non_existent_pay_period(self):
         """Test fetching non-existent pay period"""
@@ -387,12 +381,10 @@ class PayPeriodAdvancedQueryTestCase(BasePayPeriodTestCase):
         results = response.data['results']
         self.assertEqual([row['period_name'] for row in results], ['February 2025'])
 
-    def test_fetch_logs_the_read(self):
+    def test_fetch_does_not_log_the_read(self):
         self.client.get(f'{self.BASE}?company_id={self.company1.id}')
 
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'READ')
-        self.assertEqual(log.model_name, 'PayPeriod')
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_the_dashboard_is_the_detail_view_for_a_period(self):
         """The period detail page replaced the read-only modal; it is one call."""
@@ -741,14 +733,11 @@ class PayPeriodAuditLogTestCase(BasePayPeriodTestCase):
         self.assertEqual(create_log.model_name, 'PayPeriod')
         self.assertEqual(create_log.user, self.user)
         
-        # READ. `fetch/`, not the deprecated `fetch-all/` — the latter is the one read
-        # endpoint that does not write an audit entry.
+        # READ is not audited
         url = f'/api/service_payroll/pay-periods/fetch/?company_id={self.company1.id}'
         self.client.get(url)
         
-        read_log = CRUDLog.objects.filter(action='READ').last()
-        self.assertIsNotNone(read_log)
-        self.assertEqual(read_log.record_id, 'all')
+        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
         
         # UPDATE
         new_period = PayPeriod.objects.get(period_name='Audit Test Period')
@@ -779,18 +768,32 @@ class PayPeriodAuditLogTestCase(BasePayPeriodTestCase):
     
     def test_audit_log_ip_address_capture(self):
         """Test that IP address is captured in audit logs"""
-        url = f'/api/service_payroll/pay-periods/fetch/?company_id={self.company1.id}'
-        self.client.get(url, REMOTE_ADDR='192.168.1.100')
+        # A write, since reads are not audited
+        url = f'/api/service_payroll/pay-periods/{self.pay_period1.id}/update/'
+        self.client.put(url, {
+            'company': self.company1.id,
+            'period_name': 'Header Capture Test',
+            'start_date': '2025-01-01',
+            'end_date': '2025-01-31',
+            'payment_date': '2025-02-15',
+        }, format='json', REMOTE_ADDR='192.168.1.100')
         
-        log = CRUDLog.objects.last()
+        log = CRUDLog.objects.filter(action='UPDATE').last()
         self.assertEqual(log.ip_address, '192.168.1.100')
     
     def test_audit_log_user_agent_capture(self):
         """Test that user agent is captured in audit logs"""
-        url = f'/api/service_payroll/pay-periods/fetch/?company_id={self.company1.id}'
-        self.client.get(url, HTTP_USER_AGENT='TestUserAgent/1.0')
+        # A write, since reads are not audited
+        url = f'/api/service_payroll/pay-periods/{self.pay_period1.id}/update/'
+        self.client.put(url, {
+            'company': self.company1.id,
+            'period_name': 'Header Capture Test',
+            'start_date': '2025-01-01',
+            'end_date': '2025-01-31',
+            'payment_date': '2025-02-15',
+        }, format='json', HTTP_USER_AGENT='TestUserAgent/1.0')
         
-        log = CRUDLog.objects.last()
+        log = CRUDLog.objects.filter(action='UPDATE').last()
         self.assertEqual(log.user_agent, 'TestUserAgent/1.0')
     
     def test_audit_log_change_tracking_detail(self):

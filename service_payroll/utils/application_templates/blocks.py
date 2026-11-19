@@ -27,7 +27,7 @@ BLOCK_SCHEMA = {
         'ref_format': (str, '{{module_short}}/{{record_id}}/{{year}}'),
         'show_date': (bool, True),
     },
-    'recipient': {'text': (str, 'The Management')},
+    'recipient': {'text': (str, 'The Managing Director')},
     'subject': {'text': (str, 'Application for {{module_name}}')},
     'salutation': {'text': (str, 'Dear Sir/Madam,')},
     # Free prose with placeholders. The bulk of the letter.
@@ -87,38 +87,67 @@ REQUEST_DETAIL_FIELDS = {
     'LOAN': [
         ('loan_type', 'Loan Type'),
         ('purpose', 'Purpose'),
-        ('loan_amount', 'Loan Amount'),
+        ('loan_amount', 'Loan Requested Amount'),
         ('interest_rate', 'Interest Rate'),
         ('total_installments', 'Number of Installments'),
         ('installment_amount', 'Monthly Installment'),
-        ('loan_date', 'Loan Date'),
-        ('repayment_start_date', 'Repayment Starts'),
+        ('loan_date', 'Request Date'),
+        ('monthly_gross', 'Monthly Salary'),
+        ('repayment_start_date', 'Recovery From'),
         ('status', 'Status'),
+        ('bank_account', 'Bank A/C & Bank'),
     ],
     'SALARY_ADVANCE': [
         ('purpose', 'Purpose'),
-        ('advance_amount', 'Advance Amount'),
+        ('advance_amount', 'Advance Requested Amount'),
         ('recovery_installments', 'Number of Installments'),
         ('installment_amount', 'Monthly Recovery'),
-        ('advance_date', 'Advance Date'),
-        ('recovery_start_period', 'Recovery Starts'),
+        ('advance_date', 'Request Date'),
+        ('recovery_start_period', 'Recovery Period'),
         ('status', 'Status'),
+        ('monthly_gross', 'Monthly Salary'),
+        ('bank_account', 'Bank A/C & Bank'),
     ],
     'PAYROLL_PAYMENT_COLLECTION': [
         ('payroll_run', 'Payroll Run'),
         ('pay_period', 'Pay Period'),
         ('amount', 'Net Wage to Collect'),
-        ('bank_account', 'Bank A/C'),
+        ('bank_account', 'Bank A/C & Bank'),
         ('reason', 'Reason'),
         ('remarks', 'Remarks'),
         ('status', 'Status'),
     ],
 }
 
+#: The PDF arranges loan fields into five left-side rows and three right-side
+#: rows. The right-side entries are the emphasized figures.
+LOAN_REQUEST_DETAIL_LAYOUT = [
+    'loan_date', 'repayment_start_date',
+    'monthly_gross', 'loan_amount',
+    'total_installments', 'installment_amount',
+    'bank_account', None,
+    'interest_rate', None,
+]
+
+#: The request_details fields a new template starts with, where that is not
+#: simply every allowed field.
+DEFAULT_REQUEST_DETAIL_FIELDS = {
+    'LOAN': [key for key in LOAN_REQUEST_DETAIL_LAYOUT if key],
+    'SALARY_ADVANCE': ['advance_date', 'recovery_start_period',
+                       'monthly_gross', 'advance_amount',
+                       'bank_account'],
+}
+
+#: request_details fields printed in bold, label and figure both.
+EMPHASISED_REQUEST_DETAIL_FIELDS = {
+    'LOAN': {'repayment_start_date', 'loan_amount', 'installment_amount'},
+    'SALARY_ADVANCE': {'recovery_start_period', 'advance_amount'},
+}
+
 #: Fields a `salary_context` block may show. Shared by both modules.
 SALARY_CONTEXT_FIELDS = [
     ('monthly_gross', 'Monthly Salary'),
-    ('bank_account', 'Bank A/C'),
+    ('bank_account', 'Bank A/C & Bank'),
     ('existing_deduction', 'Existing Loan/Advance Deduction'),
     ('this_installment', 'This Request\'s Installment'),
     ('total_deduction', 'Total Monthly Deduction'),
@@ -145,7 +174,7 @@ def _payroll_collection_default_blocks(module_name):
         {'type': 'letterhead', 'show_logo': True, 'show_address': True, 'align': 'center'},
         {'type': 'ref_date', 'ref_format': '{{module_short}}/{{record_id}}/{{year}}',
          'show_date': True},
-        {'type': 'recipient', 'text': 'The Management\n{{company_name}}'},
+        {'type': 'recipient', 'text': 'The Managing Director\n{{company_name}}'},
         {'type': 'subject', 'text': f'Application for {module_name}'},
         {'type': 'salutation', 'text': 'Dear Sir/Madam,'},
         {'type': 'body', 'text': body_text},
@@ -166,35 +195,38 @@ def default_blocks(module):
     module_name = MODULE_LABELS[module]
     if module == 'PAYROLL_PAYMENT_COLLECTION':
         return _payroll_collection_default_blocks(module_name)
-    history_type = MODULE_HISTORY_BLOCK[module]
     body_text = (
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
-        '{{department}} department, respectfully request a {{module_name_lower}} of '
-        '{{amount}} for the month of **{{recovery_month}} {{recovery_year}}**.\n\n'
-        'Reason: {{reason}}\n\n'
+        '{{department}} department, respectfully request a loan of {{amount}} for '
+        'the month of {{recovery_month}} {{recovery_year}}.\n\n'
+        '**Reason:** {{reason}}\n\n'
         'I agree to the recovery of {{installment_amount}} per pay period over '
         '{{installments}} installments, deducted from my salary.'
         if module == 'LOAN' else
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
-        '{{department}} department, respectfully request a salary advance of taka '
-        '{{amount}} for the month of **{{advance_month}} {{advance_year}}**.\n\n'
-        'Reason: {{reason}}\n\n'
+        '{{department}} department ({{working_location}}), '
+        'respectfully request a ==salary advance of taka '
+        '**{{amount}}** for the month of **{{advance_month}} {{advance_year}}**==.\n\n'
+        '**Reason:** =={{reason}}==\n\n'
         'I agree to the recovery of {{installment_amount}} per pay period over '
-        '{{installments}} installments, deducted from my salary.'
+        '{{recovery_start}}, deducted from my salary.'
     )
+    request_fields = DEFAULT_REQUEST_DETAIL_FIELDS.get(
+        module, [key for key, _ in REQUEST_DETAIL_FIELDS[module]])
     return [
         {'type': 'letterhead', 'show_logo': True, 'show_address': True, 'align': 'center'},
         {'type': 'ref_date', 'ref_format': '{{module_short}}/{{record_id}}/{{year}}',
          'show_date': True},
-        {'type': 'recipient', 'text': 'The Management\n{{company_name}}'},
-        {'type': 'subject', 'text': f'Application for {module_name}'},
+        {'type': 'recipient', 'text': 'The Managing Director\n{{company_name}}'},
+        {'type': 'subject', 'text': (
+            'Application for Salary Advance for {{advance_month}} - {{advance_year}}'
+            if module == 'SALARY_ADVANCE' else f'Application for {module_name}')},
         {'type': 'salutation', 'text': 'Dear Sir/Madam,'},
         {'type': 'body', 'text': body_text},
-        {'type': 'request_details',
-         'fields': [key for key, _ in REQUEST_DETAIL_FIELDS[module]]},
-        {'type': 'salary_context',
-         'fields': [key for key, _ in SALARY_CONTEXT_FIELDS]},
-        {'type': history_type, 'show_status': True, 'include_closed': True, 'limit': 10},
+        # The salary_context and history blocks are left out: the monthly
+        # salary and bank account the letter needs ride in the request grid,
+        # and the rest made the letter longer than the request warranted.
+        {'type': 'request_details', 'fields': request_fields},
         {'type': 'declaration', 'text': (
             'I declare that the information given above is true and complete, and I '
             'authorise the company to recover the amount from my salary as scheduled.')},

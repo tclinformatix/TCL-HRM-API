@@ -114,6 +114,32 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             logger.error(f"Error submitting mess fooding header with pk {pk}: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         
+    @require_permission([permission_name],['submit'])
+    @action(detail=False, methods=["POST"], url_path="bulk-submit", permission_classes=[IsAuthenticated])
+    def bulk_submit_mess_fooding_headers(self, request):
+        """JSON body: company_id, ids (header pks). Reports per header; never all-or-nothing."""
+        try:
+            data = self._util(request).bulk_submit_mess_fooding_headers()
+            return Response(data, status=status.HTTP_200_OK)
+        except VALIDATION_ERRORS as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error bulk submitting mess fooding headers: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission([permission_name],['finalize'])
+    @action(detail=False, methods=["POST"], url_path="bulk-finalize", permission_classes=[IsAuthenticated])
+    def bulk_finalize_mess_fooding_headers(self, request):
+        """JSON body: company_id, ids (header pks). Reports per header; never all-or-nothing."""
+        try:
+            data = self._util(request).bulk_finalize_mess_fooding_headers()
+            return Response(data, status=status.HTTP_200_OK)
+        except VALIDATION_ERRORS as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error(f"Error bulk finalizing mess fooding headers: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
     @require_permission([permission_name],['finalize'])
     @action(detail=True, methods=["POST"], url_path="finalize", permission_classes=[IsAuthenticated])
     def finalize_mess_fooding_header(self, request, pk=None):

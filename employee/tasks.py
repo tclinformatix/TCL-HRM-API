@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from celery import shared_task
 from .models import EmployeeBasicInformation, EmployeeResignation, CompanyTermination, EmployeeWorkingLocationTransferRequest
 from django_celery_beat.models import PeriodicTask
@@ -5,6 +7,18 @@ import logging
 from notification.utils.service import notification_service
 
 logger = logging.getLogger(__name__)
+
+
+def _exit_date_after(last_working_day):
+    """The exit date to store for an exit whose last working day is ``last_working_day``.
+
+    An exit date is the first day gone, so it is the day after. A missing last working
+    day falls back to today, the same day the signatory handler schedules the task for.
+    """
+    from django.utils import timezone
+
+    return (last_working_day or timezone.localdate()) + timedelta(days=1)
+
 
 @shared_task
 def apply_employee_working_location_transfer(transfer_request_id):
@@ -97,7 +111,7 @@ def apply_employee_resignation(resignation_id):
         old_status_date = getattr(employee, old_date_field, None) if old_date_field else None
 
         employee.employee_status = 'Resigned'
-        employee.employee_resigned_date = resignation.last_working_day
+        employee.employee_resigned_date = _exit_date_after(resignation.last_working_day)
         employee.save(update_fields=['employee_status', 'employee_resigned_date'])
 
         if old_status != employee.employee_status:
@@ -146,7 +160,7 @@ def apply_employee_termination(termination_id):
         old_status_date = getattr(employee, old_date_field, None) if old_date_field else None
 
         employee.employee_status = 'Terminated'
-        employee.employee_termination_date= termination.last_working_day
+        employee.employee_termination_date = _exit_date_after(termination.last_working_day)
         employee.save(update_fields=['employee_status', 'employee_termination_date'])
 
         if old_status != employee.employee_status:
