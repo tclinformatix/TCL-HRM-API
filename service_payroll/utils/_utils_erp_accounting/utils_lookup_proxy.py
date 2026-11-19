@@ -115,6 +115,14 @@ class ERPLookupProxyBase:
             lambda cid: ERPAccountingClient().cheque_books(cid, bank_account_id),
         )
 
+    def _cheque_leaves(self, request):
+        """The free pages of one cheque book, so the disburser can choose the page."""
+        cheque_book_id = request.query_params.get('cheque_book_id')
+        return self._proxy(
+            request,
+            lambda cid: ERPAccountingClient().cheque_leaves(cid, cheque_book_id),
+        )
+
     def _cost_centers(self, request):
         """Cost centers and their projects, optionally for one working location."""
         location_reference_id = request.query_params.get('location_reference_id')
@@ -192,6 +200,11 @@ class PayrollERPLookupMixin(ERPLookupProxyBase):
     @action(detail=False, methods=['get'], url_path='erp-cheque-books')
     def erp_cheque_books(self, request):
         return self._cheque_books(request)
+
+    @require_permission(PAYROLL_PAYING_FEATURES, ['mark-as-pay'])
+    @action(detail=False, methods=['get'], url_path='erp-cheque-leaves')
+    def erp_cheque_leaves(self, request):
+        return self._cheque_leaves(request)
 
     @require_permission(PAYROLL_PAYING_FEATURES, ['mark-as-pay'])
     @action(detail=False, methods=['get'], url_path='erp-cost-centers')

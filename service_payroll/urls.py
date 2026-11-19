@@ -455,6 +455,7 @@ payroll_run_routes = [
     # can now be paid in cash or by cheque, and neither is choosable without these.
     path('erp-cash-accounts/', PayrollRunViewSet.as_view({'get': 'erp_cash_accounts'}), name='payroll-run-erp-cash-accounts'),
     path('erp-cheque-books/', PayrollRunViewSet.as_view({'get': 'erp_cheque_books'}), name='payroll-run-erp-cheque-books'),
+    path('erp-cheque-leaves/', PayrollRunViewSet.as_view({'get': 'erp_cheque_leaves'}), name='payroll-run-erp-cheque-leaves'),
     path('erp-cost-centers/', PayrollRunViewSet.as_view({'get': 'erp_cost_centers'}), name='payroll-run-erp-cost-centers'),
 
 

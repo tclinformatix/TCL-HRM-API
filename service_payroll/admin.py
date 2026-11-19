@@ -753,8 +753,34 @@ class PayrollRecordLocationChangeInline(admin.TabularInline):
         return False
 
 
+class PayrollRecordAdminForm(forms.ModelForm):
+    """Exposes ``payroll_location`` for direct editing.
+
+    The model field is ``editable=False`` (so DRF and recalculation treat it as a snapshot),
+    and Django refuses non-editable fields in a ModelForm by name, so it is edited through
+    this differently-named form field and written back in ``PayrollRecordAdmin.save_model``.
+    """
+    payroll_location_edit = forms.ModelChoiceField(
+        queryset=CompanyLocation.objects.none(), required=False, label='Payroll location')
+
+    class Meta:
+        model = PayrollRecord
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields['payroll_location_edit']
+        run = getattr(self.instance, 'payroll_run', None) if self.instance.payroll_run_id else None
+        qs = CompanyLocation.objects.all()
+        if run is not None:
+            qs = qs.filter(company_id=run.company_id)
+        field.queryset = qs.order_by('name')
+        field.initial = self.instance.payroll_location_id
+
+
 @admin.register(PayrollRecord)
 class PayrollRecordAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin.ModelAdmin):
+    form = PayrollRecordAdminForm
     list_display = [
         'employee', 'payroll_run', 'payroll_location', 'base_salary', 'allowances','overtime','bonuses','remaining_amount_after_company_tax_policy',
         'net_salary', 'is_paid', 'payment_date','regular_deductions','tax_deductions','loan_deductions',
@@ -768,7 +794,7 @@ class PayrollRecordAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin
         'employee__employee_id', 'employee__employee_first_name', 'employee__employee_last_name',
         'payroll_run__run_name'
     ]
-    readonly_fields = ['payroll_location', 'gross_salary', 'net_salary','total_deductions','total_allowances', 'created_at', 'updated_at']
+    readonly_fields = ['gross_salary', 'net_salary','total_deductions','total_allowances', 'created_at', 'updated_at']
 
     #: Once the run is locked (see LOCKED_RUN_STATUSES) only these stay editable: they are
     #: how an admin repairs a disbursement, and nothing in the calculation reads them. Every
@@ -865,6 +891,8 @@ class PayrollRecordAdmin(PayrollCalculationAdminMixin, AuditLogAdminMixin, admin
         would throw it away. Creation is the case that produced an empty record.
         """
         is_new = obj.pk is None
+        if 'payroll_location_edit' in form.cleaned_data:
+            obj.payroll_location = form.cleaned_data['payroll_location_edit']
         super().save_model(request, obj, form, change)
 
         if is_new:
