@@ -655,6 +655,11 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
                     raise ValidationError({'amount': f'At most {outstanding:,.2f} can be paid for this '
                                                      'period.'})
                 excess = requested - outstanding
+            elif (requested == outstanding and instance.over_cap_acknowledged
+                    and S.money(instance.amount) > outstanding):
+                # The disbursement screen sends only the salary part (it never offers more than
+                # is owed); paying it in full carries the confirmed rest of the record with it.
+                excess = S.money(instance.amount) - outstanding
             amount = min(requested, outstanding)
             run = PayrollRun.objects.select_related('company', 'pay_period').get(pk=state['payroll']['run']['id'])
             employee_id = instance.employee.employee_id

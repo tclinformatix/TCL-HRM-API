@@ -3763,6 +3763,9 @@ def advance_display_balance(advance):
     The model's ``remaining_balance`` differs for a part-paid advance — it holds only what
     payroll may recover so far — so it is not shown as is.
     """
+    if advance.status == 'CONVERTED':
+        # Paid as part of an approved salary instead: there is nothing to recover.
+        return '0.00'
     return f'{advance.advance_amount - advance.total_recovered:.2f}'
 
 
