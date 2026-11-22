@@ -54,6 +54,64 @@ def payroll_statement_payment_details(employee):
     return 'BANK', bank_name, account_number
 
 
+CASH_DETAILS = ('CASH', 'Cash', '-')
+
+
+def record_payment_details(record):
+    """``(type, bank name, account number)`` a record's salary is reported under.
+
+    Once the run is approved this is the snapshot taken at approval
+    (:func:`snapshot_payment_details`), so an approved statement keeps saying what the
+    Managing Director signed even after the employee's bank details change - a new joiner
+    paid in cash in July who gets an account in August stays a July cash payment. Before
+    approval, and for a record approved before the snapshot existed and never backfilled,
+    it is the employee's current bank information.
+    """
+    if record.approved_payment_type == 'CASH':
+        return CASH_DETAILS
+    if record.approved_payment_type == 'BANK':
+        return ('BANK', record.approved_bank_name,
+                record.approved_account_number or 'Not Available')
+    return payroll_statement_payment_details(record.employee)
+
+
+def snapshot_payment_details(payroll_run, *, overrides=None):
+    """Freeze every record's payment classification as the run is approved.
+
+    ``overrides`` maps a record pk to the ``(type, bank, account)`` to store instead of the
+    employee's current details - the backfill uses it for records it knows were paid in
+    cash. Returns the number of records written.
+    """
+    from service_payroll.models import PayrollRecord
+
+    overrides = overrides or {}
+    records = list(
+        PayrollRecord.objects
+        .filter(payroll_run=payroll_run)
+        .select_related('employee', 'employee__employeebankinformation')
+    )
+    for record in records:
+        kind, bank_name, account = overrides.get(record.pk) or \
+            payroll_statement_payment_details(record.employee)
+        record.approved_payment_type = kind
+        record.approved_bank_name = '' if kind == 'CASH' else (bank_name or '')[:255]
+        record.approved_account_number = '' if kind == 'CASH' else (account or '')[:100]
+    PayrollRecord.objects.bulk_update(
+        records,
+        ['approved_payment_type', 'approved_bank_name', 'approved_account_number'],
+        batch_size=500,
+    )
+    return len(records)
+
+
+def clear_payment_snapshot(payroll_run):
+    """Undo :func:`snapshot_payment_details` - the run is no longer approved."""
+    from service_payroll.models import PayrollRecord
+
+    return PayrollRecord.objects.filter(payroll_run=payroll_run).update(
+        approved_payment_type='', approved_bank_name='', approved_account_number='')
+
+
 def shorten_location_name(name, max_length=10):
     """Best-effort short code for a location that has no ``short_name``."""
     from service_payroll.utils.utils_payroll.utils_payroll import PayrollRunExportUtils
@@ -193,7 +251,7 @@ def build_run_summary(payroll_run):
 
         sheet = sheet_layout.sheet_values(record, list(record.line_items.all()), classifier)
         sheet_summary.add(location_name, sheet)
-        payment_method, bank_name, _account = payroll_statement_payment_details(record.employee)
+        payment_method, bank_name, _account = record_payment_details(record)
         payments.add(location_name, Decimal(str(sheet['net_payable'] or 0)),
                      payment_key(payment_method, bank_name), record.is_paid)
 

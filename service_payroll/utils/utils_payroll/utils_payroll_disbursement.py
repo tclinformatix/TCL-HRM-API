@@ -314,6 +314,12 @@ class PayrollDisbursementUtils:
         reversed_count = PayrollRecordPayment.objects.filter(
             payroll_run=payroll_run, status=PayrollRecordPayment.STATUS_POSTED,
         ).update(status=PayrollRecordPayment.STATUS_REVERSED, reversed_at=timezone.now())
+        # Advances converted into those payments are advances again, before the emergency
+        # records see them (a converted advance's record follows its advance).
+        from service_payroll.utils.utils_salary_advance.utils_advance_conversion import (
+            restore_converted_advances,
+        )
+        restore_converted_advances(payroll_run)
         # Emergency records those payments resolved are open again.
         on_payments_reversed(payroll_run)
         return reversed_count

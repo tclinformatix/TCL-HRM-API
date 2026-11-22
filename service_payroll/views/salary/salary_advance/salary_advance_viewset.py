@@ -276,6 +276,32 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['salary-advance-management'],['disburse'])
+    @action(detail=True, methods=['post'], url_path='convert-to-salary-payment')
+    def convert_to_salary_payment(self, request, pk=None):
+        """
+        Pay what is left of an approved advance as part of the employee's approved salary.
+
+        For an advance whose pay period's payroll was approved before it was paid out: it can
+        no longer be disbursed (and recovered) as an advance. Body: ``payment_date``,
+        ``disbursement`` (the payroll disbursement instruction), ``send_emails``. See
+        utils_advance_conversion.
+        """
+        from service_payroll.utils.utils_salary_advance.utils_advance_conversion import convert
+        try:
+            result = convert(request, pk)
+            self.log_action(request=request, action='UPDATE', model_name='SalaryAdvance',
+                            record_id=str(pk), changes={'action': 'CONVERT_TO_SALARY_PAYMENT', **result})
+            return Response({'message': 'Advance paid as part of the salary.', **result},
+                            status=status.HTTP_200_OK)
+        except SalaryAdvance.DoesNotExist:
+            return Response({'error': 'Salary advance not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission(['salary-advance-management'],['disburse'])
     @action(detail=False, methods=['post'], url_path='disburse-batch')
     def disburse_batch(self, request):
         """

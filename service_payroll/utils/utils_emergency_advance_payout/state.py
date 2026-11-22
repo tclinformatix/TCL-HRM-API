@@ -31,6 +31,7 @@ ROUTE_ADVANCE = Record.ROUTE_ADVANCE
 PAY_FROM_PAYROLL = 'PAY_FROM_PAYROLL'
 START_ADVANCE = 'START_ADVANCE'
 SUBMIT_ADVANCE = 'SUBMIT_ADVANCE'
+CONVERT_ADVANCE = 'CONVERT_ADVANCE'
 AWAIT_APPROVAL = 'AWAIT_APPROVAL'
 DISBURSE_ADVANCE = 'DISBURSE_ADVANCE'
 BLOCKED = 'BLOCKED'
@@ -42,6 +43,7 @@ NEXT_ACTION_CHOICES = [
     (SUBMIT_ADVANCE, 'Submit advance'),
     (AWAIT_APPROVAL, 'Awaiting approval'),
     (DISBURSE_ADVANCE, 'Disburse advance'),
+    (CONVERT_ADVANCE, 'Convert advance to salary payment'),
     (BLOCKED, 'Blocked'),
     (NONE, 'Resolved'),
 ]
@@ -101,18 +103,34 @@ def _period(pay_period):
     }
 
 
+def _advance_summary(advance):
+    return {
+        'id': advance.pk, 'status': advance.status, 'status_display': advance.get_status_display(),
+        'advance_amount': money(advance.advance_amount),
+        'disbursed_amount': money(advance.disbursed_amount),
+    }
+
+
 def creation_state(employee, pay_period, exclude_record_id=None):
     """What the create modal may record for this employee and period, and how much.
 
-    ``route`` says which flow will resolve it; ``suggested_amount`` and ``max_amount`` are
-    what that flow can pay: the outstanding net salary for PAYROLL, the advance headroom
-    (basic-salary and projected-net-pay caps) for ADVANCE. ``blocked_reason`` set means
-    nothing can be recorded.
+    ``route`` says which flow will resolve it. ``cap`` (also ``max_amount``, its older name)
+    is what the system predicts that flow
+    can pay - the outstanding net salary for PAYROLL, the advance headroom (basic-salary and
+    projected-net-pay caps) for ADVANCE - and ``suggested_amount`` the amount to start from.
+    It is no longer a ceiling: an emergency may go above it (``over_cap`` on the amount,
+    acknowledged by the user), and payroll recovers the excess, carrying forward what does
+    not fit.
+
+    Nothing can be recorded (``blocked_reason``) only when the period has already been paid -
+    the salary disbursed in full, or an advance for it paid out - or another record is open
+    for it.
     """
-    from service_payroll.utils.utils_salary_advance.utils_advance_headroom import headroom_for
-    from service_payroll.utils.utils_salary_advance.utils_advance_recovery_period import (
-        is_valid_recovery_start,
+    from service_payroll.utils.utils_salary_advance.utils_advance_headroom import (
+        AdvanceHeadroom, headroom_for,
     )
+
+    from . import rules
 
     payroll, run, snapshot = payroll_snapshot(employee, pay_period)
     state = {
@@ -121,15 +139,21 @@ def creation_state(employee, pay_period, exclude_record_id=None):
         'route': None,
         'suggested_amount': None,
         'max_amount': None,
+        'cap': None,
         'amount_basis': None,
         'headroom_evaluation': None,
+        'recovery_period': None,
+        'excess_recovery_period': None,
+        'adopt_advance': None,
+        'suggested_from': None,
         'warnings': [],
         'blocked_reason': None,
         'existing_record_id': None,
     }
 
     def block(reason):
-        state.update(route=None, suggested_amount=None, max_amount=None, blocked_reason=reason)
+        state.update(route=None, suggested_amount=None, max_amount=None, cap=None,
+                     blocked_reason=reason)
         return state
 
     if snapshot['is_paid']:
@@ -142,13 +166,20 @@ def creation_state(employee, pay_period, exclude_record_id=None):
         state['existing_record_id'] = existing.pk
         return block(f'Emergency record #{existing.pk} is already open for {pay_period.period_name}. '
                      'Work from that one instead.')
+    paid_out = rules.disbursed_advance(employee, pay_period)
+    if paid_out:
+        return block(f'Salary advance #{paid_out.pk} for {pay_period.period_name} has already been '
+                     'disbursed. Raise the record against the next pay period instead.')
+    adopt = rules.adoptable_advance(employee, pay_period, exclude_record_id)
 
     if run and payroll and run.status == 'APPROVED':
         outstanding = money(payroll.outstanding)
         if outstanding <= ZERO:
             return block('Nothing is left to pay on this salary.')
-        state.update(route=ROUTE_PAYROLL, suggested_amount=outstanding, max_amount=outstanding,
-                     amount_basis=Record.AMOUNT_BASIS_PAYROLL_OUTSTANDING)
+        state.update(route=ROUTE_PAYROLL, suggested_amount=outstanding, cap=outstanding,
+                     max_amount=outstanding, amount_basis=Record.AMOUNT_BASIS_PAYROLL_OUTSTANDING)
+        excess_period = rules.recovery_period_from(pay_period, employee, after=True)
+        state['excess_recovery_period'] = _period(excess_period) if excess_period else None
         if snapshot['on_hold']:
             state['warnings'].append('This salary is on hold. It can be recorded, but it cannot be '
                                      'paid from payroll until HR releases the hold.')
@@ -157,25 +188,49 @@ def creation_state(employee, pay_period, exclude_record_id=None):
             state['warnings'].append(f'An early payout request (#{request["id"]}, '
                                      f'{request["status_display"].lower()}) is already open for this '
                                      'salary. Paying it there will resolve this record too.')
+        if adopt:
+            state['warnings'].append(
+                f'Salary advance #{adopt.pk} ({adopt.get_status_display().lower()}) is open for '
+                f'{pay_period.period_name}. Its payroll is approved, so the advance is converted to '
+                'a salary payment from its own page rather than paid separately.')
         return state
 
-    if pay_period.status in SETTLED_PERIOD_STATUSES:
-        return block(f'{pay_period.period_name} is {pay_period.status.lower()}.')
-    if not is_valid_recovery_start(pay_period, employee):
-        return block(f'Payroll for {pay_period.period_name} is not approved, so this would have to be '
-                     'a salary advance — and an advance cannot recover from this period for this '
-                     'employee any more. Choose a later period.')
+    recovery = rules.recovery_period_from(pay_period, employee)
+    if recovery is None:
+        return block(f'No pay period from {pay_period.period_name} on can recover an advance yet. '
+                     'Create the next pay period first.')
+    state['recovery_period'] = _period(recovery)
+    if recovery != pay_period:
+        state['warnings'].append(
+            f'{pay_period.period_name} can no longer take a deduction, so the advance is recovered '
+            f'from {recovery.period_name}.')
 
-    evaluation = headroom_for(employee, pay_period.pk)
+    if adopt:
+        evaluation = AdvanceHeadroom(employee, recovery, exclude_pk=adopt.pk).evaluate()
+        state['adopt_advance'] = _advance_summary(adopt)
+        # The screen explains the takeover beside the amount (adopt_advance, suggested_from).
+    else:
+        evaluation = headroom_for(employee, recovery.pk)
     state['headroom_evaluation'] = evaluation
-    headroom = evaluation.get('headroom')
+    headroom = evaluation.get('headroom') if evaluation else None
+    cap = money(headroom['max_requestable']) if headroom else None
     if headroom is None:
-        return block(evaluation.get('reason') or 'No salary advance can be raised against this period.')
-    cap = money(headroom['max_requestable'])
-    if cap <= ZERO:
-        return block("The employee has no advance headroom left for this period: their basic salary "
-                     "or projected net pay is already taken by other advances.")
-    state.update(route=ROUTE_ADVANCE, suggested_amount=cap, max_amount=cap,
+        state['warnings'].append(
+            ((evaluation or {}).get('reason') or 'The advance limit could not be worked out.')
+            + ' Any amount can still be recorded; check it against the salary.')
+    elif cap <= ZERO:
+        state['warnings'].append(
+            'The predicted limit for this period is already used by other advances. Anything '
+            'recorded is above it and is recovered from the next salary, carried forward if it '
+            'does not fit.')
+    # An advance the employee already applied for is what they asked for, so the record starts
+    # from it (the screen says so and offers the predicted maximum instead); otherwise it starts
+    # from the predicted maximum.
+    suggested = cap if cap and cap > ZERO else None
+    if adopt:
+        suggested = money(adopt.advance_amount)
+        state['suggested_from'] = 'ADVANCE'
+    state.update(route=ROUTE_ADVANCE, suggested_amount=suggested, cap=cap, max_amount=cap,
                  amount_basis=Record.AMOUNT_BASIS_ADVANCE_HEADROOM)
     if run and run.status in ('CALCULATED', 'FINALIZED'):
         state['warnings'].append(
@@ -183,6 +238,14 @@ def creation_state(employee, pay_period, exclude_record_id=None):
             f'({run.run_name}). If this is resolved by an advance, the run has to be recalculated '
             'for it to be recovered.')
     return state
+
+
+def over_cap(state, amount):
+    """How far ``amount`` is above the predicted maximum in ``state`` (zero if not)."""
+    cap = state.get('cap')
+    if cap is None or amount is None:
+        return ZERO
+    return max(money(amount) - money(cap), ZERO)
 
 
 # --- an existing record ----------------------------------------------------------------------
@@ -271,8 +334,20 @@ def resolution_state(record):
     def act(key, hint=None):
         action.update(key=key, label=dict(NEXT_ACTION_CHOICES)[key], hint=hint)
 
+    from .resolution import excess_pending
+
     if record.status == Record.STATUS_RESOLVED:
         route = record.resolution_route
+    elif excess_pending(record):
+        # Paid from payroll, and the part above the salary owed is still to go out as an
+        # advance recovered from the next period.
+        route = ROUTE_PAYROLL
+        advance = record.excess_advance
+        available_route = ROUTE_ADVANCE
+        act(DISBURSE_ADVANCE,
+            f'The salary is paid. Disburse salary advance #{advance.pk} '
+            f'({money(advance.advance_amount - advance.disbursed_amount):,.2f}) for the rest; it is '
+            f'recovered from {advance.recovery_start_period.period_name}.')
     elif advance is not None and advance.status in ADVANCE_IN_FLIGHT:
         route = ROUTE_ADVANCE
         available_route = ROUTE_ADVANCE
@@ -291,6 +366,14 @@ def resolution_state(record):
         else:
             act(DISBURSE_ADVANCE, f'Salary advance #{advance.pk} is approved. Disburse it to pay the '
                                   'employee and resolve this record.')
+        if advance.status in ('APPROVED', 'PARTIALLY_DISBURSED'):
+            from service_payroll.utils.utils_salary_advance.utils_advance_conversion import (
+                approved_run_reason,
+            )
+            if approved_run_reason(advance):
+                act(CONVERT_ADVANCE, f'The {record.pay_period.period_name} payroll is approved, so '
+                                     f'salary advance #{advance.pk} is paid as part of that salary: '
+                                     'convert it from the advance\'s page.')
         if paid_reason:
             act(BLOCKED)
             blocked_reason = paid_reason
@@ -311,30 +394,38 @@ def resolution_state(record):
         else:
             act(PAY_FROM_PAYROLL, f'{run.run_name} is approved. Pay the employee from it now '
                                   'through payroll disbursement.')
+            excess = money(record.amount) - money(snapshot['outstanding'] or ZERO)
+            if snapshot['outstanding'] is not None and excess > ZERO:
+                from .rules import recovery_period_from
+                later = recovery_period_from(record.pay_period, record.employee, after=True)
+                action['hint'] += (f' The {excess:,.2f} above the salary goes out in the same '
+                                   'payment as a salary advance'
+                                   + (f' recovered from {later.period_name}.' if later else '.'))
     else:
         route = ROUTE_ADVANCE
-        from service_payroll.utils.utils_salary_advance.utils_advance_recovery_period import (
-            is_valid_recovery_start,
-        )
-        if record.pay_period.status in SETTLED_PERIOD_STATUSES or not is_valid_recovery_start(
-                record.pay_period, record.employee):
+        from .rules import recovery_period_from
+        recovery = recovery_period_from(record.pay_period, record.employee)
+        if recovery is None:
             act(BLOCKED)
-            blocked_reason = (f'Payroll for {record.pay_period.period_name} is not approved yet and an '
-                              'advance can no longer recover from it. Wait for payroll to be approved '
-                              'and pay it from there, or delete this record.')
+            blocked_reason = (f'No pay period from {record.pay_period.period_name} on can recover an '
+                              'advance yet. Create the next pay period, or wait for payroll to be '
+                              'approved and pay it from there.')
         else:
             available_route = ROUTE_ADVANCE
             dead = advance is not None and advance.status in ADVANCE_DEAD
             act(START_ADVANCE,
                 (f'Salary advance #{advance.pk} was {advance.get_status_display().lower()}. '
                  if dead else '')
-                + f'Payroll for {record.pay_period.period_name} is not approved, so the money has to '
-                  'go out as a salary advance: raise it, get it approved, then disburse it.')
+                + f'Payroll for {record.pay_period.period_name} is not approved, so the money goes '
+                  'out as a salary advance: raise it (approved straight away for an emergency), '
+                  'then disburse it'
+                + (f'. It is recovered from {recovery.period_name}.' if recovery != record.pay_period
+                   else '.'))
             if run and run.status in ('CALCULATED', 'FINALIZED'):
                 action['hint'] += (f' {run.run_name} is {run.get_status_display().lower()}; '
                                    'recalculate it once the advance is disbursed.')
             from service_payroll.utils.utils_salary_advance.utils_advance_headroom import headroom_for
-            headroom_evaluation = headroom_for(record.employee, record.pay_period_id)
+            headroom_evaluation = headroom_for(record.employee, recovery.pk)
 
     return {
         'status': record.status,

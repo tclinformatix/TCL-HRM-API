@@ -21,7 +21,7 @@ from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from django.db.models import Q
 
 from ...models import (
-    AdvanceRecovery, BankAdvice, EmployeeLoan, LoanRepayment,
+    AdvanceRecovery, BankAdvice, EmergencyAdvancePayout, EmployeeLoan, LoanRepayment,
     LoanSignatoryApprovalLayer, LoanType, PayPeriod, PayrollRecord, PayrollRun,
     SalaryAdvance,
 )
@@ -44,6 +44,7 @@ COMPANY_LOOKUPS = {
     # Requests
     EmployeeLoan: EMPLOYEE,
     SalaryAdvance: EMPLOYEE,
+    EmergencyAdvancePayout: EMPLOYEE,
     # Recovery ledgers
     LoanRepayment: via('loan', EMPLOYEE),
     AdvanceRecovery: via('advance', EMPLOYEE),

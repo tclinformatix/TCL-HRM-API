@@ -342,7 +342,9 @@ def _build_cheque(raw_cheque):
         'cheque_date': str(raw_cheque.get('cheque_date') or '').strip(),
         'payee_name': str(raw_cheque.get('payee_name') or '').strip(),
         'is_post_dated': bool(raw_cheque.get('is_post_dated')),
-        'erp_cost_center_id': _clean_id(raw_cheque.get('erp_cost_center_id')),
+        # No cost centre: one cheque can pay several locations, so ERP books each employee's
+        # own cost centre and splits a consolidated cheque over them. A caller that still
+        # sends ``erp_cost_center_id`` is accepted and the value dropped.
     }
 
     # Which cheque page(s) to write on — chosen in the disburse window. Absent means the

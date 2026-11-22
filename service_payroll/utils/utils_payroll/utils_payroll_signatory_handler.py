@@ -1,5 +1,6 @@
 import logging
 from service_payroll.utils.utils_payroll.utils_payroll_attendance_lock import lock_attendance_for_run
+from service_payroll.utils.utils_payroll import run_summary
 from django.db import transaction
 from django.utils import timezone
 from notification.utils.service import notification_service
@@ -124,6 +125,10 @@ class PayrollSignatoryHandler(SignatoryTaskHandler):
             payroll.approved_at = timezone.now()
             payroll.approved_by = self.actor_employee(payload)
             payroll.save(update_fields=['status', 'approved_at', 'approved_by'])
+
+            # The statement the approvers signed: freeze each record's bank/cash split so the
+            # run's Summary keeps reading the same after an employee's bank details change.
+            run_summary.snapshot_payment_details(payroll)
 
             payroll_util = PayrollApprovalUtil()
             payroll_util._process_financial_updates(payroll)

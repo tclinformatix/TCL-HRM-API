@@ -50,6 +50,14 @@ __all__ = ['EmergencyAdvancePayoutUtils', 'employee_record_for_period', 'employe
 ZERO = Decimal('0.00')
 
 
+class BulkRowsError(ValidationError):
+    """A bulk create refused, with the failing rows as they were (index, ids, message)."""
+
+    def __init__(self, message, rows):
+        super().__init__(message)
+        self.rows = rows
+
+
 def employee_context(employee):
     """The side panels of the create modal: last salary paid, last advance, open records."""
     record = (
@@ -129,11 +137,14 @@ _ADVANCE_LIVE = Q(salary_advance__status__in=ADVANCE_IN_FLIGHT)
 
 NEXT_ACTION_Q = {
     S.PAY_FROM_PAYROLL: Q(status=Record.STATUS_UNRESOLVED) & _PAYABLE,
-    S.START_ADVANCE: Q(status=Record.STATUS_UNRESOLVED) & ~_PAYABLE,
+    # ~_PAYABLE alone is NULL in SQL when the period has no payroll yet, which hid exactly the
+    # records that need an advance most.
+    S.START_ADVANCE: Q(status=Record.STATUS_UNRESOLVED) & (~_PAYABLE | Q(live_payroll_status__isnull=True)),
     S.SUBMIT_ADVANCE: Q(status=Record.STATUS_IN_PROGRESS, salary_advance__status='DRAFT'),
     S.AWAIT_APPROVAL: Q(status=Record.STATUS_IN_PROGRESS, salary_advance__status='PENDING'),
-    S.DISBURSE_ADVANCE: Q(status=Record.STATUS_IN_PROGRESS,
-                          salary_advance__status__in=('APPROVED', 'PARTIALLY_DISBURSED')),
+    S.DISBURSE_ADVANCE: Q(status=Record.STATUS_IN_PROGRESS) & (
+        Q(salary_advance__status__in=('APPROVED', 'PARTIALLY_DISBURSED'))
+        | Q(excess_advance__status__in=('APPROVED', 'PARTIALLY_DISBURSED'))),
     S.NONE: Q(status=Record.STATUS_RESOLVED),
 }
 
@@ -143,6 +154,9 @@ def quick_next_action(record):
     early payout requests, periods an advance can no longer recover from)."""
     if record.status == Record.STATUS_RESOLVED:
         return S.NONE
+    excess = record.excess_advance
+    if excess is not None and excess.status in ADVANCE_IN_FLIGHT:
+        return S.DISBURSE_ADVANCE
     advance = record.salary_advance
     if advance is not None and advance.status in ADVANCE_IN_FLIGHT:
         return {'DRAFT': S.SUBMIT_ADVANCE, 'PENDING': S.AWAIT_APPROVAL}.get(advance.status, S.DISBURSE_ADVANCE)
@@ -356,41 +370,195 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
             raise ValidationError({'amount': f'At most {maximum:,.2f} can be paid for this period.'})
         return amount
 
-    @transaction.atomic
-    def create(self):
-        data = self.request.data
-        company_id = self._require_company_id(data)
-        employee = self._employee(data.get('employee'), company_id)
-        period = self._pay_period(data.get('pay_period'), company_id)
+    @staticmethod
+    def _acknowledged(value):
+        return value in (True, 'true', 'True', '1', 1, 'on')
+
+    def _create_one(self, employee, period, *, amount_raw, reason, remarks, acknowledged, actor):
+        """Record one emergency for ``employee`` in ``period``. Caller holds the transaction.
+
+        Refused only when the period is already paid (see ``state.creation_state``). An amount
+        above the predicted maximum needs ``acknowledged``. An advance already open for the
+        period is taken over: linked, approved on the spot, and set to the recorded amount.
+        """
+        from . import rules
+
         # One open record per employee and period: lock the employee row so two creates
         # for the same person queue rather than both passing the check.
         EmployeeBasicInformation.objects.select_for_update().filter(pk=employee.pk).first()
         state = S.creation_state(employee, period)
         if state['blocked_reason']:
             raise ValidationError(state['blocked_reason'])
-        reason = (data.get('reason') or '').strip()
+        reason = (reason or '').strip()
         if not reason:
             raise ValidationError({'reason': 'Say why the employee needs the money now.'})
-        amount = self._clean_amount(data.get('amount', state['suggested_amount']), state['max_amount'])
-        actor = self._actor()
+        amount = self._clean_amount(
+            amount_raw if amount_raw not in (None, '') else state['suggested_amount'])
+        excess = S.over_cap(state, amount)
+        if excess > ZERO and not acknowledged:
+            raise ValidationError({
+                'amount': f'{amount:,.2f} is {excess:,.2f} above the {state["cap"]:,.2f} the system '
+                          'predicts can be paid. Confirm the amount to record it anyway; payroll '
+                          'recovers the excess and carries forward what does not fit.',
+                'code': 'over_cap',
+            })
+        if (excess > ZERO and state['route'] == S.ROUTE_PAYROLL
+                and not state['excess_recovery_period']):
+            raise ValidationError({'amount': (
+                f'Only {state["cap"]:,.2f} of the salary is left to pay, and the rest would be an '
+                'advance recovered from the next pay period, which does not exist yet. Create it '
+                'first, or record at most the salary owed.')})
+        adopt = None
+        if state['route'] == S.ROUTE_ADVANCE and state['adopt_advance']:
+            adopt = SalaryAdvance.objects.select_for_update().get(pk=state['adopt_advance']['id'])
+            if amount < adopt.disbursed_amount:
+                raise ValidationError({'amount': (
+                    f'Salary advance #{adopt.pk} has already paid out {adopt.disbursed_amount:,.2f}; '
+                    'the record cannot be for less.')})
+
         instance = Record.objects.create(
             employee=employee,
             pay_period=period,
             payroll_run_id=(state['payroll']['run'] or {}).get('id'),
             status=Record.STATUS_UNRESOLVED,
             amount=amount,
-            suggested_amount=state['suggested_amount'],
+            suggested_amount=state['cap'] if state['cap'] is not None else state['suggested_amount'],
             amount_basis=state['amount_basis'],
+            over_cap_acknowledged=excess > ZERO,
             reason=reason,
-            remarks=(data.get('remarks') or '').strip(),
+            remarks=(remarks or '').strip(),
             created_by=actor,
             updated_by=actor,
         )
         route = 'payroll disbursement' if state['route'] == S.ROUTE_PAYROLL else 'a salary advance'
         log_event(instance, Event.CREATED,
-                  f'Recorded {amount:,.2f} for {period.period_name}; to be resolved through {route}.', actor,
-                  route=state['route'])
+                  f'Recorded {amount:,.2f} for {period.period_name}; to be resolved through {route}'
+                  + (f' ({excess:,.2f} above the predicted {state["cap"]:,.2f}, confirmed)'
+                     if excess > ZERO else '') + '.', actor, route=state['route'])
+
+        if adopt is not None:
+            if adopt.advance_amount != amount:
+                adopt.advance_amount = amount
+                adopt.save()
+            instance.salary_advance = adopt
+            instance.route_started_at = timezone.now()
+            instance.route_started_by = actor
+            instance.save(update_fields=['salary_advance', 'route_started_at', 'route_started_by',
+                                         'updated_at'])
+            log_event(instance, Event.ADVANCE_ADOPTED,
+                      f'Salary advance #{adopt.pk} ({adopt.get_status_display().lower()}) for this '
+                      f'period is now part of this record, for {amount:,.2f}.', actor,
+                      advance_id=adopt.pk)
+            if adopt.status in ('DRAFT', 'PENDING'):
+                rules.approve_now(adopt, actor, instance)
+            refresh(instance, actor)
+        return instance
+
+    @transaction.atomic
+    def create(self):
+        from . import rules
+
+        data = self.request.data
+        company_id = self._require_company_id(data)
+        employee = self._employee(data.get('employee'), company_id)
+        period = self._pay_period(data.get('pay_period'), company_id)
+        actor = self._actor()
+        instance = self._create_one(
+            employee, period, amount_raw=data.get('amount'), reason=data.get('reason'),
+            remarks=data.get('remarks'), acknowledged=self._acknowledged(data.get('acknowledge_over_cap')),
+            actor=actor)
+        transaction.on_commit(lambda: rules.notify_disbursers([instance], actor))
         return self._detail(instance.pk)
+
+    MAX_BULK_ROWS = 200
+
+    def bulk_create(self):
+        """Record emergencies for several employees and pay periods at once.
+
+        Body: ``company_id`` and ``rows`` - ``[{employee, pay_period, amount, reason, remarks,
+        acknowledge_over_cap}]``; a row without ``reason`` takes the body's ``reason``.
+        ``preview=true`` (query or body) checks every row and returns what each would become -
+        route, suggested amount, the predicted maximum, warnings, or why it cannot be recorded
+        - without saving anything. Otherwise all rows are recorded in one transaction, or none
+        is: any row that fails is reported by index and nothing is saved.
+        """
+        from . import rules
+
+        data = self.request.data
+        company_id = self._require_company_id(data)
+        rows = data.get('rows') or []
+        if not isinstance(rows, list) or not rows:
+            raise ValidationError({'rows': 'Add at least one employee and pay period.'})
+        if len(rows) > self.MAX_BULK_ROWS:
+            raise ValidationError({'rows': f'At most {self.MAX_BULK_ROWS} rows at a time.'})
+        seen = set()
+        for index, row in enumerate(rows):
+            key = (str(row.get('employee') or ''), str(row.get('pay_period') or ''))
+            if key in seen:
+                raise ValidationError({'rows': f'Row {index + 1} repeats an employee and pay period '
+                                               'already in the list.'})
+            seen.add(key)
+        preview = self._acknowledged(self.request.query_params.get('preview') or data.get('preview'))
+        default_reason = (data.get('reason') or '').strip()
+
+        if preview:
+            results = []
+            for index, row in enumerate(rows):
+                try:
+                    employee = self._employee(row.get('employee'), company_id)
+                    period = self._pay_period(row.get('pay_period'), company_id)
+                    state = S.creation_state(employee, period)
+                    amount = row.get('amount')
+                    amount = S.money(amount) if amount not in (None, '') else state['suggested_amount']
+                    results.append({
+                        'index': index, 'employee': employee.employee_id,
+                        'employee_name': employee.employee_full_name(),
+                        'pay_period': period.pk, 'pay_period_name': period.period_name,
+                        'route': state['route'], 'suggested_amount': state['suggested_amount'],
+                        'cap': state['cap'], 'amount': amount,
+                        'over_cap': S.over_cap(state, amount),
+                        'adopt_advance': state['adopt_advance'],
+                        'suggested_from': state.get('suggested_from'),
+                        'recovery_period': state['recovery_period'],
+                        'warnings': state['warnings'], 'blocked_reason': state['blocked_reason'],
+                    })
+                except ValidationError as exc:
+                    from system_manager.utils.error_handler import flatten_error
+                    results.append({'index': index, 'blocked_reason': flatten_error(exc)})
+            return {'preview': True, 'rows': results,
+                    'ok': all(not r.get('blocked_reason') for r in results)}
+
+        actor = self._actor()
+        created, errors = [], []
+        with transaction.atomic():
+            for index, row in enumerate(rows):
+                sid = transaction.savepoint()
+                try:
+                    employee = self._employee(row.get('employee'), company_id)
+                    period = self._pay_period(row.get('pay_period'), company_id)
+                    created.append(self._create_one(
+                        employee, period, amount_raw=row.get('amount'),
+                        reason=row.get('reason') or default_reason, remarks=row.get('remarks'),
+                        acknowledged=self._acknowledged(row.get('acknowledge_over_cap')),
+                        actor=actor))
+                    transaction.savepoint_commit(sid)
+                except ValidationError as exc:
+                    transaction.savepoint_rollback(sid)
+                    from system_manager.utils.error_handler import flatten_error
+                    errors.append({'index': index, 'employee': row.get('employee'),
+                                   'pay_period': row.get('pay_period'), 'error': flatten_error(exc)})
+            if errors:
+                transaction.set_rollback(True)
+            else:
+                transaction.on_commit(lambda: rules.notify_disbursers(created, actor))
+        if errors:
+            raise BulkRowsError(f'{len(errors)} of {len(rows)} rows could not be recorded, so none '
+                                'was. Fix them and try again.', errors)
+        self.log_action(request=self.request, action='CREATE', model_name='EmergencyAdvancePayout',
+                        record_id=','.join(str(r.pk) for r in created),
+                        changes={'action': 'BULK_CREATE', 'count': len(created)})
+        return {'created': [r.pk for r in created], 'count': len(created),
+                'total': str(sum((r.amount for r in created), ZERO))}
 
     @transaction.atomic
     def update(self, pk):
@@ -406,11 +574,19 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
             state = S.creation_state(instance.employee, instance.pay_period, exclude_record_id=instance.pk)
             if state['blocked_reason']:
                 raise ValidationError(state['blocked_reason'])
-            amount = self._clean_amount(data.get('amount'), state['max_amount'])
+            amount = self._clean_amount(data.get('amount'))
+            excess = S.over_cap(state, amount)
+            if excess > ZERO and not (self._acknowledged(data.get('acknowledge_over_cap'))
+                                      or instance.over_cap_acknowledged):
+                raise ValidationError({'amount': f'{amount:,.2f} is {excess:,.2f} above the predicted '
+                                                 f'{state["cap"]:,.2f}. Confirm the amount to keep it.',
+                                       'code': 'over_cap'})
+            instance.over_cap_acknowledged = excess > ZERO
+            fields.append('over_cap_acknowledged')
             if amount != instance.amount:
                 changes.append(f'amount {instance.amount:,.2f} → {amount:,.2f}')
             instance.amount = amount
-            instance.suggested_amount = state['suggested_amount']
+            instance.suggested_amount = state['cap'] if state['cap'] is not None else state['suggested_amount']
             instance.amount_basis = state['amount_basis']
             fields += ['amount', 'suggested_amount', 'amount_basis']
         for name in ('reason', 'remarks'):
@@ -468,13 +644,24 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
                                       'This record cannot be paid from payroll: ' + (
                                           state['next_action']['hint'] or state['next_action']['label']))
             outstanding = state['payroll']['outstanding']
-            amount = self._clean_amount(
+            requested = self._clean_amount(
                 (data.get('amounts') or {}).get(str(instance.employee.employee_id))
-                or data.get('amount') or state['pay_amount'],
-                outstanding,
-            )
+                or data.get('amount') or state['pay_amount'])
+            # More than the salary still owed was confirmed on the record: the salary is paid in
+            # full and the rest becomes an advance recovered from the next period.
+            excess = ZERO
+            if requested > outstanding:
+                if not instance.over_cap_acknowledged or requested > instance.amount:
+                    raise ValidationError({'amount': f'At most {outstanding:,.2f} can be paid for this '
+                                                     'period.'})
+                excess = requested - outstanding
+            amount = min(requested, outstanding)
             run = PayrollRun.objects.select_related('company', 'pay_period').get(pk=state['payroll']['run']['id'])
             employee_id = instance.employee.employee_id
+            if excess > ZERO:
+                # Linked before the payment, so the payment hook already sees the record as not
+                # finished; rolled back with everything else if the payment is refused.
+                self._raise_excess_advance(instance, excess)
             with resolving(instance.pk):
                 result = PayrollUtils(self.request).mark_as_paid(
                     self.request, run, [employee_id], payment_date, send_emails,
@@ -484,7 +671,8 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
             if not result or employee_id not in (result.get('paid') or []) + (result.get('part_paid') or []):
                 raise ValidationError('Nothing was paid: the salary is already paid or on hold.')
             instance.refresh_from_db()
-            if instance.status != Record.STATUS_RESOLVED:
+            expected = Record.STATUS_IN_PROGRESS if excess > ZERO else Record.STATUS_RESOLVED
+            if instance.status != expected:
                 raise ValidationError('The payment went through but the record did not resolve; nothing was saved.')
             self.log_action(
                 request=self.request, action='UPDATE', model_name='EmergencyAdvancePayout', record_id=str(pk),
@@ -493,18 +681,50 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
             )
         return self._detail(pk)
 
-    def start_advance(self, pk):
-        """Raise the salary advance that will resolve this record, and (by default) submit it.
+    def _raise_excess_advance(self, instance, excess):
+        """The part of a payroll-route record above the salary owed, as an approved advance.
 
-        The advance is created exactly as Salary Advance Management creates one — same
-        serializer, same caps — recovering from the record's own pay period in one go. It is
-        committed before it is submitted: if the approval engine cannot be reached the draft
-        stays, linked, and the record's next step is to submit it.
+        Recovered from the next period that can take a deduction. Not disbursed here: that is a
+        second voucher, and it goes out from the record's page like any advance, so a refusal
+        from ERP for one cannot leave the other half-posted.
+        """
+        from . import rules
+
+        recovery = rules.recovery_period_from(instance.pay_period, instance.employee, after=True)
+        if recovery is None:
+            raise ValidationError('The rest would be an advance recovered from the next pay period, '
+                                  'which does not exist yet. Create it first.')
+        actor = self._actor()
+        advance = SalaryAdvance.objects.create(
+            employee=instance.employee, advance_amount=excess, advance_date=timezone.localdate(),
+            recovery_start_period=recovery, recovery_installments=1,
+            installment_amount=excess, remaining_balance=excess, status='APPROVED',
+            approved_by=actor, approved_at=timezone.now(),
+            reason=instance.reason or f'Emergency record #{instance.pk}',
+            remarks=f'Above the {instance.pay_period.period_name} salary owed, from emergency record #{instance.pk}.',
+            created_by=actor,
+        )
+        instance.excess_advance = advance
+        instance.save(update_fields=['excess_advance', 'updated_at'])
+        log_event(instance, Event.EXCESS_ADVANCE,
+                  f'{excess:,.2f} above the salary owed raised as salary advance #{advance.pk}, approved '
+                  f'for the emergency and recovered from {recovery.period_name}. Disburse it to finish.',
+                  actor, advance_id=advance.pk)
+        refresh(instance, actor)
+        return advance
+
+    def start_advance(self, pk):
+        """Raise the salary advance that resolves this record - approved on the spot.
+
+        Created through the same serializer Salary Advance Management uses, recovering in one go
+        from the record's period (or the first later period that can still take a deduction).
+        An emergency does not go through the approval workflow: the advance is APPROVED as it is
+        created, by whoever raises it, and is ready to disburse. The caps are checked unless the
+        record's amount was confirmed above them.
         """
         from service_payroll.serializers import SalaryAdvanceSerializer
-        from service_payroll.utils.utils_salary_advance.utils_salary_advance_creation_workflow import (
-            SalaryAdvanceUtils,
-        )
+
+        from . import rules
 
         data = self.request.data
         with transaction.atomic():
@@ -515,16 +735,21 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
                 raise ValidationError(state['blocked_reason'] or
                                       'A salary advance cannot be raised from this record now: '
                                       + (state['next_action']['hint'] or state['next_action']['label']))
+            recovery = rules.recovery_period_from(instance.pay_period, instance.employee)
+            if recovery is None:
+                raise ValidationError('No pay period can recover this advance yet. Create the next '
+                                      'pay period first.')
             amount = self._clean_amount(data.get('amount') or instance.amount)
             serializer = SalaryAdvanceSerializer(data={
                 'employee': instance.employee.employee_id,
                 'advance_amount': str(amount),
                 'advance_date': str(timezone.localdate()),
-                'recovery_start_period': instance.pay_period_id,
+                'recovery_start_period': recovery.pk,
                 'recovery_installments': 1,
                 'reason': instance.reason or f'Emergency record #{instance.pk}',
                 'remarks': (data.get('remarks') or instance.remarks or '').strip(),
-            }, context={'request': self.request})
+            }, context={'request': self.request, 'emergency_record': instance,
+                        'emergency_over_cap': bool(instance.over_cap_acknowledged)})
             if not serializer.is_valid():
                 raise ValidationError(serializer.errors)
             advance = serializer.save(created_by_id=self.request.user.username)
@@ -536,20 +761,14 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
             instance.save(update_fields=['salary_advance', 'route_started_at', 'route_started_by', 'updated_at'])
             log_event(instance, Event.ADVANCE_CREATED,
                       f'Salary advance #{advance.pk} raised for {amount:,.2f}, recovering from '
-                      f'{instance.pay_period.period_name}'
+                      f'{recovery.period_name}'
                       + (f' (replacing #{previous.pk}, {previous.get_status_display().lower()})' if previous else '')
                       + '.', actor, advance_id=advance.pk)
+            rules.approve_now(advance, actor, instance)
             refresh(instance, actor)
-
-        submit_error = None
-        if data.get('submit_now', True) not in (False, 'false', '0', 0):
-            try:
-                SalaryAdvanceUtils(self.request).submit(advance.pk)
-            except Exception as exc:
-                from system_manager.utils.error_handler import flatten_error
-                submit_error = flatten_error(exc)
         result = self._detail(pk)
-        result['submit_error'] = submit_error
+        # Kept for callers that read it; nothing is submitted any more.
+        result['submit_error'] = None
         return result
 
     # --- payroll warnings -------------------------------------------------------------

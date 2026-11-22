@@ -319,6 +319,14 @@ class ChequeLeafChoiceInstructionTests(TestCase):
         self.assertEqual(instruction.as_payload()['cheque']['leaf_assignments'],
                          {'INS001': '11', 'INS002': '12', 'INS003': '13'})
 
+    def test_a_named_cheque_cost_center_is_dropped(self):
+        """ERP books each payee's own cost centre and splits a consolidated cheque over them;
+        an older caller still naming one is accepted, and the value is not forwarded."""
+        instruction = build_instruction(
+            self.run, self._cheque(mode='CONSOLIDATED', erp_cost_center_id='CC-9'),
+            employees=self.employees)
+        self.assertNotIn('erp_cost_center_id', instruction.as_payload()['cheque'])
+
     def test_no_choice_sends_no_leaf_keys(self):
         instruction = build_instruction(
             self.run, self._cheque(mode='CONSOLIDATED'), employees=self.employees)

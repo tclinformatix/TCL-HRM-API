@@ -3785,6 +3785,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
     can_mark_as_paid = serializers.SerializerMethodField()
     disbursed_total = serializers.SerializerMethodField()
     outstanding_to_disburse = serializers.SerializerMethodField()
+    conversion = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
     created_by_info = serializers.SerializerMethodField()
@@ -3811,7 +3812,8 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'employee_details','can_submit','can_edit','can_delete','can_mark_as_paid',
             'signatory_details','signatory_history','created_by_info','updated_by_info',
             'emergency_source', 'loan_adjustments', 'outstanding_skips',
-            'disbursed_total', 'outstanding_to_disburse',
+            'disbursed_total', 'outstanding_to_disburse', 'conversion',
+            'converted_amount', 'converted_at',
         ]
         read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
 
@@ -3892,13 +3894,30 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return False
 
     def get_can_mark_as_paid(self,obj):
-        return obj.status in ('APPROVED', 'PARTIALLY_DISBURSED')
+        if obj.status not in ('APPROVED', 'PARTIALLY_DISBURSED'):
+            return False
+        # Its period's payroll is approved: it is converted to a salary payment, not
+        # disbursed (see ``conversion``).
+        from .utils.utils_salary_advance.utils_advance_conversion import approved_run_reason
+        return approved_run_reason(obj) is None
 
     def get_disbursed_total(self, obj):
         return advance_disbursed_total(obj)
 
     def get_outstanding_to_disburse(self, obj):
         return obj.advance_amount - advance_disbursed_total(obj)
+
+    def get_conversion(self, obj):
+        """Whether the advance must be converted to a salary payment (its period's payroll
+        is approved) and what that would pay. ``None`` unless it is still to be paid out."""
+        from .utils.utils_salary_advance.utils_advance_conversion import (
+            CONVERTIBLE_STATUSES, conversion_state,
+        )
+        if obj.status not in CONVERTIBLE_STATUSES:
+            return None
+        state = conversion_state(obj)
+        return {**state, 'amount': str(state['amount']), 'outstanding': str(state['outstanding']),
+                'undisbursed': str(state['undisbursed'])}
 
     def get_employee_full_name(self, obj):
         """Get employee's full name"""
@@ -3982,13 +4001,7 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return value
     
     def validate(self, data):
-        if not self.instance:
-            employee = data.get('employee')
-            if SalaryAdvance.objects.filter(employee=employee, status='PENDING').exists():
-                raise serializers.ValidationError('Pending Advance already exists')
-            # Multiple concurrent advances are allowed (advances have no "type", so there is
-            # no allow_multiple flag to gate on). Only a still-pending request blocks a new
-            # one. Payroll recovers them oldest-first, mirroring loans.
+        self._validate_same_period(data)
 
         # Every write leaves a single-period advance, including an edit of a draft that
         # was raised with instalments before the rule existed.
@@ -3997,6 +4010,26 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         self._validate_outstanding_skips(data)
         self._validate_headroom(data)
         return data
+
+    def _validate_same_period(self, data):
+        """One not-yet-disbursed request per employee per pay period.
+
+        Several concurrent advances are allowed - payroll recovers them oldest-first - but
+        only one per period that has not been paid out. See utils_advance_same_period.
+        """
+        from .utils.utils_salary_advance.utils_advance_same_period import same_period_conflict
+
+        instance = self.instance
+        period = data.get('recovery_start_period')
+        if instance is not None and (period is None or period == instance.recovery_start_period):
+            return  # an edit that keeps its period cannot create a second claim on it
+        employee = data.get('employee') or getattr(instance, 'employee', None)
+        record = self.context.get('emergency_record')
+        message = same_period_conflict(
+            employee, period, exclude_advance_pk=getattr(instance, 'pk', None),
+            exclude_record_pk=getattr(record, 'pk', None))
+        if message:
+            raise serializers.ValidationError({'recovery_start_period': message})
 
     def _validate_loan_adjustments(self, data):
         """HR only, and only the employee's loans still being repaid. Becomes
@@ -4045,6 +4078,11 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         amount = data.get('advance_amount', getattr(instance, 'advance_amount', None))
         if employee is None or period is None or amount is None:
             return  # required-field errors are reported by the fields themselves
+        if self.context.get('emergency_over_cap'):
+            # An emergency record whose amount was confirmed above the predicted maximum:
+            # payroll recovers it and carries forward what does not fit (see
+            # utils_emergency_advance_payout.rules).
+            return
 
         evaluation = AdvanceHeadroom(
             employee, period, exclude_pk=getattr(instance, 'pk', None),
@@ -4107,6 +4145,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
     can_delete = serializers.SerializerMethodField()
     disbursed_total = serializers.SerializerMethodField()
     outstanding_to_disburse = serializers.SerializerMethodField()
+    conversion = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryAdvance
@@ -4115,6 +4154,7 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
             'advance_date', 'recovery_period_name', 'recovery_installments',
             'total_recovered', 'remaining_balance', 'status',
             'can_delete','created_at', 'disbursed_total', 'outstanding_to_disburse',
+            'conversion',
         ]
 
     def get_can_delete(self,obj):
@@ -4127,6 +4167,18 @@ class SalaryAdvanceListSerializer(serializers.ModelSerializer):
 
     def get_outstanding_to_disburse(self, obj):
         return obj.advance_amount - advance_disbursed_total(obj)
+
+    def get_conversion(self, obj):
+        """Whether the advance must be converted to a salary payment (its period's payroll
+        is approved) and what that would pay. ``None`` unless it is still to be paid out."""
+        from .utils.utils_salary_advance.utils_advance_conversion import (
+            CONVERTIBLE_STATUSES, conversion_state,
+        )
+        if obj.status not in CONVERTIBLE_STATUSES:
+            return None
+        state = conversion_state(obj)
+        return {**state, 'amount': str(state['amount']), 'outstanding': str(state['outstanding']),
+                'undisbursed': str(state['undisbursed'])}
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -5865,6 +5917,7 @@ class AttendancePayrollRuleSerializer(serializers.ModelSerializer):
 
 
 class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
+    excess_advance_status = serializers.SerializerMethodField()
     """Row on the Emergency Advance & Early Payouts list."""
 
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
@@ -5893,11 +5946,15 @@ class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
             'resolution_source', 'resolution_source_display', 'amount', 'suggested_amount',
             'amount_basis', 'amount_basis_display', 'reason', 'remarks', 'salary_advance_id',
             'salary_advance_status', 'payroll', 'next_action', 'resolved_at', 'can_edit', 'can_delete',
-            'created_at', 'updated_at',
+            'created_at', 'updated_at', 'over_cap_acknowledged', 'excess_advance_id',
+            'excess_advance_status',
         ]
 
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_excess_advance_status(self, obj):
+        return obj.excess_advance.status if obj.excess_advance_id else None
 
     def get_payroll(self, obj):
         """The employee's payroll for the period, from the list query's annotations."""
