@@ -34,7 +34,17 @@ class EmergencyAdvancePayoutViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             return Response(fn(), status=ok)
         except Exception as e:
-            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+            body = {'error': flatten_error(e)}
+            # Structured refusals the screens act on: an amount above the predicted maximum
+            # (``code: over_cap`` - ask to confirm), and a bulk create's per-row errors.
+            detail = getattr(e, 'detail', None)
+            if isinstance(e, DRFValidationError) and isinstance(detail, dict):
+                if 'code' in detail:
+                    body['code'] = str(detail['code'][0] if isinstance(detail['code'], list)
+                                       else detail['code'])
+            if getattr(e, 'rows', None) is not None:
+                body['rows'] = e.rows
+            return Response(body, status=status.HTTP_400_BAD_REQUEST)
 
     @require_permission([permission], ['view'])
     @action(detail=False, methods=['GET'])
@@ -106,6 +116,12 @@ class EmergencyAdvancePayoutViewSet(AuditLogMixin, viewsets.ViewSet):
                             model_name='EmergencyAdvancePayout', record_id=str(data['id']))
             return data
         return self._run(create, ok=status.HTTP_201_CREATED)
+
+    @require_permission([permission], ['create'])
+    @action(detail=False, methods=['POST'])
+    def bulk_create(self, request):
+        """Several employees and pay periods at once; ``preview=true`` checks without saving."""
+        return self._run(lambda: EmergencyAdvancePayoutUtils(request).bulk_create())
 
     @require_permission([permission], ['update'])
     @action(detail=True, methods=['PATCH'])

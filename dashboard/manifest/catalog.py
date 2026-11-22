@@ -2135,8 +2135,304 @@ PROCUREMENT = Tab(
     ),
 )
 
+# Sales, over ERP's order-to-cash chain. Same parameter rules as procurement:
+# ERP's company UUID as `company_id`; the period only to the reports whose
+# `build()` reads `ctx.date_range` (register, analysis, statement, DSO,
+# collection effectiveness). Backlog, delivered-not-invoiced and ageing are
+# as-at positions and say so through `dropped_filters`.
+SALES_PARAMS = {COMPANY: 'company_id'}
+SALES_EXPORT_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+SALES_POSITION_PARAMS = {COMPANY: 'company_id'}
 
-TABS = (WORKSPACE, HR, PAYROLL, PROJECTS, FINANCE, PROCUREMENT, INVENTORY, REQUISITION)
+SALES_VIEWERS = ((F.SALES_REPORTS, F.VIEW),)
+
+SALES = Tab(
+    key='sales',
+    label='Sales',
+    icon='solar:hand-money-broken',
+    service=ERP,
+    order=65,
+    description='Net sales, order backlog, what is owed and how fast it comes in.',
+    filters=(COMPANY, DATE_RANGE),
+    widgets=(
+        Widget(
+            key='sales.summary',
+            label='Sales at a glance',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/analytics/sales/summary/',
+            requires=SALES_VIEWERS,
+            description=(
+                'Net sales and credit notes for the period, the open order backlog, '
+                'goods delivered but not invoiced, receivables and DSO.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=SALES_EXPORT_PARAMS,
+            drilldown='/sales-management/sales-reports',
+            order=10,
+            exports=(
+                Export(
+                    label='Sales register',
+                    service=ERP,
+                    path='/api/sales/reports/sales-register/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Open orders & backlog',
+                    service=ERP,
+                    path='/api/sales/reports/open-orders/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Delivered, not invoiced',
+                    service=ERP,
+                    path='/api/sales/reports/delivered-not-invoiced/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Days sales outstanding',
+                    service=ERP,
+                    path='/api/sales/reports/dso/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='sales.series',
+            label='Revenue trend',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/sales/series/',
+            requires=SALES_VIEWERS,
+            description='Posted revenue per month off the ledger: sales documents, construction billing, other.',
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=SALES_PARAMS,
+            order=20,
+            exports=(
+                Export(
+                    label='Sales analysis',
+                    service=ERP,
+                    path='/api/sales/reports/sales-analysis/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='sales.customers',
+            label='Top customers',
+            kind='table',
+            service=ERP,
+            endpoint='/api/analytics/sales/customers/',
+            requires=SALES_VIEWERS,
+            description='Customers with the most net sales in the period, and what each still owes.',
+            refresh_seconds=600,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=SALES_EXPORT_PARAMS,
+            drilldown='/sales-management/customers',
+            order=30,
+            exports=(
+                Export(
+                    label='Customer statement',
+                    service=ERP,
+                    path='/api/sales/reports/customer-statement/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='sales.ageing',
+            label='Receivables by age',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/sales/ageing/',
+            requires=SALES_VIEWERS,
+            description='What customers owe today, by days past due, and the most overdue.',
+            refresh_seconds=300,
+            filters=(COMPANY,),
+            param_map=SALES_PARAMS,
+            drilldown='/sales-management/receivables',
+            order=40,
+            exports=(
+                Export(
+                    label='AR ageing',
+                    service=ERP,
+                    path='/api/sales/reports/ar-ageing/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Collection effectiveness',
+                    service=ERP,
+                    path='/api/sales/reports/collection-efficiency/',
+                    feature=F.SALES_REPORTS,
+                    param_map=SALES_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+    ),
+)
+
+
+# Production, over ERP's plant chain: output, cost against standard, yield, WIP and
+# capacity. Same parameter rules as sales: the period only to the reports whose
+# `build()` reads `ctx.date_range`; WIP balance is an as-at position.
+PRODUCTION_PARAMS = {COMPANY: 'company_id'}
+PRODUCTION_EXPORT_PARAMS = {COMPANY: 'company_id', DATE_RANGE: ('date_from', 'date_to')}
+PRODUCTION_POSITION_PARAMS = {COMPANY: 'company_id'}
+
+PRODUCTION_VIEWERS = ((F.PRODUCTION_REPORTS, F.VIEW),)
+
+PRODUCTION = Tab(
+    key='production',
+    label='Production',
+    icon='solar:buildings-3-broken',
+    service=ERP,
+    order=67,
+    description='What came off the line, what it cost against standard, yield, WIP and how busy the plants were.',
+    filters=(COMPANY, DATE_RANGE),
+    widgets=(
+        Widget(
+            key='production.summary',
+            label='Production at a glance',
+            kind='cards',
+            service=ERP,
+            endpoint='/api/analytics/production/summary/',
+            requires=PRODUCTION_VIEWERS,
+            description=(
+                'Output at standard for the period, value yield of the orders completed, the variance on '
+                'the orders closed, WIP at the period end and work-center utilisation.'
+            ),
+            refresh_seconds=300,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=PRODUCTION_EXPORT_PARAMS,
+            drilldown='/production-management/production-reports',
+            order=10,
+            exports=(
+                Export(
+                    label='Production output',
+                    service=ERP,
+                    path='/api/production/reports/production-output/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Yield',
+                    service=ERP,
+                    path='/api/production/reports/production-yield/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='WIP balance',
+                    service=ERP,
+                    path='/api/production/reports/wip-balance/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_POSITION_PARAMS,
+                ),
+                Export(
+                    label='Production order register',
+                    service=ERP,
+                    path='/api/production/reports/production-order-register/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='production.series',
+            label='Output & variance trend',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/production/series/',
+            requires=PRODUCTION_VIEWERS,
+            description='Output at standard per month, and the variance on the orders closed each month.',
+            refresh_seconds=600,
+            filters=(COMPANY,),
+            param_map=PRODUCTION_PARAMS,
+            order=20,
+            exports=(
+                Export(
+                    label='Cost per unit',
+                    service=ERP,
+                    path='/api/production/reports/cost-per-unit/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='production.items',
+            label='Products',
+            kind='table',
+            service=ERP,
+            endpoint='/api/analytics/production/items/',
+            requires=PRODUCTION_VIEWERS,
+            description='Products made in the period: output, standard against actual unit cost, and yield.',
+            refresh_seconds=600,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=PRODUCTION_EXPORT_PARAMS,
+            drilldown='/production-management/production-orders',
+            order=30,
+            exports=(
+                Export(
+                    label='Material consumption vs BOM',
+                    service=ERP,
+                    path='/api/production/reports/material-consumption/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+        Widget(
+            key='production.work_centers',
+            label='Work-center utilisation',
+            kind='chart',
+            service=ERP,
+            endpoint='/api/analytics/production/work-centers/',
+            requires=PRODUCTION_VIEWERS,
+            description='Hours used against hours available on each work center, busiest first.',
+            refresh_seconds=600,
+            filters=(COMPANY, DATE_RANGE),
+            param_map=PRODUCTION_EXPORT_PARAMS,
+            drilldown='/production-management/work-centers',
+            order=40,
+            exports=(
+                Export(
+                    label='Work-center utilisation',
+                    service=ERP,
+                    path='/api/production/reports/work-center-utilisation/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Absorption vs actual',
+                    service=ERP,
+                    path='/api/production/reports/absorption-vs-actual/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+                Export(
+                    label='Plant notional P&L',
+                    service=ERP,
+                    path='/api/production/reports/plant-pnl/',
+                    feature=F.PRODUCTION_REPORTS,
+                    param_map=PRODUCTION_EXPORT_PARAMS,
+                ),
+            ),
+        ),
+    ),
+)
+
+
+TABS = (WORKSPACE, HR, PAYROLL, PROJECTS, FINANCE, PROCUREMENT, SALES, PRODUCTION, INVENTORY, REQUISITION)
 
 
 # ---------------------------------------------------------------------------

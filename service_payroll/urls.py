@@ -84,6 +84,21 @@ salary_grade_routes = [
     path('model-history/', SalaryGradeViewset_.as_view({'get': 'get_model_history'}), name='model-history'),
 ]
 
+# PayrollGroup routes
+from service_payroll.views.salary.payroll_group import PayrollGroupViewSet
+payroll_group_routes = [
+    path('utils/', PayrollGroupViewSet.as_view({'get': 'utils'}), name='payroll-group-utils'),
+    path('fetch-all/', PayrollGroupViewSet.as_view({'get': 'fetch_all'}), name='payroll-group-fetch-all'),
+    path('options/', PayrollGroupViewSet.as_view({'get': 'options'}), name='payroll-group-options'),
+    path('employees/', PayrollGroupViewSet.as_view({'get': 'employees'}), name='payroll-group-employees'),
+    path('create/', PayrollGroupViewSet.as_view({'post': 'create_group'}), name='payroll-group-create'),
+    path('<int:pk>/', PayrollGroupViewSet.as_view({'get': 'retrieve_group'}), name='payroll-group-detail'),
+    path('<int:pk>/update/', PayrollGroupViewSet.as_view({'patch': 'update_group'}), name='payroll-group-update'),
+    path('<int:pk>/delete/', PayrollGroupViewSet.as_view({'delete': 'delete_group'}), name='payroll-group-delete'),
+    path('<int:pk>/history/', PayrollGroupViewSet.as_view({'get': 'get_history'}), name='payroll-group-history'),
+    path('model-history/', PayrollGroupViewSet.as_view({'get': 'get_model_history'}), name='payroll-group-model-history'),
+]
+
 # AllowanceType routes
 from service_payroll.views.allowance.allowance_type import AllowanceTypeViewSet
 allowance_type_routes = [
@@ -381,6 +396,7 @@ salary_advance_routes = [
     # guaranteed 500), and the three endpoints that replaced it were never routed at all.
     # The frontend has been calling all three since, and getting 404s.
     path('<int:pk>/disburse/', SalaryAdvanceViewSet.as_view({'post': 'disburse'}), name='salary-advance-disburse'),
+    path('<int:pk>/convert-to-salary-payment/', SalaryAdvanceViewSet.as_view({'post': 'convert_to_salary_payment'}), name='salary-advance-convert-to-salary-payment'),
     path('<int:pk>/void-disbursement/', SalaryAdvanceViewSet.as_view({'post': 'void_disbursement'}), name='salary-advance-void-disbursement'),
     path('<int:pk>/disbursements/', SalaryAdvanceViewSet.as_view({'get': 'disbursements'}), name='salary-advance-disbursements'),
     # The batch counterpart the list page's "Select to Disburse" calls. The action existed
@@ -737,6 +753,7 @@ emergency_advance_payout_routes = [
     path('<int:pk>/resolve/payroll/', EmergencyAdvancePayoutViewSet.as_view({'post': 'resolve_via_payroll'}), name='emergency-advance-payout-resolve-payroll'),
     path('<int:pk>/resolve/advance/', EmergencyAdvancePayoutViewSet.as_view({'post': 'start_advance'}), name='emergency-advance-payout-resolve-advance'),
     path('create/', EmergencyAdvancePayoutViewSet.as_view({'post': 'create_record'}), name='emergency-advance-payout-create'),
+    path('bulk-create/', EmergencyAdvancePayoutViewSet.as_view({'post': 'bulk_create'}), name='emergency-advance-payout-bulk-create'),
     path('<int:pk>/update/', EmergencyAdvancePayoutViewSet.as_view({'patch': 'update_record', 'put': 'update_record'}), name='emergency-advance-payout-update'),
     path('<int:pk>/delete/', EmergencyAdvancePayoutViewSet.as_view({'delete': 'delete_record'}), name='emergency-advance-payout-delete'),
     path('<int:pk>/history/', EmergencyAdvancePayoutViewSet.as_view({'get': 'get_instant_history'}), name='emergency-advance-payout-history'),
@@ -800,6 +817,7 @@ urlpatterns = [
     path('pay-periods/', include(pay_period_dashboard_routes)),
 
     path('salary-grades/', include(salary_grade_routes)),
+    path('payroll-groups/', include(payroll_group_routes)),
     path('allowance-types/', include(allowance_type_routes)),
     path('deduction-types/', include(deduction_type_routes)),
     path('salary-structures/', include(salary_structure_routes)),

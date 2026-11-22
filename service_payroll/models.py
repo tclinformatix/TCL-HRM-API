@@ -375,6 +375,53 @@ class SalaryGrade(models.Model):
     def __str__(self):
         return f"{self.company.name} - {self.grade_name}"
 
+
+class PayrollGroup(models.Model):
+    """A named set of employees ("Operators", "Drivers") to narrow payroll screens by.
+
+    A working aid for the people running payroll, nothing more: the run's records sheet and
+    the disbursement To Pay / Paid tabs can be filtered to one or more groups. Groups never
+    reach a calculation, a voucher or a report - those keep following location, department
+    and the run itself.
+    """
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='payroll_groups')
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True, default='')
+    is_active = models.BooleanField(default=True)
+
+    created_by = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Payroll Group'
+        verbose_name_plural = 'Payroll Groups'
+        ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(fields=['company', 'name'], name='uniq_payroll_group_name'),
+        ]
+
+    def __str__(self):
+        return f"{self.company.name} - {self.name}"
+
+
+class PayrollGroupMember(models.Model):
+    """An employee's one payroll group. One-to-one: an employee is in at most one group."""
+    group = models.ForeignKey(PayrollGroup, on_delete=models.CASCADE, related_name='members')
+    employee = models.OneToOneField(
+        EmployeeBasicInformation, on_delete=models.CASCADE, related_name='payroll_group_membership')
+    added_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Payroll Group Member'
+        verbose_name_plural = 'Payroll Group Members'
+
+    def __str__(self):
+        return f"{self.group.name}: {self.employee_id}"
+
+
 class AllowanceType(models.Model):
     """Types of allowances that can be given to employees"""
     CALCULATION_TYPE_CHOICES = [
@@ -1747,6 +1794,10 @@ class SalaryAdvance(models.Model):
         ('RECOVERED', 'Recovered'),
         ('REJECTED', 'Rejected'),
         ('CANCELLED', 'Cancelled'),
+        # Its period's payroll was approved before it was paid out, so the money went to the
+        # employee as part of that salary instead (utils_advance_conversion). Nothing to
+        # recover: the payroll already counts it as salary paid.
+        ('CONVERTED', 'Converted to Salary Payment'),
     ]
 
     # See EmployeeLoan.RECOVERABLE_STATUSES — same reasoning, same reason it is a constant.
@@ -1805,6 +1856,18 @@ class SalaryAdvance(models.Model):
     #: is unaffected. See ``utils_salary_advance/outstanding_skips.py``.
     skipped_outstandings = models.JSONField(default=list, blank=True)
 
+    # ── Converted to a salary payment (utils_advance_conversion) ─────────────
+    # The salary payment that paid out what was left of this advance once its period's payroll
+    # had been approved, and how much that was. Kept so a reversal of that payment can put the
+    # advance back exactly as it was.
+    converted_payment = models.ForeignKey(
+        'PayrollRecordPayment', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='converted_advances')
+    converted_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    converted_at = models.DateTimeField(null=True, blank=True)
+    converted_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                     null=True, blank=True, related_name='+')
+
     created_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_created_by')
     updated_by = models.ForeignKey(EmployeeBasicInformation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_advance_updated_by')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1826,7 +1889,8 @@ class SalaryAdvance(models.Model):
         """What the employee can owe right now: only what has been paid out while the
         advance is part-paid, the whole approved amount otherwise. Legacy DISBURSED rows
         carry no disbursement total, which is why the full amount is the default."""
-        if self.status == 'PARTIALLY_DISBURSED':
+        if self.status in ('PARTIALLY_DISBURSED', 'CONVERTED'):
+            # A converted advance owes nothing: what was left was paid as salary.
             return self.disbursed_amount
         return self.advance_amount
 
@@ -2390,6 +2454,18 @@ class PayrollRecord(models.Model):
                   'the method was recorded.')
     # ERP BankAccount / Account uuid the money actually left from.
     paid_from_account_id = models.CharField(max_length=64, blank=True, default='')
+
+    # ── Payment classification frozen at run approval ────────────────────────
+    # The run statement's Summary (Particulars, Salary Payment) splits net pay into bank and
+    # cash rows. That split used to be read from the employee's bank details every time the
+    # PDF was downloaded, so a July statement the MD approved changed when a new joiner got
+    # a bank account in August. Written by run_summary.snapshot_payment_details on approval,
+    # cleared when the run is reversed out of APPROVED. Blank = not approved (read live).
+    approved_payment_type = models.CharField(
+        max_length=10, blank=True, default='', editable=False,
+        choices=[('BANK', 'Bank'), ('CASH', 'Cash')])
+    approved_bank_name = models.CharField(max_length=255, blank=True, default='', editable=False)
+    approved_account_number = models.CharField(max_length=100, blank=True, default='', editable=False)
     # Ties the record to its ERPVoucherReference, and so to the disbursement voucher.
     disbursement_batch_seq = models.CharField(max_length=32, blank=True, default='')
 
@@ -4458,6 +4534,15 @@ class EmergencyAdvancePayout(models.Model):
                                        related_name='emergency_advance_payouts')
     payroll_payment = models.ForeignKey(PayrollRecordPayment, on_delete=models.SET_NULL,
                                         null=True, blank=True, related_name='emergency_advance_payouts')
+    # The amount was deliberately set above what the system predicts can be paid (the advance
+    # headroom, or the salary still owed). Allowed for emergencies: payroll recovers the excess
+    # and carries any shortfall forward, month after month.
+    over_cap_acknowledged = models.BooleanField(default=False)
+    # Payroll route, amount above the salary still owed: the salary is paid in full and the
+    # rest goes out as this advance, recovered from the next period. The record is resolved
+    # only once both have been paid.
+    excess_advance = models.OneToOneField(SalaryAdvance, on_delete=models.SET_NULL,
+                                          null=True, blank=True, related_name='emergency_excess_source')
 
     route_started_at = models.DateTimeField(null=True, blank=True)
     route_started_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
@@ -4522,6 +4607,9 @@ class EmergencyAdvancePayoutEvent(models.Model):
     AUTO_RESOLVED = 'AUTO_RESOLVED'
     REOPENED = 'REOPENED'
     MIGRATED = 'MIGRATED'
+    ADVANCE_ADOPTED = 'ADVANCE_ADOPTED'
+    APPROVAL_SKIPPED = 'APPROVAL_SKIPPED'
+    EXCESS_ADVANCE = 'EXCESS_ADVANCE'
     EVENT_CHOICES = [
         (CREATED, 'Recorded'),
         (EDITED, 'Edited'),
@@ -4540,6 +4628,9 @@ class EmergencyAdvancePayoutEvent(models.Model):
         (AUTO_RESOLVED, 'Resolved automatically'),
         (REOPENED, 'Reopened'),
         (MIGRATED, 'Carried over'),
+        (ADVANCE_ADOPTED, 'Existing advance linked'),
+        (APPROVAL_SKIPPED, 'Approved without workflow (emergency)'),
+        (EXCESS_ADVANCE, 'Excess raised as advance'),
     ]
 
     record = models.ForeignKey(EmergencyAdvancePayout, on_delete=models.CASCADE, related_name='events')

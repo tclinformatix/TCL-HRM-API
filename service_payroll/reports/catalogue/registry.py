@@ -103,6 +103,15 @@ FILTER_DEFINITIONS = {
                        'placeholder': 'Paid and unpaid'},
     'advice_status': {'key': 'status', 'label': 'Advice Status', 'type': 'select',
                       'source': 'advice_statuses', 'placeholder': 'All statuses'},
+    'emergency_status': {'key': 'status', 'label': 'Status', 'type': 'select',
+                         'source': 'emergency_statuses', 'placeholder': 'All statuses'},
+    'emergency_route': {'key': 'route', 'label': 'Route', 'type': 'select',
+                        'source': 'emergency_routes', 'placeholder': 'All routes'},
+    'date_basis': {'key': 'date_basis', 'label': 'Dates Are', 'type': 'select',
+                   'source': 'emergency_date_bases', 'placeholder': 'When recorded',
+                   'default': 'created'},
+    'employee_optional': {'key': 'employee_id', 'label': 'Employee', 'type': 'select',
+                          'source': 'employees', 'placeholder': 'All employees'},
     'pay_period_optional': {'key': 'pay_period_id', 'label': 'Pay Period',
                             'type': 'select', 'source': 'pay_periods',
                             'placeholder': 'All pay periods'},
@@ -210,6 +219,19 @@ LOAN_REPORTS = [
 ]
 
 ADVANCE_REPORTS = [
+    {
+        'slug': 'emergency-payout-register',
+        'group': 'control',
+        'title': 'Emergency Payout Register',
+        'subtitle': 'Emergency',
+        'description': ('Every emergency advance and early payout: amount against the predicted '
+                        'maximum, the route it took, what has been paid out and recovered, by '
+                        'status, route and pay period.'),
+        'icon': 'solar:siren-rounded-broken',
+        'orientation': 'landscape',
+        'filters': ['emergency_status', 'emergency_route', 'pay_period_optional',
+                    'employee_optional'] + _WORKFORCE + ['date_basis'] + PERIOD,
+    },
     {
         'slug': 'advance-register',
         'group': 'position',

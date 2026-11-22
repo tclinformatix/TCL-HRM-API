@@ -319,23 +319,22 @@ class AdvanceResolutionTests(_EmergencyFixture):
         self.assertEqual(data['next_action']['key'], 'START_ADVANCE')
         self.assertEqual(data['route'], 'ADVANCE')
 
-    def test_raising_the_advance_submits_it_and_follows_it_to_disbursement(self):
+    def test_raising_the_advance_approves_it_without_the_workflow(self):
+        """An emergency is the decision: the advance is approved as it is raised and goes
+        straight to disbursement - nothing is sent to the ERP signatory chain."""
         record = self._advance_record()
         response, signatory = self._start_advance(record)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertIsNone(response.data['submit_error'])
-        signatory.return_value.create_approvals.assert_called_once()
+        signatory.return_value.create_approvals.assert_not_called()
         record.refresh_from_db()
         advance = record.salary_advance
         self.assertEqual((advance.status, advance.advance_amount, advance.recovery_start_period_id),
-                         ('PENDING', record.amount, self.october.pk))
+                         ('APPROVED', record.amount, self.october.pk))
+        self.assertIsNotNone(advance.approved_at)
+        self.assertEqual(advance.approved_by.employee_id, 'ADVTEST')
         self.assertEqual(record.status, Record.STATUS_IN_PROGRESS)
-        self.assertEqual(response.data['resolution']['next_action']['key'], 'AWAIT_APPROVAL')
-
-        advance.status = 'APPROVED'
-        advance.save()
-        record.refresh_from_db()
-        self.assertEqual(record.status, Record.STATUS_IN_PROGRESS)
+        self.assertEqual(response.data['resolution']['next_action']['key'], 'DISBURSE_ADVANCE')
 
         advance.status = 'DISBURSED'
         advance.save()
@@ -343,19 +342,17 @@ class AdvanceResolutionTests(_EmergencyFixture):
         self.assertEqual((record.status, record.resolution_route, record.resolution_source),
                          (Record.STATUS_RESOLVED, Record.ROUTE_ADVANCE, Record.SOURCE_ADVANCE))
         self.assertEqual(self._events(record), [
-            Event.CREATED, Event.ADVANCE_CREATED, Event.ADVANCE_SUBMITTED, Event.ADVANCE_APPROVED,
+            Event.CREATED, Event.ADVANCE_CREATED, Event.ADVANCE_APPROVED, Event.APPROVAL_SKIPPED,
             Event.ADVANCE_DISBURSED, Event.RESOLVED])
 
-    def test_a_failed_submission_keeps_the_draft(self):
+    def test_erp_being_down_does_not_matter(self):
         record = self._advance_record()
         with mock.patch(SIGNATORY) as signatory:
             signatory.return_value.create_approvals.side_effect = RuntimeError('ERP down')
             response = self.client.post(f'{BASE}{record.pk}/resolve/advance/', {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertIn('ERP down', response.data['submit_error'])
         record.refresh_from_db()
-        self.assertEqual(record.salary_advance.status, 'DRAFT')
-        self.assertEqual(response.data['resolution']['next_action']['key'], 'SUBMIT_ADVANCE')
+        self.assertEqual(record.salary_advance.status, 'APPROVED')
 
     def test_a_rejected_advance_reopens_and_a_new_one_can_be_raised(self):
         record = self._advance_record()
@@ -386,14 +383,12 @@ class AdvanceResolutionTests(_EmergencyFixture):
         self.assertEqual(record.status, Record.STATUS_IN_PROGRESS)
         self.assertEqual(self._events(record)[-2:], [Event.ADVANCE_VOIDED, Event.REOPENED])
 
-    def test_deleting_the_draft_advance_reopens_the_record(self):
+    def test_deleting_the_advance_reopens_the_record(self):
+        from service_payroll.models import SalaryAdvance
         record = self._advance_record()
-        with mock.patch(SIGNATORY):
-            self.client.post(f'{BASE}{record.pk}/resolve/advance/', {'submit_now': False}, format='json')
+        self._start_advance(record)
         record.refresh_from_db()
-        advance_id = record.salary_advance_id
-        response = self.client.delete(f'/api/service_payroll/salary-advances/{advance_id}/delete/')
-        self.assertIn(response.status_code, (status.HTTP_200_OK, status.HTTP_204_NO_CONTENT))
+        SalaryAdvance.objects.get(pk=record.salary_advance_id).delete()
         record.refresh_from_db()
         self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
         self.assertIsNone(record.salary_advance_id)
@@ -641,7 +636,10 @@ class DataMigrationTests(_EmergencyFixture):
         self._migrate(self.AFTER)
 
         def row(old_row):
-            return Record.objects.get(pk=old_row.pk)
+            # Only the columns this migration wrote: the schema is at AFTER, so anything the
+            # model gained later does not exist yet.
+            return Record.objects.only(
+                'status', 'resolution_route', 'resolution_source', 'amount_basis').get(pk=old_row.pk)
         self.assertEqual(row(placeholder).status, Record.STATUS_UNRESOLVED)
         self.assertEqual((row(in_flight).status, row(in_flight).resolution_route),
                          (Record.STATUS_IN_PROGRESS, Record.ROUTE_ADVANCE))
