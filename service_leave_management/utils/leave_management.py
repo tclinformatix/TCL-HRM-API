@@ -377,7 +377,7 @@ class LeaveManagement(AuditLogMixin):
                 signatory_title = "New Leave Request for Approval"
                 for approval in created_approvals:
                     layer = approval.signatory_layer 
-                    signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
+                    signatory_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
                 
                     signatory_link = notification_service.generate_link(f'leave-management/employee-leave-management/{leave_request.id}?company={leave_request.employee.employee_company.id}')
                     
