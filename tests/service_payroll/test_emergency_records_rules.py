@@ -272,6 +272,27 @@ class PayrollExcessTests(_Fixture):
         rows = [row for call in post.call_args_list for row in call.args[0]['employees']]
         self.assertEqual([r['net_salary'] for r in rows], ['48500.00'])
 
+    def test_paying_the_salary_in_full_from_the_screen_raises_the_confirmed_rest(self):
+        # The disbursement modal sends only the salary owed; the record's confirmed amount
+        # decides the excess.
+        record = self._excess_record()
+
+        response, _post = self._resolve_payroll(record, amounts={'ADV001': '48500.00'})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        record.refresh_from_db()
+        self.assertEqual(record.excess_advance.advance_amount, Decimal('11500.00'))
+        self.assertEqual(record.status, Record.STATUS_IN_PROGRESS)
+
+    def test_paying_part_of_the_salary_raises_no_excess(self):
+        record = self._excess_record()
+
+        response, _post = self._resolve_payroll(record, amounts={'ADV001': '20000.00'})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        record.refresh_from_db()
+        self.assertIsNone(record.excess_advance)
+
     def test_disbursing_the_excess_resolves_the_record(self):
         record = self._excess_record()
         self._resolve_payroll(record, amount='60000')
@@ -283,6 +304,9 @@ class PayrollExcessTests(_Fixture):
         record.refresh_from_db()
         self.assertEqual(record.status, Record.STATUS_RESOLVED)
         self.assertEqual(record.resolution_route, Record.ROUTE_PAYROLL)
+        # The resolved record shows both legs: the salary payment and the advance for the rest.
+        detail = self.client.get(f'{BASE}{record.pk}/fetch/').data
+        self.assertEqual(detail['resolution']['advance']['id'], record.excess_advance_id)
 
     def test_without_confirmation_more_than_the_salary_is_refused(self):
         record = self._record(self.ho_employee, self.period, amount='10000')

@@ -338,6 +338,8 @@ def resolution_state(record):
 
     if record.status == Record.STATUS_RESOLVED:
         route = record.resolution_route
+        # Paid from payroll with the rest as an advance: both legs are part of the outcome.
+        advance = advance or record.excess_advance
     elif excess_pending(record):
         # Paid from payroll, and the part above the salary owed is still to go out as an
         # advance recovered from the next period.
