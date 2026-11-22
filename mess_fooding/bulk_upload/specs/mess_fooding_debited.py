@@ -20,7 +20,7 @@ import datetime as dt
 import logging
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 from bulk_operations.registry import register_spec
 from bulk_operations.spec import (
@@ -39,6 +39,10 @@ from mess_fooding.models import MessFoodingCredited, MessFoodingDebited, MessFoo
 from mess_fooding.serializer.mess_fooding_debited_serializer import (
     MessFoodingDebitedCreateSerializer,
     MessFoodingDebitedUpdateSerializer,
+)
+from service_payroll.utils.utils_payroll.employment_period import (
+    annotate_exit_date,
+    employment_overlap_filter,
 )
 from system_manager.utils.private_user_data import PrivateUserData
 
@@ -101,12 +105,8 @@ class MessFoodingDebitedBulkUploadSpec(BulkUploadSpec):
     references = (
         ReferenceSpec(
             'employees', 'Ref - Employees', columns=('code', 'name'),
-            loader=lambda ctx: (
-                {'code': employee.employee_id, 'name': employee.employee_full_name()}
-                for employee in EmployeeBasicInformation.objects
-                .filter(employee_company=ctx.company, employee_status='Active')
-                .order_by('employee_id')
-            ),
+            # Late-bound: the function is defined below the class.
+            loader=lambda ctx: _employee_reference(ctx),
         ),
     )
 
@@ -296,6 +296,26 @@ class MessFoodingDebitedBulkUploadSpec(BulkUploadSpec):
                 changes=dict(serializer.data), record_id=instance.pk,
             )
         return instance, f'{employee.employee_id} — {date}'
+
+
+def _employee_reference(ctx):
+    """Active employees, plus anyone who left during the header's pay period.
+
+    Someone who resigned on 30 October still ate in October, so they belong in
+    the October sheet's dropdown. Same rule as `MetadataBuilder.add_employee(
+    include_exited_in_period=True)` and payroll's employment-period check.
+    """
+    period = mess_fooding_debited_bulk_spec._header(ctx).pay_period
+    queryset = annotate_exit_date(
+        EmployeeBasicInformation.objects.filter(employee_company=ctx.company)
+    ).filter(
+        Q(employee_status='Active')
+        | (Q(exit_date__isnull=False) & employment_overlap_filter(period))
+    ).order_by('employee_id')
+    return (
+        {'code': employee.employee_id, 'name': employee.employee_full_name()}
+        for employee in queryset
+    )
 
 
 mess_fooding_debited_bulk_spec = register_spec(MessFoodingDebitedBulkUploadSpec())
