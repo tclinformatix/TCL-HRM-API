@@ -35,6 +35,12 @@ class NotificationConsumer(AsyncWebsocketConsumer):
         payload = json.loads(text_data)
         action = payload.get("action")
 
+        # Client heartbeat: keeps Cloudflare from closing an idle socket, which
+        # made every open tab reconnect (and fetch a new ws-ticket) every ~100s.
+        if action == "ping":
+            await self.send(text_data=_dumps({"type": "pong"}))
+            return
+
         try:
             page = max(int(payload.get("page", 1)), 1)
             page_size = min(max(int(payload.get("page_size", 20)), 1), 100)
