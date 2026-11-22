@@ -17,6 +17,7 @@ from .utils_service_leavel_management import ServiceLeaveManagementUtils
 from notification.utils.service import notification_service
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from utils.storage_helpers import field_file_exists
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +249,7 @@ class LeaveManagement(AuditLogMixin):
         """
         leave_request = self._scoped_leave_request(pk)
         document = get_object_or_404(LeaveRequestDocuments,pk=document_id,leave_request=leave_request)
-        if not document.document or not os.path.isfile(document.document.path):
+        if not document.document or not field_file_exists(document.document):
             raise ValidationError("Document file not found")
         self.log_action(
             request=self.request,
@@ -502,9 +503,7 @@ class LeaveManagement(AuditLogMixin):
             removed_docs = self.request.data.getlist('removed_docs', []) if hasattr(self.request.data, 'getlist') else self.request.data.get('removed_docs', [])
             for doc in removed_docs:
                 file = LeaveRequestDocuments.objects.get(pk=doc)
-                path = file.document.path
-                if os.path.isfile(path):
-                    os.remove(path)
+                # The model's delete() removes the stored file too.
                 file.delete()
             for doc in documents:
                 LeaveRequestDocuments.objects.create(

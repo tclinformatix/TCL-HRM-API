@@ -30,6 +30,7 @@ from business_company.models import Company
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from .utils_salary_advance_statistics import SalaryAdvanceStatistics, DISBURSED_STATUSES, ACTIVE_STATUSES
 from system_manager.utils.private_user_data import PrivateUserData
+from utils.storage_helpers import read_field_file
 FONT_PATH = os.path.join(settings.BASE_DIR, 'utils', 'fonts', 'Kalpurush.ttf')
 if 'BanglaFont' not in pdfmetrics.getRegisteredFontNames():
     pdfmetrics.registerFont(TTFont('BanglaFont', FONT_PATH))
@@ -182,9 +183,9 @@ class SalaryAdvanceReportPDFRenderer:
         if not company or not company.logo:
             return None
         try:
-            logo_path = company.logo.path
-            if os.path.exists(logo_path):
-                logo = Image(logo_path, width=self.LOGO_MAX_WIDTH, height=self.LOGO_MAX_HEIGHT)
+            logo_data = read_field_file(company.logo)
+            if logo_data:
+                logo = Image(logo_data, width=self.LOGO_MAX_WIDTH, height=self.LOGO_MAX_HEIGHT)
                 logo.hAlign = 'LEFT'
                 return logo
             return None

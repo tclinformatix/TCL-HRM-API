@@ -9,6 +9,7 @@ import os
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 from django.db import transaction
 from django.utils import timezone
+from utils.storage_helpers import delete_field_file
 
 logger = logging.getLogger(__name__)
 
@@ -833,9 +834,7 @@ class LeaveRequestDocuments(models.Model):
         verbose_name_plural = "Leave Request Documents"
 
     def delete(self,*args, **kwargs):
-        
-        if os.path.isfile(self.document.path):
-            os.remove(self.document.path)
+        delete_field_file(self.document)
         super().delete()
 
 

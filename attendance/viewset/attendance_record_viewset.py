@@ -53,6 +53,7 @@ from system_manager.utils.audit_history_utils import get_instance_history,get_mo
 from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 from manage_permissions.manage_permission_decorators import require_permission
 from manage_permissions.crud_permissions import permission_gated_crud
+from utils.storage_helpers import field_file_exists, read_field_file
 
 WEEKLY_HOLIDAYS = 'Weekly Holidays'
 
@@ -3787,8 +3788,8 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     wordWrap='CJK'
                 )
                 
-                if company.logo and os.path.exists(company.logo.path):
-                    logo = Image(company.logo.path, width=100, height=100)
+                if company.logo and field_file_exists(company.logo):
+                    logo = Image(read_field_file(company.logo), width=100, height=100)
                     logo.hAlign = 'LEFT'
                 else:
                     logo = Spacer(1, 80)

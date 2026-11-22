@@ -323,7 +323,7 @@ class EmployeeAdditionalDocuments(models.Model):
         verbose_name_plural='Employee Additional Documents'
 
     def __str__(self):
-        return f"{self.employee_id.employee_full_name()} - {self.document.path}"
+        return f"{self.employee_id.employee_full_name()} - {self.document.name}"
 
 def getEmployeeNationalityDocumentPath(instance,filename):
     return f'emloyee_documents/nationality_documents/{instance.employee_id}/{filename}'

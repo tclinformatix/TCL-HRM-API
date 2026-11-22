@@ -32,7 +32,7 @@ from reportlab.platypus import (
 
 from system_manager.utils.numbered_canvas import NumberedCanvas
 
-from .branding import company_logo_path, nexora_logo_path
+from .branding import company_logo_stream, nexora_logo_path
 from .text_safety import UNICODE_FONT, escape_markup
 
 SECTION_BAND_COLOR = colors.HexColor('#D3D3D3')
@@ -93,18 +93,19 @@ class BasePDFExportUtil:
         return escape_markup(text, font=font)
 
     # ── logos ───────────────────────────────────────────────────────────────
-    def _logo_flowable(self, path, align):
-        if not path:
+    def _logo_flowable(self, source, align):
+        """``source`` is a file path or a file-like object (ReportLab takes both)."""
+        if not source:
             return ''
         try:
-            image = Image(path, width=LOGO_SIZE, height=LOGO_SIZE)
+            image = Image(source, width=LOGO_SIZE, height=LOGO_SIZE)
         except Exception:
             return ''
         image.hAlign = align
         return image
 
     def _get_company_logo(self):
-        return self._logo_flowable(company_logo_path(self.company), 'LEFT')
+        return self._logo_flowable(company_logo_stream(self.company), 'LEFT')
 
     def _get_nexora_logo(self):
         return self._logo_flowable(nexora_logo_path(), 'RIGHT')

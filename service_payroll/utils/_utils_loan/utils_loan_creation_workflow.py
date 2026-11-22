@@ -27,6 +27,7 @@ from django.utils.timezone import localtime, now
 from business_company.models import Company
 from datetime import date
 from dateutil.relativedelta import relativedelta
+from utils.storage_helpers import field_file_exists, read_field_file
 
 class LoanUtils:
 
@@ -316,8 +317,8 @@ class LoanUtils:
                 alignment=1
             )
             
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=90, height=90)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=90, height=90)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 90)

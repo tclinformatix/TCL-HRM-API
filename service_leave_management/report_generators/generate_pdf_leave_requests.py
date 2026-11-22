@@ -26,6 +26,7 @@ from employee.models import EmployeeBasicInformation,EmployeeContactInformation
 from business_company.models import Company
 from audit.utils import AuditLogMixin
 from django.utils.timezone import localtime, now
+from utils.storage_helpers import read_field_file
 User=get_user_model()
 
 
@@ -199,10 +200,10 @@ class LeaveRequestPDFGenerator(AuditLogMixin):
             return None
 
         try:
-            logo_path = company.logo.path
+            logo_data = read_field_file(company.logo)
 
-            if os.path.exists(logo_path):
-                logo = Image(logo_path, width=width, height=height)
+            if logo_data:
+                logo = Image(logo_data, width=width, height=height)
                 logo.hAlign = 'LEFT'
                 return logo
             else:

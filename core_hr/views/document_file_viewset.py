@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.shortcuts import get_object_or_404
-from django.http import HttpResponse, Http404
+from django.http import FileResponse, HttpResponse, Http404
 from django.core.exceptions import ValidationError
 from django_filters.rest_framework import DjangoFilterBackend
 import os
@@ -12,6 +12,7 @@ import mimetypes
 from core_hr.models import DocumentFile,DocumentRecieved
 from core_hr.serializers import DocumentFileSerializer
 from manage_permissions.crud_permissions import permission_gated_crud
+from utils.storage_helpers import field_file_exists
 from manage_permissions.manage_permission_decorators import require_permission
 
 
@@ -42,19 +43,20 @@ class DocumentFileViewSet(viewsets.ModelViewSet):
                 return Response({"error": "No file attached"}, 
                                 status=status.HTTP_404_NOT_FOUND)
 
-            file_path = document_file.document_file.path
-            
-            if not os.path.exists(file_path):
+            stored = document_file.document_file
+            if not field_file_exists(stored):
                 return Response({"error": "File not found"}, 
                                 status=status.HTTP_404_NOT_FOUND)
-            content_type, _ = mimetypes.guess_type(file_path)
+            file_name = os.path.basename(stored.name)
+            content_type, _ = mimetypes.guess_type(file_name)
             if not content_type:
                 content_type = 'application/octet-stream'
-            
-            with open(file_path, 'rb') as f:
-                response = HttpResponse(f.read(), content_type=content_type)
-                response['Content-Disposition'] = f'attachment; filename="{os.path.basename(file_path)}"'
-                return response
+
+            # Streams from whichever storage holds it (local disk or R2).
+            return FileResponse(
+                stored.open('rb'), as_attachment=True,
+                filename=file_name, content_type=content_type,
+            )
                 
         except Exception as e:
             return Response({"error": "An error occurred while downloading the file"},

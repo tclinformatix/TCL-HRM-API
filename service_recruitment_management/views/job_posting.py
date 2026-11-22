@@ -25,6 +25,7 @@ from ..serializers import (
     QuestionnaireListSerializer,
     JobQuestionnaireSectionPublishSerializer
 )
+from utils.storage_helpers import delete_field_file, field_file_exists
 
 
 class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
@@ -549,9 +550,9 @@ class JobPostingViewSet(AuditLogMixin, viewsets.ModelViewSet):
                         job_title = job.title
                         
                         # Remove cover image file if exists
-                        if job.cover_image and os.path.isfile(job.cover_image.path):
+                        if job.cover_image and field_file_exists(job.cover_image):
                             try:
-                                os.remove(job.cover_image.path)
+                                delete_field_file(job.cover_image)
                             except OSError as e:
                                 print(f"Warning: Could not delete cover image for job {job.id}: {e}")
                         

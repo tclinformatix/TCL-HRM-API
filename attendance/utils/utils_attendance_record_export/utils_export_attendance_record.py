@@ -26,6 +26,7 @@ from django.utils.timezone import localtime
 from system_manager.utils.private_user_data import PrivateUserData
 from attendance.report_context import ReportContext
 from attendance.metrics import attendance_rate, rate_or_zero
+from utils.storage_helpers import field_file_exists, read_field_file
 
 STATUS_COLORS_PDF = {
     'present':        colors.Color(198/255, 239/255, 206/255),   # Light green
@@ -306,8 +307,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             )
 
             # Prepare logo
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=90, height=90)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=90, height=90)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
@@ -637,8 +638,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             )
             
             # Header with logos
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=100, height=100)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=100, height=100)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
@@ -1277,8 +1278,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             )
 
             # Prepare logo
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=100, height=80)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=100, height=80)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
@@ -2132,8 +2133,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             )
 
             # Prepare logo
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=120, height=120)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=120, height=120)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
@@ -2794,12 +2795,12 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             logo = None
             if company.logo:
                 try:
-                    logo_path = company.logo.path
-                    print(f"Trying to load logo from database path: {logo_path}")
+                    logo_data = read_field_file(company.logo)
+                    print(f"Trying to load logo from storage: {company.logo.name}")
                     
                     # Check if file exists locally
-                    if os.path.exists(logo_path):
-                        logo = Image(logo_path, width=100, height=100)
+                    if logo_data:
+                        logo = Image(logo_data, width=100, height=100)
                         logo.hAlign = 'LEFT'
                         print("Logo loaded successfully from database")
                     else:
@@ -2813,8 +2814,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 logo = None
 
             # Add logo to story if it exists
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=100, height=100)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=100, height=100)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
@@ -4005,8 +4006,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             info_s     = _ps('If',  size=7,   align=1, leading=8.5)
 
             # ── 6. PAGE HEADER TABLE (logo | title | nexora) ─────────────────────
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=72, height=72)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=72, height=72)
             else:
                 logo = Spacer(72, 72)
 
@@ -4698,8 +4699,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
             )
 
             # Prepare logo
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=100, height=100)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=100, height=100)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
@@ -5341,8 +5342,8 @@ class ExportAttendanceRecordUtils(AuditLogMixin):
                 fontSize=15, spaceBefore=1, spaceAfter=2, alignment=1
             )
 
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=120, height=120)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=120, height=120)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)
