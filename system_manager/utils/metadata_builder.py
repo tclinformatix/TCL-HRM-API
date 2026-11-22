@@ -217,7 +217,14 @@ class MetadataBuilder:
             limit=20
         )
 
-    def add_employee(self,key="employees",status=[],limit=20,all=False):
+    def add_employee(self,key="employees",status=[],limit=20,all=False,include_exited_in_period=False):
+        """
+        include_exited_in_period: when True and the request carries `pay_period_id`
+        or `mess_fooding_header_id`, employees outside `status` (Resigned, Terminated,
+        ...) are still returned if they were employed for at least one day of that
+        pay period - e.g. someone who resigned on 30 October still shows up for
+        October. Without a resolvable period it behaves exactly like the status filter.
+        """
         from employee.models import EmployeeBasicInformation
         self.require_company()
         if all:
@@ -225,7 +232,18 @@ class MetadataBuilder:
         else:
             queryset = EmployeeBasicInformation.objects.filter(employee_company__id=self.company_id,employee_working_location__in=self.user_locations)
         if status != []:
-            queryset = queryset.filter(employee_status__in=status)
+            status_q = Q(employee_status__in=status)
+            pay_periods = self._resolve_pay_periods() if include_exited_in_period else []
+            if pay_periods:
+                from service_payroll.utils.utils_payroll.employment_period import (
+                    annotate_exit_date, employment_overlap_filter,
+                )
+                queryset = annotate_exit_date(queryset)
+                overlap_q = Q()
+                for pay_period in pay_periods:
+                    overlap_q |= employment_overlap_filter(pay_period)
+                status_q |= Q(exit_date__isnull=False) & overlap_q
+            queryset = queryset.filter(status_q)
         # Both filters are multi-select in the UI (`?location_id=20,19,1`).
         location_ids = csv_int_params(self.request.query_params.get('location_id'))
         if location_ids:
@@ -242,6 +260,26 @@ class MetadataBuilder:
             search_fields=["employee_id","employee_first_name","employee_middle_name","employee_last_name"],
             limit=limit
         )
+
+    def _resolve_pay_periods(self):
+        """Pay periods an exited employee may still be picked for, scoped to the company.
+
+        `pay_period_id`, else `mess_fooding_header_id`'s period. With neither, every
+        OPEN pay period - only OPEN periods accept new entries, so someone who left
+        during one of them is still a valid pick.
+        """
+        from service_payroll.models import PayPeriod
+        pay_period_id = self.request.query_params.get("pay_period_id")
+        mess_fooding_header_id = self.request.query_params.get("mess_fooding_header_id")
+        queryset = PayPeriod.objects.filter(company__id=self.company_id)
+        try:
+            if pay_period_id:
+                return list(queryset.filter(id=int(pay_period_id)))
+            if mess_fooding_header_id:
+                return list(queryset.filter(mess_fooding_header__id=int(mess_fooding_header_id)))
+        except (TypeError, ValueError):
+            return []
+        return list(queryset.filter(status='OPEN'))
 
     def add_leave(self,key='leave'):
         from service_leave_management.models import CompanyLeavePolicy
