@@ -31,6 +31,7 @@ from business_company.models import Company
 from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.private_user_data import PrivateUserData
 from ..models import SalaryChangeHistory
+from utils.storage_helpers import field_file_exists, read_field_file
 
 
 class SalaryAppraisalReportUtils(AuditLogMixin):
@@ -256,8 +257,8 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
         )
         
         # Header with company logo and Nexora logo
-        if company.logo and os.path.exists(company.logo.path):
-            company_logo = Image(company.logo.path, width=80, height=80)
+        if company.logo and field_file_exists(company.logo):
+            company_logo = Image(read_field_file(company.logo), width=80, height=80)
             company_logo.hAlign = 'LEFT'
         else:
             company_logo = Spacer(1, 80)

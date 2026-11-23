@@ -24,6 +24,7 @@ from core_hr.utils.notice_analytics import NoticeAnalytics
 from business_company.models import Company, CompanyDepartment, CompanyLocation
 from authentication.models import HRMUser
 from employee.models import EmployeeBasicInformation
+from utils.storage_helpers import delete_field_file, field_file_exists
 
 class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
     """
@@ -350,8 +351,8 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
             # Delete attachments with their files
             if attachments.exists():
                 for attachment in attachments:
-                    if attachment.file and os.path.exists(attachment.file.path):
-                        os.remove(attachment.file.path)
+                    if attachment.file and field_file_exists(attachment.file):
+                        delete_field_file(attachment.file)
                     attachment.delete()
             # Delete recipients
             if recipients.exists():
@@ -456,9 +457,9 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
                 {"error": "Attachment with this key was not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
-        if attachment.file and os.path.exists(attachment.file.path):
+        if attachment.file and field_file_exists(attachment.file):
             # Delete attachment file from storage and record of it
-            os.remove(attachment.file.path)
+            delete_field_file(attachment.file)
             attachment.delete()
             self.log_action(
                 request=request,
@@ -661,8 +662,8 @@ class NoticeViewSet(AuditLogMixin, viewsets.ModelViewSet):
                                 # Delete attachments with their files
                                 if attachments.exists():
                                     for attachment in attachments:
-                                        if attachment.file and os.path.exists(attachment.file.path):
-                                            os.remove(attachment.file.path)
+                                        if attachment.file and field_file_exists(attachment.file):
+                                            delete_field_file(attachment.file)
                                         attachment.delete()
                                 # Delete recipients
                                 if recipients.exists():

@@ -2,8 +2,9 @@
 Logo resolution shared by the PDF and Excel renderers, so both document headers
 show the same pair of marks.
 
-HRM owns ``business_company.Company``, so the company logo is a local file read
-off the model's ``FileField``. (ERP has to fetch the same image over HTTP from
+HRM owns ``business_company.Company``, so the company logo is read off the
+model's ``FileField`` through its storage -- local disk, or the private R2
+bucket in production, where there is no filesystem path. (ERP has to fetch the same image over HTTP from
 this service and cache it, which is why its copy of the renderer is far more
 involved here.) Either logo missing is a cosmetic problem only — every helper
 degrades to ``None`` rather than raising, because a company that never uploaded
@@ -11,9 +12,10 @@ a logo must still be able to export a report.
 """
 
 import os
-from io import BytesIO
 
 from django.conf import settings
+
+from utils.storage_helpers import field_file_exists, read_field_file
 
 #: First non-empty of these is used, so a company that only uploaded one of the
 #: variants still gets a mark on its reports.
@@ -37,22 +39,30 @@ def nexora_logo_path():
     return path if os.path.exists(path) else None
 
 
-def company_logo_path(company):
-    """Absolute path to the company's logo file, or None."""
+def company_logo_file(company):
+    """The first logo field whose file is actually stored, or None."""
     if company is None:
         return None
     for field in LOGO_FIELDS:
         file_field = getattr(company, field, None)
-        if not file_field:
-            continue
-        try:
-            path = file_field.path
-        except (ValueError, NotImplementedError):
-            # Non-filesystem storage (S3 and friends) has no local path.
-            continue
-        if path and os.path.exists(path):
-            return path
+        if field_file_exists(file_field):
+            return file_field
     return None
+
+
+def company_logo_path(company):
+    """Local path to the company's logo, or None.
+
+    Only meaningful on filesystem storage; on R2 this is always None. Prefer
+    ``company_logo_stream`` -- ReportLab and openpyxl both accept a stream.
+    """
+    file_field = company_logo_file(company)
+    if file_field is None:
+        return None
+    try:
+        return file_field.path
+    except (ValueError, NotImplementedError):
+        return None
 
 
 def company_logo_stream(company):
@@ -61,11 +71,7 @@ def company_logo_stream(company):
     openpyxl keeps the stream it is handed alive until the workbook is saved, so
     each caller gets its own buffer rather than a shared file handle.
     """
-    path = company_logo_path(company)
-    if not path:
+    file_field = company_logo_file(company)
+    if file_field is None:
         return None
-    try:
-        with open(path, 'rb') as handle:
-            return BytesIO(handle.read())
-    except OSError:
-        return None
+    return read_field_file(file_field)

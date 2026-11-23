@@ -25,6 +25,7 @@ the bug this fixes.
 
 import logging
 from service_payroll.utils.utils_payroll.utils_payroll_attendance_lock import unlock_attendance_for_run
+from service_payroll.utils.utils_payroll import run_summary
 from decimal import Decimal
 
 from django.db import transaction
@@ -126,6 +127,9 @@ class PayrollReversalUtils:
                 payroll_run.approved_at = None
                 payroll_run.approved_by = None
                 update_fields += ['approved_at', 'approved_by']
+                # The frozen bank/cash split belonged to that approval; the next one takes
+                # its own.
+                run_summary.clear_payment_snapshot(payroll_run)
             payroll_run.save(update_fields=update_fields)
 
         summary = {

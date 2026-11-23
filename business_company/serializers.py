@@ -5,6 +5,7 @@ from .models import (
     DepartmentType, CompanyDepartment, Designation
 )
 import os
+from utils.storage_helpers import delete_field_file
 
 class IndustrySerializer(serializers.ModelSerializer):
     class Meta:
@@ -35,12 +36,7 @@ class CompanyGroupSerializer(serializers.ModelSerializer):
             if field_name in validated_data and validated_data[field_name]:
                 old_file = getattr(instance, field_name)
                 if old_file:
-                    old_file_path = old_file.path
-                    if os.path.isfile(old_file_path):
-                        try:
-                            os.remove(old_file_path)
-                        except OSError as e:
-                            print(f"Error deleting old {field_name}: {e}")
+                    delete_field_file(old_file)
         
         return super().update(instance, validated_data)
 
@@ -98,12 +94,7 @@ class CompanySerializer(serializers.ModelSerializer):
             if field_name in validated_data and validated_data[field_name]:
                 old_file = getattr(instance, field_name)
                 if old_file:
-                    old_file_path = old_file.path
-                    if os.path.isfile(old_file_path):
-                        try:
-                            os.remove(old_file_path)
-                        except OSError as e:
-                            print(f"Error deleting old {field_name}: {e}")
+                    delete_field_file(old_file)
         
         return super().update(instance, validated_data)
     

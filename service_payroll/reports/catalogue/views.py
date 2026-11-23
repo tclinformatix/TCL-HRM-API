@@ -23,7 +23,8 @@ from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.private_user_data import PrivateUserData
 
 from ...models import (
-    BankAdvice, EmployeeLoan, LoanType, PayPeriod, PayrollRun, SalaryAdvance,
+    BankAdvice, EmergencyAdvancePayout, EmployeeLoan, LoanType, PayPeriod, PayrollRun,
+    SalaryAdvance,
 )
 from ..base.recovery import AGEING_BUCKETS, AGEING_OVERFLOW
 from ..base.views import (
@@ -75,6 +76,11 @@ class PayrollReportCatalogueViewSet(viewsets.ViewSet):
                 'payment_statuses': [{'id': 'PAID', 'name': 'Paid'},
                                      {'id': 'UNPAID', 'name': 'Unpaid'}],
                 'advice_statuses': _choices(BankAdvice.STATUS_CHOICES),
+                'emergency_statuses': _choices(EmergencyAdvancePayout.STATUS_CHOICES),
+                'emergency_routes': _choices(EmergencyAdvancePayout.ROUTE_CHOICES),
+                'emergency_date_bases': [{'id': 'created', 'name': 'When recorded'},
+                                         {'id': 'resolved', 'name': 'When resolved'},
+                                         {'id': 'route_started', 'name': 'When payment started'}],
                 'departments': [], 'designations': [], 'loan_types': [],
                 'pay_periods': [], 'employees': [], 'loans': [], 'advances': [],
                 'payroll_runs': [],
@@ -173,11 +179,14 @@ class LoanReportCatalogueViewSet(PayrollReportCatalogueViewSet):
 class AdvanceReportCatalogueViewSet(PayrollReportCatalogueViewSet):
     module = 'advance'
 
-    @require_permission([ADVANCE_REPORT_FEATURE], ['view'])
+    # The Emergency Payouts page shows one report from this catalogue (the emergency register)
+    # behind its own permission; the catalogue is only metadata and filter options, and each
+    # report still checks its own grant.
+    @require_permission([ADVANCE_REPORT_FEATURE, 'emergency-advance-payout'], ['view'])
     def list_catalogue(self, request):
         return self._catalogue(request)
 
-    @require_permission([ADVANCE_REPORT_FEATURE], ['view'])
+    @require_permission([ADVANCE_REPORT_FEATURE, 'emergency-advance-payout'], ['view'])
     def utils(self, request):
         return self._utils(request)
 

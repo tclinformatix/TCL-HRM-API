@@ -103,9 +103,21 @@ class PayrollDisbursementUtils:
 
         advice_amounts = None
         if advice is not None:
+            # What is *left* on each line, not the line itself: a letter paid across two
+            # batches pays each person's line once in total, never once per batch.
+            from service_payroll.utils.bank_advice_templates.generation import line_progress
+            progress = line_progress(advice)
+            settled = sorted(str(employee_id) for employee_id, row in progress.items()
+                             if row['settled'] and str(employee_id) in by_employee)
+            if settled:
+                raise ValidationError(
+                    f"{len(settled)} employee(s) in this batch have already been paid what "
+                    f"bank advice {advice.reference_no} instructed: {_shown(settled)}. "
+                    f"Take them out of the batch."
+                )
             advice_amounts = {
-                str(employee_id): money(amount)
-                for employee_id, amount in advice.lines.values_list('employee_id', 'amount')
+                str(employee_id): money(row['remaining'])
+                for employee_id, row in progress.items()
             }
 
         cleaned = {}
@@ -302,6 +314,12 @@ class PayrollDisbursementUtils:
         reversed_count = PayrollRecordPayment.objects.filter(
             payroll_run=payroll_run, status=PayrollRecordPayment.STATUS_POSTED,
         ).update(status=PayrollRecordPayment.STATUS_REVERSED, reversed_at=timezone.now())
+        # Advances converted into those payments are advances again, before the emergency
+        # records see them (a converted advance's record follows its advance).
+        from service_payroll.utils.utils_salary_advance.utils_advance_conversion import (
+            restore_converted_advances,
+        )
+        restore_converted_advances(payroll_run)
         # Emergency records those payments resolved are open again.
         on_payments_reversed(payroll_run)
         return reversed_count

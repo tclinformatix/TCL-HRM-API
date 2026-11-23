@@ -240,7 +240,7 @@ class BankAdviceLineSerializer(serializers.ModelSerializer):
 
 
 class BankAdviceSerializer(serializers.ModelSerializer):
-    lines = BankAdviceLineSerializer(many=True, read_only=True)
+    lines = serializers.SerializerMethodField()
     company_name = serializers.CharField(source='company.name', read_only=True)
     template_name = serializers.CharField(source='template.name', read_only=True)
     run_name = serializers.CharField(source='payroll_run.run_name', read_only=True)
@@ -274,6 +274,25 @@ class BankAdviceSerializer(serializers.ModelSerializer):
 
     def get_location_names(self, obj):
         return obj.location_names()
+
+    def get_lines(self, obj):
+        """The schedule, with how much of each line has been paid under this letter.
+
+        ``remaining`` is what a batch paying this advice would pay now; a ``settled``
+        line pays nothing more. Computed once for the advice, not per line.
+        """
+        from .generation import line_progress
+
+        progress = line_progress(obj)
+        rows = BankAdviceLineSerializer(obj.lines.all(), many=True).data
+        for row in rows:
+            entry = progress.get(row['employee'])
+            if entry is None:
+                continue
+            row['amount_paid'] = str(entry['paid'])
+            row['remaining'] = str(entry['remaining'])
+            row['settled'] = entry['settled']
+        return rows
 
     def validate_reference_no(self, value):
         reference = (value or '').strip()

@@ -19,7 +19,9 @@ from system_manager.utils.name_search import NameSearch
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from ..models import CompanySalaryAppraisalSettings, SalaryAppraisal
-from ..serializers.common import current_salary_assignment
+from ..serializers.common import (
+    current_salary_assignment, designation_details, named_details, salary_structure_details,
+)
 from ..serializers.salary_appraisal_serializer import (
     AutoSalaryAppraisalApproveSerializer,
     SalaryAppraisalCreateSerializer,
@@ -161,7 +163,15 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             assignment = current_salary_assignment(employee)
             if assignment is None:
                 raise ValidationError("No active salary structure found")
-            return EmployeeSalaryStructureDetailSerializer(assignment).data
+            data = dict(EmployeeSalaryStructureDetailSerializer(assignment).data)
+            # The employee's placement today, so the form can default the final_* fields to it.
+            data["current_placement"] = {
+                "designation": designation_details(employee.employee_designation),
+                "salary_structure": salary_structure_details(assignment.salary_structure),
+                "working_location": named_details(employee.employee_working_location),
+                "department": named_details(employee.employee_department),
+            }
+            return data
         except Exception:
             raise
 

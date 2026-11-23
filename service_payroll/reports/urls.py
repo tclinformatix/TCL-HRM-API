@@ -23,6 +23,7 @@ from .advance_pay_period.views import AdvancePayPeriodReportViewSet
 from .advance_recovery_schedule.views import AdvanceRecoveryScheduleReportViewSet
 from .advance_register.views import AdvanceRegisterReportViewSet
 from .advance_statement.views import AdvanceStatementReportViewSet
+from .emergency_payout_register.views import EmergencyPayoutRegisterReportViewSet
 from .catalogue.views import (
     AdvanceReportCatalogueViewSet, LoanReportCatalogueViewSet,
     PayrollReportCatalogueHubViewSet,
@@ -66,6 +67,7 @@ ADVANCE_REPORT_VIEWSETS = {
     'advance-approval-pipeline': AdvanceApprovalPipelineReportViewSet,
     'advance-statement': AdvanceStatementReportViewSet,
     'advance-employee-history': AdvanceEmployeeHistoryReportViewSet,
+    'emergency-payout-register': EmergencyPayoutRegisterReportViewSet,
 }
 
 

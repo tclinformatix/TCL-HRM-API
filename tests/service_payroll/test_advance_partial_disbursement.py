@@ -49,6 +49,18 @@ def _batch_answer(payload):
 
 
 class _PartialAdvanceFixture(_AdvanceFixture):
+    """The June run is finalised, not yet approved: paying an advance out in parts happens
+    before its period's payroll is approved. Once it is, what is left is converted to a
+    salary payment instead (test_advance_conversion)."""
+
+    def setUp(self):
+        super().setUp()
+        self.run.status = 'FINALIZED'
+        self.run.save(update_fields=['status'])
+
+    def _approve_run(self):
+        self.run.status = 'APPROVED'
+        self.run.save(update_fields=['status'])
 
     def _disburse(self, advance, amount=None, **extra):
         body = {'company_id': self.company.pk, 'payment_method': 'CASH', **extra}
@@ -298,8 +310,11 @@ class PayrollTests(_PartialAdvanceFixture):
     def test_the_balance_can_be_paid_after_the_periods_salary_and_is_recovered_later(self):
         advance = self._advance('APPROVED')
         self._disburse_ok(advance, '4000')
+        self._approve_run()
         self._pay(['ADV001'])
 
+        # Paid in full, so there is no salary left to convert it into: the balance is paid
+        # out as an advance and recovered from a later period.
         self._disburse_ok(advance, '6000')
 
         self.assertEqual(advance.status, 'DISBURSED')
@@ -307,6 +322,7 @@ class PayrollTests(_PartialAdvanceFixture):
 
     def test_the_first_payment_is_still_refused_after_the_salary_is_paid(self):
         advance = self._advance('APPROVED')
+        self._approve_run()
         self._pay(['ADV001'])
         response = self._disburse(advance, '4000')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)

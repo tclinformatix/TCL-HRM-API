@@ -296,6 +296,14 @@ class ERPAccountingClient:
             params['bank_account_id'] = str(bank_account_id)
         return self._call('get', 'cheque-books/', params=params, read_only=True)
 
+    def cheque_leaves(self, company_reference_id, cheque_book_id):
+        """The free pages of one cheque book, in page order — for choosing which page a
+        cheque is written on rather than always the next free one."""
+        return self._call('get', 'cheque-leaves/', params={
+            'company_reference_id': str(company_reference_id),
+            'cheque_book_id': str(cheque_book_id),
+        }, read_only=True)
+
     def cost_centers(self, company_reference_id, location_reference_id=None):
         """
         Cost centers and the projects behind them.

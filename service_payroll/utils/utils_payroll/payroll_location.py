@@ -170,3 +170,50 @@ def uncovered_message(employee, location):
         f"{employee.employee_id} has no salary or working location set. Set one in their basic "
         f"information before calculating."
     )
+
+
+
+def apply_record_location_change(record, location_id, user=None):
+    """
+    Move ``record`` - and its employee - to the salary location ``location_id``.
+
+    The record sheet lets an operator pick a row's Salary Location from the run's own
+    locations. The record moves through ``change_record_payroll_location`` (record, its
+    "as calculated" mirror, an audit row, and an ERP reclass if the run was accrued), and
+    the employee's ``employee_salary_location`` follows, so a recalculation and every later
+    run agree with the sheet.
+
+    The sheet sends every row back whole, so a missing id, or the id the record already
+    has, is an echo and changes nothing. Returns whether anything changed.
+
+    ``record`` is updated in memory as well: the caller saves it afterwards, and a stale
+    ``payroll_location`` on that save would undo the move.
+    """
+    from django.core.exceptions import ValidationError
+    from business_company.models import CompanyLocation
+    from .payroll_location_change import change_record_payroll_location
+
+    if location_id in (None, ''):
+        return False
+    try:
+        location_id = int(location_id)
+    except (TypeError, ValueError):
+        raise ValidationError(f"Invalid salary location: {location_id!r}.")
+    if location_id == record.payroll_location_id:
+        return False
+
+    location = CompanyLocation.objects.filter(
+        pk=location_id, company_id=record.payroll_run.company_id).first()
+    if location is None:
+        raise ValidationError(f"Location {location_id} does not belong to this company.")
+
+    # Refuses a location outside the run's own (the sheet offers only those).
+    change_record_payroll_location(
+        record, location, 'Changed on the payroll record sheet', user=user)
+    record.payroll_location = location
+
+    employee = record.employee
+    if employee.employee_salary_location_id != location.pk:
+        employee.employee_salary_location = location
+        employee.save(update_fields=['employee_salary_location'])
+    return True

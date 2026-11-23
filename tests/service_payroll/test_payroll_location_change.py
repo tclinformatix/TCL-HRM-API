@@ -139,3 +139,51 @@ class LocationChangeTests(PayrollEngineTestCase):
         self.record.refresh_from_db()
         self.assertEqual(self.record.payroll_location, self.location_b)
         self.assertEqual(PayrollRecordLocationChange.objects.filter(payroll_record=self.record).count(), 1)
+
+
+class SheetLocationEditTests(PayrollEngineTestCase):
+    """The Salary Location dropdown on the record sheet, saved through the sheet's update."""
+
+    def setUp(self):
+        super().setUp()
+        from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+        self.utils = PayrollUtils
+        self.run = self._payroll_run(self.period_jan, [self.location_a, self.location_b],
+                                     [self.employee_a], 'Sheet')
+        self.record = self._calculate(self.run, self.employee_a)
+
+    def _save(self, **overrides):
+        record = PayrollRecord.objects.get(pk=self.record.pk)
+        payload = {
+            'id': record.pk,
+            'base_salary': str(record.base_salary),
+            'allowances': record.allowances or {},
+            'attendance_deductions': record.attendance_deductions or {},
+            'loan_deductions': record.loan_deductions or {},
+            'advance_deductions': record.advance_deductions or {},
+            'employee_payroll_location_id': record.payroll_location_id,
+        }
+        payload.update(overrides)
+        self.utils.update_payroll_record_calculation(payload)
+        return PayrollRecord.objects.get(pk=self.record.pk)
+
+    def test_picking_a_location_moves_the_record_and_the_employee(self):
+        record = self._save(employee_payroll_location_id=self.location_b.pk)
+        self.employee_a.refresh_from_db()
+        self.assertEqual(record.payroll_location, self.location_b)
+        self.assertEqual(self.employee_a.employee_salary_location, self.location_b)
+        self.assertEqual(PayrollRecordLocationChange.objects.filter(payroll_record=record).count(), 1)
+
+    def test_an_echoed_location_changes_nothing(self):
+        record = self._save()
+        self.assertEqual(record.payroll_location, self.location_a)
+        self.assertFalse(PayrollRecordLocationChange.objects.filter(payroll_record=record).exists())
+
+    def test_a_location_outside_the_run_is_refused(self):
+        from rest_framework import serializers
+        outside = CompanyLocation.objects.create(
+            company=self.company, name='Site C', short_name='SC', location_id_prefix='C',
+            address_line1='3 C Road', city='Dhaka', country='BD')
+        with self.assertRaises(serializers.ValidationError):
+            self._save(employee_payroll_location_id=outside.pk)
+        self.assertEqual(PayrollRecord.objects.get(pk=self.record.pk).payroll_location, self.location_a)

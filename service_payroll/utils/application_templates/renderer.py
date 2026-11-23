@@ -16,7 +16,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
-from report_engine.branding import company_logo_path
+from report_engine.branding import company_logo_file
 from report_engine.document_pdf_utils import BOX_COLOR, GRID_COLOR, DocumentPDFExportUtil
 from report_engine.formatting import build_report_filename
 from report_engine.pdf_base import SECTION_BAND_COLOR
@@ -78,7 +78,7 @@ class ApplicationRenderer:
             'company_address': (company.get_company_address()
                                 if company and hasattr(company, 'get_company_address')
                                 else ''),
-            'logo_available': bool(company_logo_path(company)) and block['show_logo'],
+            'logo_available': company_logo_file(company) is not None and block['show_logo'],
         }
 
     def _resolve_ref_date(self, block):

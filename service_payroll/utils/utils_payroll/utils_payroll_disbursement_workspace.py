@@ -38,6 +38,7 @@ from service_payroll.utils.utils_payroll.utils_payroll_disbursement import (
     PayrollDisbursementUtils, money,
 )
 from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
+from system_manager.utils.query_params import csv_int_params
 
 #: The states a record can be listed under on the page.
 STATE_PAYABLE = 'payable'   # still owed something, not held — what "To Pay" shows
@@ -180,6 +181,7 @@ class PayrollDisbursementWorkspaceUtils:
         The run's records with what each is owed, what was paid, and any hold.
 
         ``state`` narrows to one tab (see ``STATES``), ``location_id`` to one site,
+        ``payroll_group_id`` (comma-separated) to members of any of those payroll groups,
         ``start_date`` / ``end_date`` (YYYY-MM-DD, inclusive) to records settled in that range
         of ``payment_date``, and ``search`` to whoever matches — fuzzily, as the employee list
         does. Filtering is done
@@ -215,6 +217,11 @@ class PayrollDisbursementWorkspaceUtils:
         for param, lookup in (('start_date', 'payment_date__gte'), ('end_date', 'payment_date__lte')):
             if params.get(param):
                 queryset = queryset.filter(**{lookup: self._date_param(params, param)})
+        # Payroll groups ("Operators", "Drivers"): any of the chosen groups. A screen filter
+        # only - ``counts`` below stays the whole run, and no report reads groups.
+        group_ids = csv_int_params(params.get('payroll_group_id'))
+        if group_ids:
+            queryset = queryset.filter(employee__payroll_group_membership__group_id__in=group_ids)
 
         fuzzy = PayrollSearch.record()
         tiebreak = ('employee__employee_id',)

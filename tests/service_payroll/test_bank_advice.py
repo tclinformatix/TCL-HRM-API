@@ -861,3 +861,68 @@ class BankAccountSourceTests(_AdviceFixture):
         self.assertEqual(row['account_number'], '0021021000555444')
         self.assertNotIn('NO_ACCOUNT', row['flags'])
         self.assertIn('NON_BANK_METHOD', row['flags'])
+
+
+class AdviceGenerationWithAmountsTests(_AdviceFixture):
+    """A letter raised for a part-payment batch advises the part, not the whole salary."""
+
+    def _codes(self):
+        return [self.ho_employee.employee_id, self.site_employee.employee_id]
+
+    def test_named_amounts_become_the_line_amounts(self):
+        advice = self._generate(location_ids=None, employee_ids=self._codes(),
+                                amounts={self.ho_employee.employee_id: '20000.00'})
+        lines = dict(advice.lines.values_list('employee_id', 'amount'))
+        self.assertEqual(lines[self.ho_employee.employee_id], Decimal('20000.00'))
+        # Not named — advised for everything still owed, as before.
+        self.assertEqual(lines[self.site_employee.employee_id], Decimal('92500.00'))
+
+    def test_total_and_words_follow_the_part_amounts(self):
+        advice = self._generate(location_ids=None, employee_ids=self._codes(),
+                                amounts={self.ho_employee.employee_id: '20000',
+                                         self.site_employee.employee_id: '30000.50'})
+        self.assertEqual(advice.total_amount, Decimal('50000.50'))
+        self.assertIn('Fifty Thousand', advice.amount_in_words)
+
+    def test_an_amount_above_what_is_owed_is_refused(self):
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(location_ids=None, employee_ids=self._codes(),
+                           amounts={self.ho_employee.employee_id: '48500.01'})
+        self.assertIn(self.ho_employee.employee_id, str(caught.exception))
+        self.assertFalse(BankAdvice.objects.exists())
+
+    def test_zero_and_three_decimal_amounts_are_refused(self):
+        for bad in ('0', '-5', '100.005', 'abc'):
+            with self.subTest(amount=bad), self.assertRaises(ValidationError):
+                self._generate(location_ids=None, employee_ids=self._codes(),
+                               amounts={self.ho_employee.employee_id: bad})
+
+    def test_an_amount_for_somebody_off_the_schedule_is_refused(self):
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(location_ids=None,
+                           employee_ids=[self.ho_employee.employee_id],
+                           amounts={self.site_employee.employee_id: '100.00'})
+        self.assertIn(self.site_employee.employee_id, str(caught.exception))
+
+    def test_the_endpoint_accepts_amounts(self):
+        # ERP is unreachable in tests; the letter is still raised from the typed bank.
+        response = self.client.post(
+            '/api/service_payroll/payroll/bank-advice/generate/',
+            {'payroll_run_id': self.run.pk, 'employee_ids': self._codes(),
+             'bank_name': 'Trust Bank Ltd',
+             'amounts': {self.ho_employee.employee_id: '1000.00'}},
+            format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        line = next(row for row in response.data['lines']
+                    if row['employee'] == self.ho_employee.employee_id)
+        self.assertEqual(Decimal(line['amount']), Decimal('1000.00'))
+        self.assertEqual(Decimal(line['remaining']), Decimal('1000.00'))
+        self.assertFalse(line['settled'])
+
+    def test_the_endpoint_refuses_amounts_that_are_not_a_mapping(self):
+        response = self.client.post(
+            '/api/service_payroll/payroll/bank-advice/generate/',
+            {'payroll_run_id': self.run.pk, 'employee_ids': self._codes(),
+             'bank_name': 'Trust Bank Ltd', 'amounts': ['1000']},
+            format='json')
+        self.assertEqual(response.status_code, 400)

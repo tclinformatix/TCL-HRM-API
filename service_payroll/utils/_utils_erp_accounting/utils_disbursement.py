@@ -789,6 +789,17 @@ class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
         # made. Applying them to later parts would strand the balance: payroll skips a part-paid
         # advance, so its period's salary can be paid before the advance is finished, and it
         # could then never reach DISBURSED or be recovered.
+        #
+        # Except one: once the period's payroll is approved, nothing more of it is disbursed
+        # as an advance - the remainder is converted to a salary payment instead, which is
+        # what keeps it from being stranded. See utils_advance_conversion.
+        from service_payroll.utils.utils_salary_advance.utils_advance_conversion import (
+            approved_run_reason,
+        )
+        reason = approved_run_reason(parent)
+        if reason:
+            raise ValidationError(reason)
+
         if parent.status == 'PARTIALLY_DISBURSED':
             return
 
@@ -805,7 +816,8 @@ class AdvanceDisbursementUtilsBase(DisbursementUtilsBase):
         from service_payroll.utils.utils_salary_advance.utils_advance_headroom import (
             AdvanceHeadroom, is_capped_advance,
         )
-        if is_capped_advance(parent):
+        from service_payroll.utils.utils_emergency_advance_payout.rules import uncapped
+        if is_capped_advance(parent) and not uncapped(parent):
             refusal = AdvanceHeadroom(
                 parent.employee, parent.recovery_start_period, exclude_pk=parent.pk,
             ).refusal(parent.advance_amount, check_net=False)

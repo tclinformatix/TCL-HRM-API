@@ -105,9 +105,17 @@ class PrecheckEndpointTests(_AdvanceFixture):
 
 class DisbursementRefusalTests(_AdvanceFixture):
 
-    def test_an_approved_advance_is_disbursable_while_the_salary_is_unpaid(self):
+    def test_an_approved_advance_is_disbursable_before_its_payroll_is_approved(self):
+        self.run.status = 'FINALIZED'
+        self.run.save(update_fields=['status'])
         advance = self._advance('APPROVED')
         AdvanceDisbursementUtils(None).assert_disbursable(advance)
+
+    def test_once_its_payroll_is_approved_it_must_be_converted_instead(self):
+        from rest_framework.exceptions import ValidationError
+        advance = self._advance('APPROVED')  # the fixture's June run is APPROVED, unpaid
+        with self.assertRaisesMessage(ValidationError, 'Convert it to a salary payment'):
+            AdvanceDisbursementUtils(None).assert_disbursable(advance)
 
     def test_disbursing_after_the_salary_is_paid_is_refused(self):
         advance = self._advance('APPROVED')
@@ -129,7 +137,7 @@ class DisbursementRefusalTests(_AdvanceFixture):
         response = self.client.post(
             '/api/service_payroll/salary-advances/disburse-batch/',
             {'company_id': self.company.pk, 'payment_method': 'BANK',
-             'items': [{'id': unpaid.pk}, {'id': paid.pk}]}, format='json')
+             'items': [{'id': paid.pk}, {'id': unpaid.pk}]}, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
         self.assertIn('already been disbursed', response.data['error'])

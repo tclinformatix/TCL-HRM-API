@@ -20,6 +20,7 @@ from decimal import Decimal
 from core_hr.models import DocumentRequest
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Max
+from utils.storage_helpers import delete_field_file
 
 # Columns on EmployeeBasicInformation that exist purely to make the employee
 # list searchable (normalised name + soundex codes, maintained by a database
@@ -92,12 +93,7 @@ class EmployeeBasicInformationSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         if 'employee_photo' in validated_data and validated_data['employee_photo']:
             if instance.employee_photo:
-                old_photo_path = instance.employee_photo.path 
-                if os.path.isfile(old_photo_path):
-                    try:
-                        os.remove(old_photo_path)
-                    except OSError as e:
-                        print(f"Error deleting old photo: {e}")
+                delete_field_file(instance.employee_photo)
 
         
         return super().update(instance, validated_data)
@@ -203,12 +199,7 @@ class EmployeeEducationalInformationSerializer(serializers.ModelSerializer):
             if field_name in validated_data and validated_data[field_name]:
                 old_file = getattr(instance, field_name)
                 if old_file:
-                    old_file_path = old_file.path
-                    if os.path.isfile(old_file_path):
-                        try:
-                            os.remove(old_file_path)
-                        except OSError as e:
-                            print(f"Error deleting old {field_name}: {e}")
+                    delete_field_file(old_file)
         
         return super().update(instance, validated_data)
     
@@ -286,12 +277,7 @@ class EmployeeWorkExperienceSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         if 'employee_previous_organization_experience_certificate' in validated_data and validated_data['employee_previous_organization_experience_certificate']:
             if instance.employee_previous_organization_experience_certificate:
-                old_file_path = instance.employee_previous_organization_experience_certificate.path
-                if os.path.isfile(old_file_path):
-                    try:
-                        os.remove(old_file_path)
-                    except OSError as e:
-                        print(f"Error deleting old experience certificate: {e}")
+                delete_field_file(instance.employee_previous_organization_experience_certificate)
         
         return super().update(instance, validated_data)
     
@@ -329,12 +315,7 @@ class EmployeeNationalityInformationSerializer(serializers.ModelSerializer):
             if field_name in validated_data and validated_data[field_name]:
                 old_file = getattr(instance, field_name)
                 if old_file:
-                    old_file_path = old_file.path
-                    if os.path.isfile(old_file_path):
-                        try:
-                            os.remove(old_file_path)
-                        except OSError as e:
-                            print(f"Error deleting old {field_name}: {e}")
+                    delete_field_file(old_file)
         
         return super().update(instance, validated_data)
     

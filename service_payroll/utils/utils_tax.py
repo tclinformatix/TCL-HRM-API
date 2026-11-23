@@ -11,6 +11,7 @@ import os,ast,re
 import pandas as pd
 from django.http import HttpResponse
 from reportlab.lib import colors
+from utils.storage_helpers import field_file_exists, read_field_file
 
 class TaxCalculationService:
     """Service class for tax calculations using tax brackets"""
@@ -606,8 +607,8 @@ class TaxDataExportService:
 
         company = totals_data['company_obj']
 
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=120, height=120)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=120, height=120)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 80)

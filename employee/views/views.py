@@ -46,6 +46,7 @@ from employee.utils.utils_employee.employee_utils import EmployeeUtils
 from system_manager.utils.pagination import Pagination
 from django.db.models import Q
 from authentication.session_security import set_default_password
+from utils.storage_helpers import delete_field_file
 
 
 class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
@@ -325,65 +326,43 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
 
                 if employee.employee_photo:
-                    path = employee.employee_photo.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(employee.employee_photo)
 
                 educational_info = EmployeeEducationalInformation.objects.filter(employee_id=employee).first()
                 if educational_info:
                     if educational_info.employee_bachelor_certificate:
-                        path = educational_info.employee_bachelor_certificate.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(educational_info.employee_bachelor_certificate)
 
                     if educational_info.employee_diploma_certificate:
-                        path = educational_info.employee_diploma_certificate.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(educational_info.employee_diploma_certificate)
 
                     if educational_info.employee_hsc_certificate:
-                        path = educational_info.employee_hsc_certificate.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(educational_info.employee_hsc_certificate)
 
                     if educational_info.employee_phd_certificate:
-                        path = educational_info.employee_phd_certificate.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(educational_info.employee_phd_certificate)
 
                     if educational_info.employee_ssc_certificate:
-                        path = educational_info.employee_ssc_certificate.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(educational_info.employee_ssc_certificate)
 
                     if educational_info.employee_master_certificate:
-                        path = educational_info.employee_master_certificate.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(educational_info.employee_master_certificate)
 
                 work_experience = EmployeeWorkExperience.objects.filter(employee_id=employee).first()
                 if work_experience:
                     if work_experience.employee_previous_organization_experience_certificate:
-                        path = work_experience.employee_previous_organization_experience_certificate.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(work_experience.employee_previous_organization_experience_certificate)
 
                 nationality_info = EmployeeNationalityInformation.objects.filter(employee_id = employee).first()
                 if nationality_info:
                     if nationality_info.employee_passport_scanned_copy:
-                        path = nationality_info.employee_passport_scanned_copy.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(nationality_info.employee_passport_scanned_copy)
 
                     if nationality_info.employee_national_id_scanned_copy:
-                        path = nationality_info.employee_national_id_scanned_copy.path
-                        if os.path.isfile(path):
-                            os.remove(path)
+                        delete_field_file(nationality_info.employee_national_id_scanned_copy)
 
                     if nationality_info.employee_other_nationality_document:
-                        path = nationality_info.employee_other_nationality_document.path
-                        if os.path.isfile(path):
-                            os.remove(path)  
+                        delete_field_file(nationality_info.employee_other_nationality_document)
 
                 try:
                     hrm_user = HRMUser.objects.get(employee_profile=employee)
@@ -924,44 +903,28 @@ class EmployeeEducationalInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             
             with transaction.atomic():
                 if educational_info.employee_bachelor_certificate:
-                    path = educational_info.employee_bachelor_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(educational_info.employee_bachelor_certificate)
 
                 if educational_info.employee_diploma_certificate:
-                    path = educational_info.employee_diploma_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(educational_info.employee_diploma_certificate)
 
                 if educational_info.employee_hsc_certificate:
-                    path = educational_info.employee_hsc_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(educational_info.employee_hsc_certificate)
 
                 if educational_info.employee_phd_certificate:
-                    path = educational_info.employee_phd_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(educational_info.employee_phd_certificate)
 
                 if educational_info.employee_jsc_certificate:
-                    path = educational_info.employee_jsc_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(educational_info.employee_jsc_certificate)
 
                 if educational_info.employee_psc_certificate:
-                    path = educational_info.employee_psc_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(educational_info.employee_psc_certificate)
 
                 if educational_info.employee_ssc_certificate:
-                    path = educational_info.employee_ssc_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(educational_info.employee_ssc_certificate)
 
                 if educational_info.employee_master_certificate:
-                    path = educational_info.employee_master_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(educational_info.employee_master_certificate)
 
                 educational_info.delete()
                 
@@ -1093,9 +1056,7 @@ class EmployeeWorkExperienceViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
 
                 if work_experience.employee_previous_organization_experience_certificate:
-                    path = work_experience.employee_previous_organization_experience_certificate.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(work_experience.employee_previous_organization_experience_certificate)
 
                 work_experience.delete()
                 
@@ -1228,19 +1189,13 @@ class EmployeeNationalityInformationViewSet(AuditLogMixin, viewsets.ViewSet):
             with transaction.atomic():
 
                 if nationality_info.employee_passport_scanned_copy:
-                    path = nationality_info.employee_passport_scanned_copy.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(nationality_info.employee_passport_scanned_copy)
 
                 if nationality_info.employee_national_id_scanned_copy:
-                    path = nationality_info.employee_national_id_scanned_copy.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(nationality_info.employee_national_id_scanned_copy)
 
                 if nationality_info.employee_other_nationality_document:
-                    path = nationality_info.employee_other_nationality_document.path
-                    if os.path.isfile(path):
-                        os.remove(path)
+                    delete_field_file(nationality_info.employee_other_nationality_document)
 
                 nationality_info.delete()
                 

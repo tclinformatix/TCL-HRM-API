@@ -32,7 +32,7 @@ from service_payroll.utils.utils_payroll.calculation.outstanding import carried_
 from service_payroll.utils.utils_payroll.calculation import families
 from service_payroll.utils.utils_payroll import sheet_layout
 from service_payroll.utils.utils_payroll.run_summary import (
-    build_run_summary, payroll_statement_payment_details,
+    build_run_summary, record_payment_details,
 )
 from system_manager.utils.numbered_canvas import NumberedCanvas
 from system_manager.utils.error_handler import flatten_error
@@ -1402,7 +1402,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     deduction_categories[_] = Decimal(k)
                     deduction_total += Decimal(k)
 
-                payment_method_type, bank_name, account_number = payroll_statement_payment_details(employee_obj)
+                payment_method_type, bank_name, account_number = record_payment_details(record)
 
                 # Location breakdowns follow the salary location, falling back to the
                 # working location - the same rule the location filter above applies.
@@ -1815,7 +1815,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     gross = Decimal(str(record.gross_salary or 0))
                     net = Decimal(str(max(0, record.net_salary or 0)))
 
-                    payment_method_type, bank_name, _account_number = payroll_statement_payment_details(record.employee)
+                    payment_method_type, bank_name, _account_number = record_payment_details(record)
 
                     is_bank = payment_method_type == 'BANK'
                     bank_name = str(bank_name or '').strip()
@@ -2263,13 +2263,14 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                             'amount': float(item.amount)
                         })
                 
-                try:
-                    bank_info = record.employee.employeebankinformation
-                    bank_name = bank_info.bank_name or "Not Available"
-                    account_number = bank_info.account_number or "Not Available"
-                except:
-                    bank_name = "Not Available"
-                    account_number = "Not Available"
+                # Classified by the same rule as the run statement's Summary, and frozen at
+                # approval the same way, so the two never disagree on cash vs bank.
+                payment_type, bank_name, account_number = record_payment_details(record)
+                if payment_type == 'CASH':
+                    bank_name = account_number = "Not Available"
+                else:
+                    bank_name = bank_name or "Not Available"
+                    account_number = account_number or "Not Available"
 
                 # Employee record data
                 employee_record = {

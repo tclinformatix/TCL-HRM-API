@@ -456,6 +456,10 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
 
             template = resolve_template(payroll_run.company,
                                         data.get('template_id') or data.get('template'))
+            amounts = data.get('amounts') or None
+            if amounts is not None and not isinstance(amounts, dict):
+                raise ValidationError(
+                    "'amounts' must map employee ids to the amount to advise.")
             advice = generation.generate_advice(
                 payroll_run,
                 company=payroll_run.company,
@@ -476,6 +480,7 @@ class BankAdviceViewSet(AuditLogMixin, ERPLookupProxyBase, _AdviceViewSetBase):
                 advice_date=parse_date(data.get('advice_date'), 'advice_date'),
                 reference_no=(data.get('reference_no') or '').strip(),
                 notes=(data.get('notes') or '').strip(),
+                amounts=amounts,
                 actor=self._actor(request))
 
             self.log_action('CREATE', advice)

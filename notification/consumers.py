@@ -7,6 +7,11 @@ from .serializers import UserNotificationSerializer
 from django.core.paginator import Paginator
 from django.utils.dateparse import parse_date
 from django.db.models import Q
+from asgiref.sync import sync_to_async
+from manage_permissions.cache import (
+    VERSION_GROUP as PERMISSION_VERSION_GROUP,
+    get_version as get_permission_version,
+)
 
 def _dumps(data):
     return json.dumps(data, cls=DjangoJSONEncoder)
@@ -22,18 +27,35 @@ class NotificationConsumer(AsyncWebsocketConsumer):
 
         self.group_name = f"notifications_{user.id}"
         await self.channel_layer.group_add(self.group_name, self.channel_name)
+        # Permission changes are pushed here instead of polled (see
+        # manage_permissions.cache._broadcast_version).
+        await self.channel_layer.group_add(PERMISSION_VERSION_GROUP, self.channel_name)
         await self.accept()
 
         data = await self.get_notifications(user, page=1, page_size=20)
         await self.send(text_data=_dumps({"type": "initial", "notifications": data}))
+        # The current version on every (re)connect, so a tab that was offline
+        # while permissions changed catches up without polling.
+        version = await sync_to_async(get_permission_version)()
+        await self.send(text_data=_dumps({"type": "permission_version", "version": version}))
 
     async def disconnect(self, close_code):
         if hasattr(self, "group_name"):
             await self.channel_layer.group_discard(self.group_name, self.channel_name)
+            await self.channel_layer.group_discard(PERMISSION_VERSION_GROUP, self.channel_name)
+
+    async def permission_version(self, event):
+        await self.send(text_data=_dumps({"type": "permission_version", "version": event["version"]}))
 
     async def receive(self, text_data):
         payload = json.loads(text_data)
         action = payload.get("action")
+
+        # Client heartbeat: keeps Cloudflare from closing an idle socket, which
+        # made every open tab reconnect (and fetch a new ws-ticket) every ~100s.
+        if action == "ping":
+            await self.send(text_data=_dumps({"type": "pong"}))
+            return
 
         try:
             page = max(int(payload.get("page", 1)), 1)

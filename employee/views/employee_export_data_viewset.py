@@ -31,6 +31,7 @@ import os
 from manage_permissions.manage_permission_decorators import require_permission
 from employee.utils.employee_export import EmployeeExport
 from system_manager.utils.numbered_canvas import NumberedCanvas
+from utils.storage_helpers import field_file_exists, read_field_file
 
 logger = logging.getLogger(__name__)
 
@@ -300,8 +301,8 @@ class EmployeeExportViewSet(AuditLogMixin, viewsets.ViewSet):
 
             company = Company.objects.get(pk=company_id)
 
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=120, height=120) 
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=120, height=120) 
             else:
                 logo = Spacer(1, 120)  
 

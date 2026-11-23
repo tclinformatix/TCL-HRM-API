@@ -51,6 +51,7 @@ from service_payroll.utils.utils_workhours import get_employee_salary_for_the_mo
 from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll import payroll_sync
+from service_payroll.utils.utils_payroll import calculation_skips
 from service_payroll.utils.utils_payroll import attendance_rules
 from service_payroll.utils.utils_payroll.payroll_location import (
     RECORD_SNAPSHOT_SELECT, annotate_payroll_location, payroll_location, payroll_location_name,
@@ -90,6 +91,7 @@ from service_payroll.models import LoanRepayment
 from signatory_bridge.client import ERPSignatoryClient
 from django.utils.timezone import localtime, now
 from django.conf import settings
+from utils.storage_helpers import field_file_exists, read_field_file
 
 logger = logging.getLogger(__name__)
 
@@ -896,6 +898,9 @@ class PayrollUtils(AuditLogMixin):
         records, errors = PayrollUtils.calculate_employees_on_run(payroll_run, employees)
         PayrollUtils.recalculate_run_totals(payroll_run)
         payroll_sync.resolve_issues(payroll_run, employees)
+        calculation_skips.clear_calculation_skips(
+            payroll_run, [record.employee_id for record in records if record],
+        )
         return records, errors
 
     def addable_employees(self, pk):
@@ -1134,10 +1139,14 @@ class PayrollUtils(AuditLogMixin):
                 'calculation_warnings': [],
             }
 
+            # (employee, reason) for everyone this calculation could not pay; stored so the
+            # run page keeps showing them after a reload. See calculation_skips.
+            skipped = []
             for employee, reason in ineligible_employees:
-                message = f"Skipped employee {employee.employee_id}: {reason}"
+                message = calculation_skips.skip_message(employee, reason)
                 calculation_summary['calculation_errors'].append(message)
                 errors.append(message)
+                skipped.append((employee, reason))
 
             # A mess fooding sheet still in DRAFT means nobody at that location is charged
             # for their meals, and nothing anywhere used to say so.
@@ -1168,12 +1177,11 @@ class PayrollUtils(AuditLogMixin):
                 skip_loan = False
                 payroll_settings = settings_by_company.get(employee.employee_company_id)
                 if payroll_settings is None:
-                    message = (
-                        f"Skipped employee {employee.employee_id}: no payroll settings "
-                        f"configured for their company."
-                    )
+                    reason = 'no payroll settings configured for their company'
+                    message = calculation_skips.skip_message(employee, reason)
                     calculation_summary['calculation_errors'].append(message)
                     errors.append(message)
+                    skipped.append((employee, reason))
                     continue
                 fiscal_start_year = payroll_settings.fiscal_start
                 fiscal_end_year = payroll_settings.fiscal_end
@@ -1196,13 +1204,16 @@ class PayrollUtils(AuditLogMixin):
                         calculation_summary['total_net_pay'] += payroll_record.net_salary
 
                     else:
-                        calculation_summary['calculation_errors'].append(
-                            f"Failed to calculate payroll for employee {employee.employee_id}: No active salary structure"
-                        )
-                        errors.append(f"No salary Structure for employee : {employee.employee_id}")
+                        reason = 'no active salary structure'
+                        message = calculation_skips.skip_message(employee, reason)
+                        calculation_summary['calculation_errors'].append(message)
+                        errors.append(message)
+                        skipped.append((employee, reason))
                 except Exception as e:
-                    message = f"Error calculating payroll for employee {employee.employee_id}: {str(e)}"
+                    reason = f"error calculating payroll: {str(e)}"
+                    message = calculation_skips.skip_message(employee, reason)
                     calculation_summary['calculation_errors'].append(message)
+                    skipped.append((employee, reason))
                     # Also surface it in `errors`, which is what the response shows the user.
                     # A per-employee failure used to be recorded only in calculation_summary
                     # and so never reached the screen.
@@ -1255,6 +1266,7 @@ class PayrollUtils(AuditLogMixin):
             payroll_run.include_loans = include_loans
             payroll_run.include_advances = include_advances
             payroll_run.save()
+            calculation_skips.sync_calculation_skips(payroll_run, skipped)
             # Every record now reflects its inputs as they stand.
             payroll_sync.resolve_issues(payroll_run)
 
@@ -1774,6 +1786,15 @@ class PayrollUtils(AuditLogMixin):
         if advice.status == BankAdvice.STATUS_CANCELLED:
             raise DjangoValidationError(
                 f'Bank advice {advice.reference_no} has been cancelled.')
+        # A draft has not been handed to the bank, so paying against it would settle a
+        # letter nobody sent. The disburse window may ask for it to be issued as part of
+        # this batch (`issue_bank_advice`) — it is then issued in the same transaction
+        # as the payment, after the voucher posts, so a refused batch leaves it a draft.
+        if (advice.status == BankAdvice.STATUS_DRAFT
+                and not (disbursement or {}).get('issue_bank_advice')):
+            raise DjangoValidationError(
+                f'Bank advice {advice.reference_no} is still a draft. Issue it before '
+                f'paying against it.')
         if advice.status == BankAdvice.STATUS_DISBURSED:
             # An advice carries one `disbursement_batch_seq`, and the disbursement
             # report keys its letter column on (run, batch_seq). Paying a second batch
@@ -1814,8 +1835,8 @@ class PayrollUtils(AuditLogMixin):
         was paid by any route.
 
         But an advice may only be retired *once*, because it carries a single
-        ``disbursement_batch_seq``. So the flip to DISBURSED waits until no line on this
-        letter has an unpaid record left: a partial batch leaves the advice ISSUED and
+        ``disbursement_batch_seq``. So the flip to DISBURSED waits until every line on this
+        letter is settled (see ``line_progress``): a partial batch leaves the advice ISSUED and
         the next batch finishes it. Without that wait, the first half of a deliberately
         split payment would settle the advice and the guard in
         :meth:`_resolve_bank_advice` would then refuse the second half.
@@ -1827,15 +1848,22 @@ class PayrollUtils(AuditLogMixin):
         if advice is None:
             return
 
-        from service_payroll.models import BankAdvice, PayrollRecord
+        from django.utils.timezone import now
 
-        # Runs after the loop above has saved is_paid, so this sees the current batch.
-        outstanding = PayrollRecord.objects.filter(
-            payroll_run=payroll_run,
-            employee_id__in=advice.lines.values_list('employee_id', flat=True),
-            is_paid=False,
-        ).exists()
-        if outstanding:
+        from service_payroll.models import BankAdvice
+        from service_payroll.utils.bank_advice_templates.generation import line_progress
+
+        # A draft attached with `issue_bank_advice` — the batch has posted, so the letter
+        # is now one the bank has been told about. Same writes as the `issue` action.
+        if advice.status == BankAdvice.STATUS_DRAFT:
+            advice.status = BankAdvice.STATUS_ISSUED
+            advice.issued_at = now()
+            advice.save(update_fields=['status', 'issued_at', 'updated_at'])
+
+        # Per line, not per record: a line advising part of a salary is settled once that
+        # part has been paid under this letter, though the record is still owed the rest.
+        # Runs after the loop above has written this batch's payments, so it sees them.
+        if not all(row['settled'] for row in line_progress(advice).values()):
             return
 
         # The batch seq is on the records `_stamp_payment_method` has just stamped,
@@ -2321,7 +2349,7 @@ class PayrollUtils(AuditLogMixin):
         return rounded
 
     @staticmethod
-    def update_payroll_record_calculation(record_data):
+    def update_payroll_record_calculation(record_data, user=None):
 
         try:
             with transaction.atomic():
@@ -2350,6 +2378,13 @@ class PayrollUtils(AuditLogMixin):
                 # Get payroll run and employee
                 payroll_run = payroll_record.payroll_run
                 employee = payroll_record.employee
+
+                # Salary Location picked on the record sheet. Applied before the working
+                # data is recomputed below, so the calendar is the new location's.
+                from .payroll_location import apply_record_location_change
+                apply_record_location_change(
+                    payroll_record, record_data.get('employee_payroll_location_id'), user=user)
+
                 payroll_settings = PayrollSettings.objects.filter(company=employee.employee_company).first()
 
                 if payroll_run.skip_loan_for_employee and payroll_run.skip_loan_for_employees.filter(pk=employee.pk).exists():
@@ -5392,8 +5427,8 @@ class PayrollRunExportUtils:
         # Title
         company_name = data['metadata']['company']['name']
         company = Company.objects.get(name=company_name)
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=150, height=150)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 60)
@@ -6270,8 +6305,8 @@ class PayrollRunExportUtils:
         company_name = data['metadata']['company']['name']
         company = Company.objects.get(name=company_name)
         
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=100, height=100)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=100, height=100)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 40)
@@ -6577,8 +6612,8 @@ class PayrollRunExportUtils:
 
         # Company logo and header
         company = Company.objects.get(name=totals_data['company'])
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=60, height=60)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=60, height=60)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 30)
@@ -7244,8 +7279,8 @@ class PayrollRunExportUtils:
         )
 
         company = Company.objects.get(name=totals_data['company'])
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=150, height=150)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 60)
@@ -7936,9 +7971,9 @@ class PayrollRunExportUtils:
 
         company_name = totals_data.get('company')
         company_obj = Company.objects.filter(name=company_name).first() if company_name else None
-        if company_obj and company_obj.logo and os.path.exists(company_obj.logo.path):
+        if company_obj and company_obj.logo and field_file_exists(company_obj.logo):
             try:
-                logo_img = XLImage(company_obj.logo.path)
+                logo_img = XLImage(read_field_file(company_obj.logo))
                 logo_img.width = 55
                 logo_img.height = 55
                 ws_summary.add_image(logo_img, 'A1')
@@ -8310,8 +8345,8 @@ class PayrollRunExportUtils:
             # Try to add company logo
             try:
                 company_obj = Company.objects.get(name=company_name)
-                if company_obj.logo and os.path.exists(company_obj.logo.path):
-                    img = XLImage(company_obj.logo.path)
+                if company_obj.logo and field_file_exists(company_obj.logo):
+                    img = XLImage(read_field_file(company_obj.logo))
                     img.width = 80
                     img.height = 80
                     worksheet.add_image(img, 'A1')
@@ -8517,8 +8552,8 @@ class PayrollRunExportUtils:
         company_name = totals_data.get('company', '')
         company = Company.objects.get(name=company_name)
         
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=150, height=150)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 60)
@@ -9276,8 +9311,8 @@ class PayrollRunExportUtils:
             company = Company.objects.get(name=comprehensive_data['company'])
             
             # Company logo
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=80, height=80)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=80, height=80)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)

@@ -38,6 +38,7 @@ from notification.utils.service import notification_service
 import logging
 from django.conf import settings
 from sync_provider.session_events import notify_erp_session_revoked
+from utils.storage_helpers import delete_field_file, field_file_exists
 
 logger = logging.getLogger(__name__)
 
@@ -1159,8 +1160,8 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
             employee.employee_last_name  =employee_last_name
         if employee_profile_picture:
             if employee.employee_photo:
-                if os.path.isfile(employee.employee_photo.path):
-                    os.remove(employee.employee_photo.path)
+                if field_file_exists(employee.employee_photo):
+                    delete_field_file(employee.employee_photo)
             employee.employee_photo = employee_profile_picture
 
         employee.save()

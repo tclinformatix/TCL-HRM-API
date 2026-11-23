@@ -112,11 +112,22 @@ def _paid_by_early_payout_request(payroll):
     ).exists()
 
 
+def excess_pending(record):
+    """The record's excess advance (paid-from-payroll above the salary owed) is still to go out."""
+    excess = record.excess_advance
+    return excess is not None and excess.status in ADVANCE_IN_FLIGHT
+
+
 def _target(record):
-    """``(status, route, source, payroll_record, payroll_payment)`` the links call for."""
+    """``(status, route, source, payroll_record, payroll_payment)`` the links call for.
+
+    A record paid from payroll with an excess advance still to disburse stays in progress:
+    the employee has not yet had everything the record was for.
+    """
     payment = record.payroll_payment
     if payment is not None and payment.status == PayrollRecordPayment.STATUS_POSTED:
-        return (Record.STATUS_RESOLVED, Record.ROUTE_PAYROLL,
+        status = Record.STATUS_IN_PROGRESS if excess_pending(record) else Record.STATUS_RESOLVED
+        return (status, Record.ROUTE_PAYROLL,
                 record.resolution_source or Record.SOURCE_RECORD,
                 record.payroll_record_id and record.payroll_record or payment.payroll_record, payment)
 
@@ -133,7 +144,8 @@ def _target(record):
             source = Record.SOURCE_EARLY_PAYOUT_REQUEST
         else:
             source = Record.SOURCE_PAYROLL_EXTERNAL
-        return Record.STATUS_RESOLVED, Record.ROUTE_PAYROLL, source, payroll, _final_payment(payroll)
+        status = Record.STATUS_IN_PROGRESS if excess_pending(record) else Record.STATUS_RESOLVED
+        return status, Record.ROUTE_PAYROLL, source, payroll, _final_payment(payroll)
 
     if advance is not None and advance.status in ADVANCE_IN_FLIGHT:
         return Record.STATUS_IN_PROGRESS, Record.ROUTE_ADVANCE, None, None, None
@@ -259,14 +271,16 @@ _ADVANCE_EVENTS = {
     'PAID': (Event.ADVANCE_DISBURSED, 'disbursed'),
     'RECOVERED': (Event.ADVANCE_RECOVERED, 'fully recovered from salary'),
     'DRAFT': (Event.ADVANCE_CREATED, 'back in draft'),
+    'CONVERTED': (Event.ADVANCE_UPDATED, 'converted to a salary payment'),
 }
 
 
 def _linked_record(advance):
+    from django.db.models import Q
     return (
         Record.objects.select_for_update(of=('self',))
-        .select_related('salary_advance', 'payroll_payment')
-        .filter(salary_advance_id=advance.pk).first()
+        .select_related('salary_advance', 'excess_advance', 'payroll_payment')
+        .filter(Q(salary_advance_id=advance.pk) | Q(excess_advance_id=advance.pk)).first()
     )
 
 
@@ -292,7 +306,10 @@ def _advance_post_save(sender, instance, created, raw=False, **kwargs):
         event, text = Event.ADVANCE_VOIDED, 'disbursement voided — waiting to be disbursed again'
     log_event(record, event, f'Salary advance #{instance.pk} {text}.',
               advance_id=instance.pk, advance_status=instance.status)
-    record.salary_advance = instance
+    if record.excess_advance_id == instance.pk:
+        record.excess_advance = instance
+    else:
+        record.salary_advance = instance
     refresh(record)
 
 
@@ -303,8 +320,12 @@ def _advance_pre_delete(sender, instance, **kwargs):
     log_event(record, Event.ADVANCE_REMOVED,
               f'Salary advance #{instance.pk} was deleted; the record is back to unresolved.',
               advance_id=instance.pk)
-    record.salary_advance = None
-    record.save(update_fields=['salary_advance', 'updated_at'])
+    if record.excess_advance_id == instance.pk:
+        record.excess_advance = None
+        record.save(update_fields=['excess_advance', 'updated_at'])
+    else:
+        record.salary_advance = None
+        record.save(update_fields=['salary_advance', 'updated_at'])
     refresh(record)
 
 
