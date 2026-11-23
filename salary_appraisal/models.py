@@ -11,6 +11,13 @@ from decimal import Decimal
 
 # Create your models here.
 
+APPRAISAL_ACTION_TYPES = [
+    ('promotion', 'Promotion'),
+    ('demotion', 'Demotion'),
+    ('salary_change', 'Salary Change'),
+]
+
+
 class CompanySalaryAppraisalSettings(models.Model):
 
     company = models.OneToOneField(Company,on_delete=models.CASCADE,related_name='salary_appraisal_settings')
@@ -31,8 +38,11 @@ class SalaryAppraisal(models.Model):
 
     CATEGORY = [
         ('increment', 'INCREMENT'),
-        ('decrement', 'DECREMENT')
+        ('decrement', 'DECREMENT'),
+        ('no_change', 'NO CHANGE'),
     ]
+
+    ACTION_TYPES = APPRAISAL_ACTION_TYPES
 
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
@@ -42,7 +52,10 @@ class SalaryAppraisal(models.Model):
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE,null=True,blank=True)
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='employee_salary_appraisal',null=True,blank=True)
-    appraisal_type = models.CharField(max_length=50,default='increment',choices=CATEGORY)
+    action_type = models.CharField(max_length=30,default='salary_change',choices=APPRAISAL_ACTION_TYPES,
+                                   help_text="What is applied: a promotion, a demotion, or only a salary change")
+    appraisal_type = models.CharField(max_length=50,default='increment',choices=CATEGORY,
+                                      help_text="Direction of the salary change")
 
     current_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_current_designation')
     current_salary_structure = models.ForeignKey(SalaryStructure,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_appraisal_current_salary_structure')
@@ -75,6 +88,8 @@ class SalaryAppraisal(models.Model):
 
     def get_final_salary(self):
         change_by = self.change_by
+        if self.appraisal_type == 'no_change':
+            return self.current_salary
         if self.appraisal_type == 'increment' or self.appraisal_type == 'INCREMENT':
             return self.current_salary + (self.current_salary * Decimal((change_by)/100))
         else:
@@ -214,6 +229,8 @@ class SalaryIncrementRequest(models.Model):
 class SalaryChangeHistory(models.Model):
 
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='salary_change_history')
+    change_type = models.CharField(max_length=30,default='salary_change',choices=APPRAISAL_ACTION_TYPES,
+                                   help_text="What was applied: a promotion, a demotion, or only a salary change")
 
     current_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     current_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_history_current_designation')

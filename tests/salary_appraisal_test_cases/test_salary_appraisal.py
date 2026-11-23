@@ -459,6 +459,74 @@ class HRSalaryAppraisalTest(SalaryAppraisalTestBase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data['count'], 1)
 
+    def test_action_type_defaults_to_a_salary_change(self):
+        response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', self.payload(), format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['action_type'], 'salary_change')
+        self.assertEqual(response.data['action_type_display'], 'Salary Change')
+
+    def test_promotion_without_a_salary_change_is_applied_and_reported(self):
+        from salary_appraisal.models import SalaryChangeHistory
+        from salary_appraisal.tasks import apply_appraisal
+        from salary_appraisal.utils.utils_salary_appraisal_report import SalaryAppraisalReportUtils
+
+        payload = self.payload(action_type='promotion', final_salary='10000', effective_from=str(self.today))
+        del payload['change_by']
+        response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        appraisal = SalaryAppraisal.objects.get(pk=response.data['id'])
+        self.assertEqual(appraisal.action_type, 'promotion')
+        self.assertEqual(appraisal.appraisal_type, 'no_change')
+        self.assertEqual(appraisal.change_by, Decimal('0'))
+        self.assertEqual(appraisal.final_salary, Decimal('10000.00'))
+
+        if not appraisal.is_applied:
+            self.assertTrue(apply_appraisal(appraisal)['success'])
+        self.subject.refresh_from_db()
+        self.assertEqual(self.subject.employee_designation, self.lead_designation)
+        history = SalaryChangeHistory.objects.get(employee=self.subject)
+        self.assertEqual(history.change_type, 'promotion')
+        self.assertEqual(history.final_salary, Decimal('10000.00'))
+
+        row = SalaryAppraisalReportUtils(request=None)._row(history, for_excel=False)
+        self.assertEqual(row['Change Type'], 'Promotion')
+        self.assertEqual(row['Salary Change'], 'No change')
+        self.assertEqual(row['Final Designation'], 'Lead')
+        self.assertEqual(row['Final Location'], 'Unchanged')
+        excel_row = SalaryAppraisalReportUtils(request=None)._row(history, for_excel=True)
+        self.assertEqual(excel_row['Salary Change Amount'], 0.0)
+        self.assertEqual(excel_row['Final Salary Structure'], 'Unchanged')
+
+    def test_demotion_with_a_salary_change(self):
+        payload = self.payload(action_type='demotion', final_salary='9000')
+        del payload['change_by']
+        response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        appraisal = SalaryAppraisal.objects.get(pk=response.data['id'])
+        self.assertEqual(appraisal.action_type, 'demotion')
+        self.assertEqual(appraisal.appraisal_type, 'decrement')
+        self.assertEqual(appraisal.change_by, Decimal('10.00'))
+
+    def test_action_type_validation(self):
+        client = self.client_for(self.hr_user)
+        current = self.subject.employee_designation_id
+        for label, payload in {
+            'salary change keeping the salary': self.payload(action_type='salary_change', final_salary='10000'),
+            'promotion keeping the designation': self.payload(action_type='promotion', final_salary='12000', final_designation=current),
+            'unknown action type': self.payload(action_type='transfer'),
+        }.items():
+            response = client.post(f'{HR_APPRAISALS}create/', payload, format='json')
+            self.assertEqual(response.status_code, 400, label)
+
+    def test_fetch_filters_by_action_type(self):
+        client = self.client_for(self.hr_user)
+        client.post(f'{HR_APPRAISALS}create/', self.payload(action_type='promotion'), format='json')
+        response = client.get(f'{HR_APPRAISALS}fetch/?company_id={self.alpha.id}&action_type=demotion')
+        self.assertEqual(response.data['count'], 0)
+        response = client.get(f'{HR_APPRAISALS}fetch/?company_id={self.alpha.id}&action_type=promotion')
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['action_type'], 'promotion')
+
 
 class AutoSalaryAppraisalTest(SalaryAppraisalTestBase):
 
