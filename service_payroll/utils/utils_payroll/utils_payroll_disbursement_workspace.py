@@ -50,6 +50,39 @@ STATE_ALL = 'all'
 STATES = (STATE_PAYABLE, STATE_UNPAID, STATE_PARTIAL, STATE_HELD, STATE_PAID, STATE_ALL)
 
 
+def _disbursement_references(run, payments):
+    """The disbursement voucher of each payment batch, keyed by ``'<run>:<batch_seq>'``."""
+    return {
+        reference.source_id: reference
+        for reference in ERPVoucherReference.objects.filter(
+            source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
+            source_id__in={f'{run.pk}:{p.batch_seq}' for p in payments if p.batch_seq},
+        )
+    }
+
+
+def _vouchers_by_employee(run, employee_ids):
+    """
+    Every voucher that paid each employee in this run, oldest first, one per batch.
+
+    Reversed payments are left out: their voucher no longer settles the salary.
+    """
+    payments = list(
+        PayrollRecordPayment.objects
+        .filter(payroll_run=run, employee_id__in=employee_ids,
+                status=PayrollRecordPayment.STATUS_POSTED)
+        .exclude(batch_seq='')
+        .order_by('payment_date', 'created_at', 'pk'))
+    references = _disbursement_references(run, payments)
+    vouchers = {}
+    for payment in payments:
+        key = f'{run.pk}:{payment.batch_seq}'
+        seen = vouchers.setdefault(payment.employee_id, {})
+        if key not in seen and key in references:
+            seen[key] = as_link(references[key])
+    return {employee_id: list(found.values()) for employee_id, found in vouchers.items()}
+
+
 def _str(value):
     return str(money(value))
 
@@ -241,12 +274,14 @@ class PayrollDisbursementWorkspaceUtils:
             preferred.setdefault(employee_id, method_type)
 
         banks = bank_details([r.employee_id for r in records])
+        vouchers = _vouchers_by_employee(run, [r.employee_id for r in records])
         rows = []
         for record in records:
             hold = holds.get(record.employee_id)
             rows.append({
                 **self._record_row(record, hold, self._state_of(record, hold), preferred),
                 **banks.get(record.employee_id, BANK_EMPTY),
+                'vouchers': vouchers.get(record.employee_id, []),
             })
         extra = {'run_id': run.pk, 'state': state, 'counts': self._state_counts(base, held_q)}
         if paged:
@@ -336,13 +371,7 @@ class PayrollDisbursementWorkspaceUtils:
             payments = list(page)
         else:
             payments = list(PayrollSearch.filter(queryset, fuzzy, self._search(), tiebreak))
-        references = {
-            reference.source_id: reference
-            for reference in ERPVoucherReference.objects.filter(
-                source_type=ERPVoucherReference.SOURCE_PAYROLL_DISB,
-                source_id__in={f'{run.pk}:{p.batch_seq}' for p in payments if p.batch_seq},
-            )
-        }
+        references = _disbursement_references(run, payments)
         rows = [
                 {
                     'id': payment.pk,

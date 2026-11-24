@@ -69,6 +69,7 @@ class _SalaryAppraisalUtils(AuditLogMixin):
         if self.request.query_params.get("static", "false") == "true":
             builder.add_serializer("companies", self.companies, CompanyListSerializer)
             builder.add_choices("appraisal_types", SalaryAppraisal.CATEGORY)
+            builder.add_choices("action_types", SalaryAppraisal.ACTION_TYPES)
             builder.add_choices("approval_status", SalaryAppraisal.STATUS_CHOICES)
         if self.request.query_params.get("employee", "false") == "true":
             builder.add_employee(status=['Active'])
@@ -96,6 +97,7 @@ class _SalaryAppraisalUtils(AuditLogMixin):
 
             employee_id = self.request.query_params.get("employee_id")
             appraisal_type = self.request.query_params.get("appraisal_type")
+            action_type = self.request.query_params.get("action_type")
             is_applied = self.request.query_params.get("is_applied")
             approval_status = self.request.query_params.get("approval_status")
             search = self.request.query_params.get("search")
@@ -103,6 +105,8 @@ class _SalaryAppraisalUtils(AuditLogMixin):
                 queryset = queryset.filter(employee__employee_id=employee_id)
             if appraisal_type:
                 queryset = queryset.filter(appraisal_type=appraisal_type)
+            if action_type:
+                queryset = queryset.filter(action_type=action_type)
             if is_applied in ('true', 'false'):
                 queryset = queryset.filter(is_applied=is_applied == 'true')
             if approval_status:
@@ -186,7 +190,8 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
         """
         Copy the employee's present state into the ``current_*`` columns and default the finals to it.
         With ``target_final_salary`` the final salary is kept exactly and ``change_by`` /
-        ``appraisal_type`` are derived from it; otherwise the final salary is computed from ``change_by``.
+        ``appraisal_type`` are derived from it (``no_change`` when it equals the current salary);
+        otherwise the final salary is computed from ``change_by``.
         """
         employee = salary_appraisal.employee
         assignment = current_salary_assignment(employee)
@@ -206,16 +211,33 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             return
 
         current_salary = salary_appraisal.current_salary or Decimal('0')
+        if target_final_salary == current_salary:
+            # Promotion or demotion that keeps the salary as it is
+            salary_appraisal.appraisal_type = 'no_change'
+            salary_appraisal.change_by = Decimal('0')
+            salary_appraisal.final_salary = current_salary
+            return
         if current_salary <= 0:
             raise ValidationError({'final_salary': "Employee's current salary is zero; set the change by percentage instead."})
-        if target_final_salary == current_salary:
-            raise ValidationError({'final_salary': 'Final salary must differ from the current salary.'})
         change_by = (abs(target_final_salary - current_salary) / current_salary * 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         if change_by <= 0:
             raise ValidationError({'final_salary': 'Change from the current salary is too small (under 0.01%).'})
         salary_appraisal.appraisal_type = 'increment' if target_final_salary > current_salary else 'decrement'
         salary_appraisal.change_by = change_by
         salary_appraisal.final_salary = target_final_salary
+
+    @staticmethod
+    def _validate_action(salary_appraisal):
+        """
+        A promotion or demotion must move the employee to another designation; the salary may
+        stay. A salary change must change the salary. Either way something must change.
+        """
+        if salary_appraisal.action_type in ('promotion', 'demotion'):
+            if salary_appraisal.final_designation_id == salary_appraisal.current_designation_id:
+                label = salary_appraisal.get_action_type_display().lower()
+                raise ValidationError({'final_designation': f'A {label} must change the designation.'})
+        elif salary_appraisal.appraisal_type == 'no_change':
+            raise ValidationError({'final_salary': 'Final salary must differ from the current salary for a salary change.'})
 
     @staticmethod
     def _apply_exclusion(salary_appraisal, exclude):
@@ -257,6 +279,7 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
 
             salary_appraisal = SalaryAppraisal(company_id=employee.employee_company_id, **validated_data)
             self._snapshot_current(salary_appraisal, target_final_salary)
+            self._validate_action(salary_appraisal)
             salary_appraisal.save()
             self._apply_exclusion(salary_appraisal, exclude)
             outcome = self._schedule(salary_appraisal)
@@ -286,6 +309,7 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             for field, value in validated_data.items():
                 setattr(salary_appraisal, field, value)
             self._snapshot_current(salary_appraisal, target_final_salary)
+            self._validate_action(salary_appraisal)
             salary_appraisal.save()
             self._apply_exclusion(salary_appraisal, exclude)
             outcome = self._schedule(salary_appraisal)

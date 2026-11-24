@@ -96,7 +96,7 @@ class HRSalaryAppraisalViewSet(viewsets.ViewSet):
                 request, 'salary_appraisal.SalaryAppraisal', company='company', location='employee__employee_working_location',
                 model_name="SalaryAppraisal",
                 record_id=pk,
-                label="Salary Appraisal",
+                label="Promotion and Appraisal",
             )
             return Response(history, status=status.HTTP_200_OK)
         except HistoryNotFound as e:

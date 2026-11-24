@@ -24,16 +24,22 @@ from .common import (
 class SalaryAppraisalListSerializer(EmployeeSummaryMixin, serializers.ModelSerializer):
     employee_details = serializers.SerializerMethodField()
     appraisal_type_display = serializers.CharField(source='get_appraisal_type_display', read_only=True)
+    action_type_display = serializers.CharField(source='get_action_type_display', read_only=True)
 
     class Meta:
         model = SalaryAppraisal
         fields = [
-            'id', 'employee_details', 'appraisal_type', 'appraisal_type_display',
+            'id', 'employee_details', 'action_type', 'action_type_display',
+            'appraisal_type', 'appraisal_type_display',
             'current_salary', 'change_by', 'final_salary',
+            'current_designation_title', 'final_designation_title',
             'effective_from', 'effective_to', 'is_applied',
             'auto_created', 'auto_created_approval_status', 'created_at',
         ]
         read_only_fields = fields
+
+    current_designation_title = serializers.CharField(source='current_designation.title', read_only=True, default=None)
+    final_designation_title = serializers.CharField(source='final_designation.title', read_only=True, default=None)
 
     def get_employee_details(self, obj):
         return self.employee_summary(obj.employee)
@@ -43,6 +49,7 @@ class SalaryAppraisalDetailSerializer(EmployeeSummaryMixin, serializers.ModelSer
     company_details = serializers.SerializerMethodField()
     employee_details = serializers.SerializerMethodField()
     appraisal_type_display = serializers.CharField(source='get_appraisal_type_display', read_only=True)
+    action_type_display = serializers.CharField(source='get_action_type_display', read_only=True)
     current_designation_details = serializers.SerializerMethodField()
     current_salary_structure_details = serializers.SerializerMethodField()
     current_working_location_details = serializers.SerializerMethodField()
@@ -61,6 +68,7 @@ class SalaryAppraisalDetailSerializer(EmployeeSummaryMixin, serializers.ModelSer
         model = SalaryAppraisal
         fields = [
             'id', 'company_details', 'employee_details',
+            'action_type', 'action_type_display',
             'appraisal_type', 'appraisal_type_display',
             'current_salary', 'change_by', 'final_salary',
             'current_designation_details', 'current_salary_structure_details',
@@ -131,6 +139,8 @@ class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
     auto-increment skip list (or removes them on update when false).
     ``final_salary`` may be sent instead of ``change_by``: the util keeps it exactly and
     derives ``change_by`` and ``appraisal_type`` from it against the current salary.
+    ``action_type`` says what is applied: a promotion or demotion (the designation must
+    change, the salary may stay) or a salary change only (the salary must change).
     """
 
     employee = serializers.PrimaryKeyRelatedField(queryset=EmployeeBasicInformation.objects.select_related('employee_company'))
@@ -145,7 +155,7 @@ class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
     class Meta:
         model = SalaryAppraisal
         fields = [
-            'id', 'employee', 'appraisal_type', 'change_by', 'final_salary',
+            'id', 'employee', 'action_type', 'appraisal_type', 'change_by', 'final_salary',
             'final_designation', 'final_salary_structure', 'final_working_location', 'final_department',
             'effective_from', 'effective_to', 'exclude',
         ]
@@ -164,6 +174,8 @@ class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
             # change_by and appraisal_type are derived from final_salary by the util
             attrs.pop('change_by', None)
             attrs.pop('appraisal_type', None)
+        elif attrs.get('appraisal_type') == 'no_change':
+            raise serializers.ValidationError({'final_salary': 'Send final_salary to keep the salary unchanged.'})
         elif self.instance is None and 'change_by' not in attrs:
             raise serializers.ValidationError({'change_by': 'Provide either change_by or final_salary.'})
         else:
