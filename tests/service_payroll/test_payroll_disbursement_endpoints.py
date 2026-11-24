@@ -12,13 +12,14 @@ The Payroll Disbursement page's API, the payment reversal, and the ledger backfi
 """
 
 import importlib
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest import mock
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 
 from service_payroll.models import (
@@ -140,6 +141,33 @@ class DisbursementRunTests(_PartialFixture):
         self.assertEqual(amounts, ['40000.00', '8500.00'])
         self.assertTrue(all(row['voucher'] and row['voucher']['voucher_no']
                             for row in response.data['results']))
+
+    def test_a_paid_record_lists_every_voucher_it_was_paid_against(self):
+        self._pay(['ADV001'], {'ADV001': '8500'}, url=f'{BASE}/{self.run.pk}/disburse/')
+        self._pay(['ADV001'], url=f'{BASE}/{self.run.pk}/disburse/')
+        self._pay(['ADV002'], url=f'{BASE}/{self.run.pk}/disburse/')
+        response = self.client.get(f'{BASE}/{self.run.pk}/records/?state=paid')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        rows = {row['employee_id']: row for row in response.data['results']}
+        self.assertEqual(len(rows['ADV001']['vouchers']), 2)
+        self.assertEqual(len(rows['ADV002']['vouchers']), 1)
+        self.assertTrue(all(v['voucher_no'] for row in rows.values() for v in row['vouchers']))
+
+        unpaid = self.client.get(f'{BASE}/{self.run.pk}/records/?state=payable')
+        self.assertTrue(all(row['vouchers'] == [] for row in unpaid.data['results']))
+
+    def test_a_future_payment_date_is_refused(self):
+        tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
+        response, post = self._pay(['ADV001'], payment_date=tomorrow,
+                                   url=f'{BASE}/{self.run.pk}/disburse/')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('future', str(response.data))
+        post.assert_not_called()
+
+    def test_today_is_an_allowed_payment_date(self):
+        response, _ = self._pay(['ADV001'], payment_date=timezone.localdate().isoformat(),
+                                url=f'{BASE}/{self.run.pk}/disburse/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_disbursing_a_run_that_is_not_approved_is_refused(self):
         self.run.status = 'CALCULATED'
