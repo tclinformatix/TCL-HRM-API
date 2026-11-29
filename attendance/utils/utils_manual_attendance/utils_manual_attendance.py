@@ -293,11 +293,12 @@ class ManualAttendanceUtils(AuditLogMixin):
         return check_out_time
 
     @transaction.atomic
-    def create_attendance_record(self):
+    def create_attendance_record(self, data=None):
+        data = self.request.data if data is None else data
         try:
-            date_str = self.request.data.get('date')
-            employee_id = self.request.data.get('employee_id')
-            company_id = self.request.data.get('company_id')
+            date_str = data.get('date')
+            employee_id = data.get('employee_id')
+            company_id = data.get('company_id')
             if not company_id:
                 raise ValidationError("Company ID is required")
             PrivateUserData.can_action(self.request,company_id)
@@ -336,8 +337,8 @@ class ManualAttendanceUtils(AuditLogMixin):
             check_in_time = None
             check_out_time = None
 
-            check_in_str = self.request.data.get('check_in_time')
-            check_out_str = self.request.data.get('check_out_time')
+            check_in_str = data.get('check_in_time')
+            check_out_str = data.get('check_out_time')
 
             if check_in_str:
                 try:
@@ -387,14 +388,14 @@ class ManualAttendanceUtils(AuditLogMixin):
                 # Calculate overtime
                 overtime_hours = max(0, work_hours - standard_hours)
 
-            attendance_status = self.request.data.get('status', 'present')
+            attendance_status = data.get('status', 'present')
             if attendance_status not in AttendanceStatus.values:
                 raise ValidationError(f"Invalid status. Must be one of: {', '.join(AttendanceStatus.values)}")
             if target_date > timezone.localdate():
                 raise ValidationError("Attendance cannot be entered for a future date.")
             if attendance_status == 'on_leave':
 
-                leave_type_id = self.request.data.get('leave_id')
+                leave_type_id = data.get('leave_id')
                 if not leave_type_id:
                     raise ValidationError("No leave type provided")
 
@@ -427,11 +428,11 @@ class ManualAttendanceUtils(AuditLogMixin):
                 status=attendance_status,
                 check_in_method='manual',
                 check_out_method='manual',
-                check_in_location=self.request.data.get('check_in_location') or 'Manual Entry',
-                check_out_location=self.request.data.get('check_out_location') or 'Manual Entry',
+                check_in_location=data.get('check_in_location') or 'Manual Entry',
+                check_out_location=data.get('check_out_location') or 'Manual Entry',
                 workhours=work_hours,
                 overtime_hours=overtime_hours,
-                manually_attendance_notes=self.request.data.get('manually_attendance_notes', 'Manual attendance entry'),
+                manually_attendance_notes=data.get('manually_attendance_notes', 'Manual attendance entry'),
                 created_by=self.request.user,
                 is_regularized=True
             )
@@ -464,16 +465,17 @@ class ManualAttendanceUtils(AuditLogMixin):
             raise
 
     @transaction.atomic
-    def update_attendance_record(self):
+    def update_attendance_record(self, data=None):
+        data = self.request.data if data is None else data
         try:
-            employee_id = self.request.data.get('employee_id')
-            date_str = self.request.data.get('date')
-            check_in_str = self.request.data.get('check_in_time')
-            check_out_str = self.request.data.get('check_out_time')
-            new_status = self.request.data.get('status')
-            old_leave_id = self.request.data.get('old_leave_id')
-            new_leave_id = self.request.data.get('new_leave_id')
-            new_notes = self.request.data.get('notes', '')
+            employee_id = data.get('employee_id')
+            date_str = data.get('date')
+            check_in_str = data.get('check_in_time')
+            check_out_str = data.get('check_out_time')
+            new_status = data.get('status')
+            old_leave_id = data.get('old_leave_id')
+            new_leave_id = data.get('new_leave_id')
+            new_notes = data.get('notes', '')
 
             employee = EmployeeBasicInformation.objects.select_related('employee_company').get(employee_id=employee_id)
             PrivateUserData.can_action(self.request,employee.employee_company.pk)
@@ -504,7 +506,7 @@ class ManualAttendanceUtils(AuditLogMixin):
             }
             updated_fields = []
             # Update check-in time
-            if 'check_in_time' in self.request.data:
+            if 'check_in_time' in data:
                 if check_in_str:
                     try:
                         check_in_time_parsed = datetime.strptime(check_in_str, '%H:%M:%S').time()
@@ -520,7 +522,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                     updated_fields.append('check_in_time')
             
             # Update check-out time
-            if 'check_out_time' in self.request.data:
+            if 'check_out_time' in data:
                 if check_out_str:
                     try:
                         check_out_time_parsed = datetime.strptime(check_out_str, '%H:%M:%S').time()
@@ -545,7 +547,7 @@ class ManualAttendanceUtils(AuditLogMixin):
                     raise ValidationError("Check-out time must be after check-in time")
             
             # Update other fields
-            if 'status' in self.request.data:
+            if 'status' in data:
                 if new_status == 'holiday':
                     attendance_record.status = 'holiday'
                     updated_fields.append('status')
@@ -665,23 +667,23 @@ class ManualAttendanceUtils(AuditLogMixin):
                 else:
                     raise ValidationError(f"Invalid status. Choose from: {valid_statuses}")
             
-            if 'check_in_location' in self.request.data:
-                attendance_record.check_in_location = self.request.data.get('check_in_location') or attendance_record.check_in_location
+            if 'check_in_location' in data:
+                attendance_record.check_in_location = data.get('check_in_location') or attendance_record.check_in_location
                 updated_fields.append('check_in_location')
 
-            if 'check_out_location' in self.request.data:
-                attendance_record.check_out_location = self.request.data.get('check_out_location') or attendance_record.check_out_location
+            if 'check_out_location' in data:
+                attendance_record.check_out_location = data.get('check_out_location') or attendance_record.check_out_location
                 updated_fields.append('check_out_location')
             
-            if 'notes' in self.request.data:
+            if 'notes' in data:
                 if new_notes:
                     existing_notes = attendance_record.notes or ''
                     timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
                     attendance_record.notes = f"{existing_notes}\n[{timestamp}] Manual edit: {new_notes}".strip()
                 updated_fields.append('notes')
 
-            if 'manually_attendance_notes' in self.request.data:
-                attendance_record.manually_attendance_notes = self.request.data.get('manually_attendance_notes','')
+            if 'manually_attendance_notes' in data:
+                attendance_record.manually_attendance_notes = data.get('manually_attendance_notes','')
             
             # Recalculate work hours if times were updated
             if attendance_record.check_in_time and attendance_record.check_out_time:
@@ -733,6 +735,167 @@ class ManualAttendanceUtils(AuditLogMixin):
             }
         except Exception:
             raise
+
+    @staticmethod
+    def _approved_leave_policy_id(employee, target_date):
+        """Policy id of the approved leave covering this day, if any. Same lookup
+        ManualAttendanceRecordSerializer.get_leave uses for the manual page."""
+        leave_request = LeaveRequest.objects.filter(
+            employee=employee,
+            leave_start_date__lte=target_date,
+            leave_end_date__gte=target_date,
+            status='Approved',
+        ).select_related('leave_policy').first()
+        return leave_request.leave_policy_id if leave_request else None
+
+    def _user_can(self, action_name):
+        from manage_permissions.manage_permission_decorators import check_user_permission
+        user = self.request.user
+        if user.is_superuser:
+            return True
+        company_id = getattr(
+            getattr(user.employee_profile, 'employee_company', None), 'id', None
+        ) if hasattr(user, 'employee_profile') else None
+        return check_user_permission(user, 'manual-attendance', action_name, company_id)
+
+    def employee_bulk_save(self):
+        """Create or update several days of ONE employee's attendance, each day
+        with its own values, all-or-nothing.
+
+        Each row goes through the same create/update path as the single-row
+        manual attendance endpoints, so validation, leave handling, hours,
+        late minutes and audit logging are identical.
+
+        Returns (payload, ok). When ok is False nothing was saved and
+        payload['errors'] lists each failing date.
+        """
+        from system_manager.utils.error_handler import flatten_error
+
+        data = self.request.data
+        employee_id = data.get('employee_id')
+        company_id = data.get('company_id')
+        shared_remarks = (data.get('remarks') or '').strip()
+        rows = data.get('rows') or []
+
+        if not employee_id:
+            raise ValidationError("Employee ID is required")
+        if not company_id:
+            raise ValidationError("Company ID is required")
+        if not isinstance(rows, list) or not rows:
+            raise ValidationError("No attendance rows provided")
+        PrivateUserData.can_action(self.request, company_id)
+
+        employee = EmployeeBasicInformation.objects.filter(
+            employee_id=employee_id, employee_company_id=company_id
+        ).first()
+        if not employee:
+            raise ValidationError("Employee not found in this company")
+
+        # Up-front checks, so the user sees every bad row in one go.
+        errors = []
+        seen_dates = set()
+        parsed_rows = []
+        for row in rows:
+            date_str = (row or {}).get('date')
+            try:
+                target_date = datetime.strptime(date_str or '', '%Y-%m-%d').date()
+            except ValueError:
+                errors.append({'date': date_str, 'error': 'Invalid date format. Use YYYY-MM-DD.'})
+                continue
+            if date_str in seen_dates:
+                errors.append({'date': date_str, 'error': 'Date appears more than once.'})
+                continue
+            seen_dates.add(date_str)
+            remarks = (row.get('remarks') or '').strip() or shared_remarks
+            if not remarks:
+                errors.append({'date': date_str, 'error': 'Remarks are required.'})
+                continue
+            parsed_rows.append((row, date_str, target_date, remarks))
+        if errors:
+            return {'errors': errors}, False
+
+        can_update = self._user_can('update')
+        can_create = self._user_can('create')
+
+        created, updated = [], []
+        with transaction.atomic():
+            for row, date_str, target_date, remarks in parsed_rows:
+                status_ = row.get('status')
+                record = AttendanceRecord.objects.filter(employee=employee, date=target_date).first()
+                try:
+                    if record:
+                        if not can_update:
+                            raise ValidationError("You do not have permission to update attendance.")
+                        payload = {
+                            'employee_id': employee_id,
+                            'date': date_str,
+                            'check_in_time': row.get('check_in_time') or '',
+                            'check_out_time': row.get('check_out_time') or '',
+                            'manually_attendance_notes': remarks,
+                        }
+                        for key in ('check_in_location', 'check_out_location'):
+                            if row.get(key):
+                                payload[key] = row.get(key)
+
+                        old_status = record.status
+                        old_leave_id = self._approved_leave_policy_id(employee, target_date) if old_status == 'on_leave' else None
+                        new_leave_id = row.get('leave_id')
+                        new_leave_id = int(new_leave_id) if new_leave_id else None
+                        if status_ == 'on_leave' and not new_leave_id:
+                            raise ValidationError("Leave type is required for On Leave.")
+
+                        # Only send status when it really changes. Re-sending an
+                        # unchanged on_leave would split and re-charge the leave.
+                        status_changed = status_ and (
+                            status_ != old_status
+                            or (status_ == 'on_leave' and new_leave_id != old_leave_id)
+                        )
+                        if status_changed:
+                            payload['status'] = status_
+                            if old_status == 'on_leave':
+                                if not old_leave_id:
+                                    raise ValidationError("Could not find the approved leave for this day.")
+                                payload['old_leave_id'] = old_leave_id
+                            if status_ == 'on_leave':
+                                payload['new_leave_id'] = new_leave_id
+
+                        result = self.update_attendance_record(data=payload)
+                        updated.append(result['attendance_record'])
+                    else:
+                        if not can_create:
+                            raise ValidationError("You do not have permission to create attendance.")
+                        payload = {
+                            'employee_id': employee_id,
+                            'company_id': company_id,
+                            'date': date_str,
+                            'status': status_ or 'present',
+                            'check_in_time': row.get('check_in_time') or None,
+                            'check_out_time': row.get('check_out_time') or None,
+                            'check_in_location': row.get('check_in_location') or None,
+                            'check_out_location': row.get('check_out_location') or None,
+                            'manually_attendance_notes': remarks,
+                        }
+                        if status_ == 'on_leave':
+                            if not row.get('leave_id'):
+                                raise ValidationError("Leave type is required for On Leave.")
+                            payload['leave_id'] = row.get('leave_id')
+                        result = self.create_attendance_record(data=payload)
+                        created.append(result['attendance_record'])
+                except Exception as e:
+                    # create/update are atomic themselves, so a failing row only
+                    # rolls back its own savepoint; keep going to report them all.
+                    errors.append({'date': date_str, 'error': flatten_error(e)})
+
+            if errors:
+                transaction.set_rollback(True)
+                return {'errors': errors}, False
+
+        return {
+            'message': f'Attendance saved for {len(created) + len(updated)} day(s)',
+            'summary': {'created': len(created), 'updated': len(updated)},
+            'created_records': created,
+            'updated_records': updated,
+        }, True
 
     @transaction.atomic
     def bulk_update_attendance_record(self):
