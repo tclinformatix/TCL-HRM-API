@@ -57,6 +57,17 @@ class ManualAttendanceViewSet(viewsets.ViewSet):
         except Exception as e:
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @require_permission(['manual-attendance'],['update','create'])
+    @action(detail=False, methods=['PATCH'], url_path='employee-bulk-save',url_name='employee-bulk-save')
+    def employee_bulk_save(self,request):
+        """Save several days of one employee's attendance, each with its own
+        values, in one all-or-nothing request (Weekly/Monthly report editor)."""
+        try:
+            payload, ok = self.manual_attendance_utils.employee_bulk_save()
+            return Response(payload, status=status.HTTP_200_OK if ok else status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+
     @require_permission(['manual-attendance'],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):

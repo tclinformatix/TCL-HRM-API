@@ -616,3 +616,125 @@ class BulkUploadManualAttendanceTest(ManualAttendanceTestBase):
 
         self.assertEqual(job.invalid_rows, 1)
         self.assertTrue(any('Duplicate' in message for message in self.errors(job)))
+
+
+class EmployeeBulkSaveTest(ManualAttendanceTestBase):
+    """Per-day bulk save used by the Weekly/Monthly report editor: several days of
+    one employee, each with its own values, saved all-or-nothing."""
+
+    TUESDAY = MONDAY + dt.timedelta(days=1)
+    WEDNESDAY = MONDAY + dt.timedelta(days=2)
+
+    def bulk_save(self, rows, remarks='Fixed from report', client=None):
+        payload = {
+            'employee_id': self.subject.employee_id,
+            'company_id': self.alpha.pk,
+            'remarks': remarks,
+            'rows': rows,
+        }
+        return (client or self.client).patch(f'{BASE}employee-bulk-save/', payload, format='json')
+
+    def test_creates_and_updates_in_one_call_each_with_its_own_values(self):
+        self.create(check_in_time='09:00:00', check_out_time='18:00:00')
+
+        response = self.bulk_save([
+            {'date': MONDAY.isoformat(), 'status': 'present', 'check_in_time': '09:00:00', 'check_out_time': '20:00:00'},
+            {'date': self.TUESDAY.isoformat(), 'status': 'absent', 'remarks': 'Own remark'},
+        ])
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['summary'], {'created': 1, 'updated': 1})
+        monday = self.record()
+        self.assertEqual(float(monday.workhours), 10.0)
+        self.assertEqual(monday.manually_attendance_notes, 'Fixed from report')
+        tuesday = self.record(self.TUESDAY)
+        self.assertEqual(tuesday.status, 'absent')
+        self.assertEqual(tuesday.manually_attendance_notes, 'Own remark')
+
+    def test_remarks_are_required_for_every_row(self):
+        response = self.bulk_save([{'date': MONDAY.isoformat(), 'status': 'absent'}], remarks='')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data['errors'][0]['date'], MONDAY.isoformat())
+        self.assertIsNone(self.record())
+
+    def test_one_bad_row_rolls_back_the_whole_save(self):
+        self.create(day=self.TUESDAY)
+        AttendanceRecord.objects.filter(employee=self.subject, date=self.TUESDAY).update(is_locked=True)
+
+        response = self.bulk_save([
+            {'date': MONDAY.isoformat(), 'status': 'absent'},
+            {'date': self.TUESDAY.isoformat(), 'status': 'absent'},
+        ])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual([e['date'] for e in response.data['errors']], [self.TUESDAY.isoformat()])
+        self.assertIsNone(self.record())
+        self.assertEqual(self.record(self.TUESDAY).status, 'present')
+
+    def test_moving_off_leave_finds_the_leave_by_itself_and_releases_it(self):
+        self.create(status='on_leave', leave_id=self.casual.pk)
+
+        response = self.bulk_save([
+            {'date': MONDAY.isoformat(), 'status': 'present', 'check_in_time': '09:00:00', 'check_out_time': '18:00:00'},
+        ])
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.record().status, 'present')
+        self.assertIsNone(self.leave_on())
+        self.assertEqual(self.balance().total_used_days, 0)
+
+    def test_moving_onto_leave_and_creating_leave_charge_the_balance(self):
+        self.create()
+
+        response = self.bulk_save([
+            {'date': MONDAY.isoformat(), 'status': 'on_leave', 'leave_id': self.casual.pk},
+            {'date': self.TUESDAY.isoformat(), 'status': 'on_leave', 'leave_id': self.casual.pk},
+        ])
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.record().status, 'on_leave')
+        self.assertEqual(self.record(self.TUESDAY).status, 'on_leave')
+        self.assertEqual(self.balance().total_used_days, 2)
+
+    def test_unchanged_leave_day_is_not_split_or_recharged(self):
+        self.create(status='on_leave', leave_id=self.casual.pk)
+        leave_id = self.leave_on().pk
+
+        response = self.bulk_save([
+            {'date': MONDAY.isoformat(), 'status': 'on_leave', 'leave_id': self.casual.pk, 'remarks': 'note only'},
+        ])
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.leave_on().pk, leave_id)
+        self.assertEqual(self.balance().total_used_days, 1)
+        self.assertEqual(self.record().manually_attendance_notes, 'note only')
+
+    def test_on_leave_without_a_leave_type_is_refused(self):
+        response = self.bulk_save([{'date': MONDAY.isoformat(), 'status': 'on_leave'}])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(self.record())
+
+    def test_update_only_user_cannot_create_missing_days(self):
+        self.create()
+        clerk = self.user('clerk', self.employee(self.alpha, self.alpha_hq))
+        self.grant(clerk, ('manual-attendance', 'update'))
+
+        response = self.bulk_save([
+            {'date': MONDAY.isoformat(), 'status': 'absent'},
+            {'date': self.TUESDAY.isoformat(), 'status': 'absent'},
+        ], client=self.api(clerk))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual([e['date'] for e in response.data['errors']], [self.TUESDAY.isoformat()])
+        self.assertEqual(self.record().status, 'present')
+        self.assertIsNone(self.record(self.TUESDAY))
+
+    def test_without_update_or_create_the_request_is_forbidden(self):
+        clerk = self.user('clerk', self.employee(self.alpha, self.alpha_hq))
+        self.grant(clerk, ('manual-attendance', 'view'))
+
+        response = self.bulk_save([{'date': MONDAY.isoformat(), 'status': 'absent'}], client=self.api(clerk))
+
+        self.assertEqual(response.status_code, 403)

@@ -68,6 +68,7 @@ class EmployeeNationalityInformationDetailSerializer(EmployeeRelatedFieldsMixin,
             'employee_passport_scanned_copy',
             'employee_passport_scanned_copy_url',
             'employe_ssn',
+            'employee_birth_certificate_number',
             'employee_other_nationality_document',
             'employee_other_nationality_document_url',
         ]
@@ -96,6 +97,7 @@ class EmployeeNationalityInformationWriteSerializer(WriteValidationMixin,
             'employee_passport_number',
             'employee_passport_scanned_copy',
             'employe_ssn',
+            'employee_birth_certificate_number',
             'employee_other_nationality_document',
         ]
 
@@ -120,6 +122,12 @@ class EmployeeNationalityInformationWriteSerializer(WriteValidationMixin,
                 _("Enter a valid passport number (6-30 letters/digits).")
             )
         return value
+
+    def validate_employee_birth_certificate_number(self, value):
+        value = blank_to_none(value)
+        if value is None:
+            return value
+        return str(value).strip() or None
 
     def validate(self, data):
         self._validate_national_id_format(data)
@@ -146,10 +154,11 @@ class EmployeeNationalityInformationWriteSerializer(WriteValidationMixin,
         """The employee must be identifiable by at least one government document."""
         if not (self.resolve(data, 'employee_national_id')
                 or self.resolve(data, 'employee_passport_number')
-                or self.resolve(data, 'employe_ssn')):
+                or self.resolve(data, 'employe_ssn')
+                or self.resolve(data, 'employee_birth_certificate_number')):
             raise serializers.ValidationError({
                 'employee_national_id': [
-                    _("Provide at least one of: National ID, passport number or SSN.")
+                    _("Provide at least one of: National ID, passport number, SSN or birth certificate number.")
                 ]
             })
 
