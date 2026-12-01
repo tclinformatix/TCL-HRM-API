@@ -53,7 +53,12 @@ class SalaryAdvanceViewSet(ERPDisbursementLookupMixin, AuditLogMixin, viewsets.V
         if employee == "true":
             builder.add_employee(status=['Active'])
         if pay_period == "true":
-            builder.add_pay_period(all=False, employee_id=request.query_params.get("employee_id"))
+            # The list page's filter asks for every period (all_pay_periods=true);
+            # the create/edit forms only get the periods an advance can recover from.
+            builder.add_pay_period(
+                all=request.query_params.get("all_pay_periods") == "true",
+                employee_id=request.query_params.get("employee_id"),
+            )
         if location == "true":
             builder.add_location()
 

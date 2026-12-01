@@ -4857,9 +4857,11 @@ class PayrollPaymentCollectionListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'employee_id', 'employee_name', 'payroll_run', 'payroll_run_name',
             'pay_period_name', 'amount', 'status', 'reason',
+            'auto_closed_from', 'auto_closed_at',
             'can_edit', 'can_delete', 'can_submit', 'can_export',
             'created_at', 'updated_at',
         ]
+        read_only_fields = ['auto_closed_from', 'auto_closed_at']
 
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name() if obj.employee else None
@@ -4912,6 +4914,7 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
             'id', 'employee', 'employee_id', 'employee_name', 'employee_details',
             'payroll_run', 'payroll_run_name', 'pay_period_name', 'payroll_run_status',
             'amount', 'reason', 'remarks', 'status',
+            'auto_closed_from', 'auto_closed_at',
             'payroll_breakdown',
             'approved_at', 'approved_by', 'approved_by_name',
             'can_edit', 'can_delete', 'can_submit', 'can_export', 'can_mark_as_paid',

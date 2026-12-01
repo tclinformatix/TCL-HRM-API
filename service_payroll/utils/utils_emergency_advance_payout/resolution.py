@@ -109,6 +109,8 @@ def _final_payment(payroll):
 def _paid_by_early_payout_request(payroll):
     return PayrollPaymentCollection.objects.filter(
         payroll_run_id=payroll.payroll_run_id, employee_id=payroll.employee_id, status='PAID',
+        # One closed because payroll paid the salary did not pay it itself.
+        auto_closed_from__isnull=True,
     ).exists()
 
 
