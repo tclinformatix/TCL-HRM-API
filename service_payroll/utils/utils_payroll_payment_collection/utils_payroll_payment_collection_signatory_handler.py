@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
-from signatory_bridge.status_sync import ERP_PAID, register_status_sync
+from signatory_bridge.status_sync import ERP_CANCELLED, ERP_PAID, register_status_sync
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +103,11 @@ class PayrollPaymentCollectionSignatoryHandler(SignatoryTaskHandler):
                 self.refuse(TASK_TYPE, hrm_object_id, 'rejection', collection.status,
                             "The collection has been paid out; it cannot be rejected.")
                 return
+            if collection.status == 'CANCELLED':
+                self.refuse(TASK_TYPE, hrm_object_id, 'rejection', collection.status,
+                            "The salary was already paid through payroll; the request is "
+                            "closed.")
+                return
             if collection.status not in self.REJECTABLE_STATUSES:
                 # Already REJECTED, or DRAFT — nothing to decide.
                 return
@@ -167,6 +172,7 @@ def register():
             'APPROVED': 'approved',
             'REJECTED': 'rejected',
             'PAID': ERP_PAID,
+            'CANCELLED': ERP_CANCELLED,
         },
         company_getter=lambda collection: collection.employee.employee_company_id,
     )

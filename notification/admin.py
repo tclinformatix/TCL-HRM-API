@@ -9,3 +9,10 @@ class NotificationAdmin(admin.ModelAdmin):
 @admin.register(UserNotification)
 class UserNotificationAdmin(admin.ModelAdmin):
     pass
+
+@admin.register(FCMDevice)
+class FCMDeviceAdmin(admin.ModelAdmin):
+    list_display = ('user', 'device_type', 'device_name', 'is_active', 'updated_at')
+    list_filter = ('device_type', 'is_active')
+    search_fields = ('user__username', 'device_name', 'device_id')
+    raw_id_fields = ('user',)

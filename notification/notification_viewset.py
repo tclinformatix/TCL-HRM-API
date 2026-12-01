@@ -38,7 +38,7 @@ class NotificationViewSet(viewsets.ViewSet):
         
         try:
             fcm = FCMDevice.objects.get(pk=pk)
-            serailizer = FCMDeviceSerializer(fcm,many=True)
+            serailizer = FCMDeviceSerializer(fcm)
             return Response(serailizer.data,status=status.HTTP_200_OK)
         except:
             return Response({'error':'No FCM detail found'},status=status.HTTP_200_OK)
