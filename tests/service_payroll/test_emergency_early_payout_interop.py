@@ -204,3 +204,78 @@ class EmergencyEarlyPayoutInteropTests(_EmergencyFixture):
         self.assertEqual(again.status_code, status.HTTP_400_BAD_REQUEST, again.data)
         post.assert_not_called()
         self.assertEqual(self._payments().count(), 1)
+
+    # --- the payroll rejected after approval --------------------------------------------
+
+    def _reject_run(self):
+        """ERP's signatory chain rejects the approved run: the reversal workflow unwinds it."""
+        from service_payroll.utils.utils_payroll.utils_payroll_signatory_handler import (
+            PayrollSignatoryHandler,
+        )
+        from service_payroll.models import ERPVoucherReference
+
+        def reverse_vouchers(*args, **kwargs):
+            # What ERP does: every voucher the run raised is reversed.
+            ERPVoucherReference.objects.filter(status__in=ERPVoucherReference.LIVE_STATUSES).update(
+                status=ERPVoucherReference.STATUS_REVERSED)
+            return []
+
+        with mock.patch('service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow.'
+                        'reverse_payroll_run_vouchers', side_effect=reverse_vouchers), \
+                mock.patch.object(PayrollSignatoryHandler, '_notify_payroll_watchers'):
+            PayrollSignatoryHandler().on_rejected(self.run.pk, {})
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.status, 'CALCULATED')
+
+    def test_rejecting_the_run_reopens_a_request_that_paid_itself_and_the_record(self):
+        request = self._request('APPROVED')
+        record = self._record(self.ho_employee, self.period, amount='48500')
+        self._pay_request(request)
+
+        self._reject_run()
+
+        request.refresh_from_db()
+        self.assertEqual((request.status, request.auto_closed_from), ('APPROVED', None))
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+
+    def test_rejecting_the_run_reopens_a_request_the_record_paid(self):
+        request = self._request('APPROVED')
+        record = self._record(self.ho_employee, self.period, amount='48500')
+        self._resolve_payroll(record)
+
+        self._reject_run()
+
+        request.refresh_from_db()
+        self.assertEqual((request.status, request.auto_closed_from, request.closed_by_emergency_record),
+                         ('APPROVED', None, None))
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+
+    def test_rejecting_the_run_reopens_both_after_a_split_payment(self):
+        """Part paid from the record, the rest through the request: both payments go."""
+        request = self._request('APPROVED')
+        record = self._record(self.ho_employee, self.period, amount='10000')
+        self._resolve_payroll(record)
+        self._pay_request(request)
+        request.refresh_from_db()
+        self.assertEqual(request.status, 'PAID')
+
+        self._reject_run()
+
+        request.refresh_from_db()
+        self.assertEqual(request.status, 'APPROVED')
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+
+    def test_a_request_for_someone_else_in_the_run_is_left_paid(self):
+        """Only requests whose own payment was reversed reopen."""
+        from service_payroll.utils.utils_payroll_payment_collection.resolution import (
+            on_payments_reversed,
+        )
+        other = PayrollPaymentCollection.objects.create(
+            payroll_run=self.run, employee=self.site_employee, status='PAID',
+            amount=Decimal('92500'))
+        on_payments_reversed(self.run)
+        other.refresh_from_db()
+        self.assertEqual(other.status, 'PAID')
