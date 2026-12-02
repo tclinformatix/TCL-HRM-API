@@ -282,3 +282,19 @@ class FCMDeliveryTests(SecurityTestCase):
                 self.captureOnCommitCallbacks(execute=True):
             user_notification = notification_service.send_to_user(notification, self.user)
         delay.assert_called_once_with(user_notification.pk)
+
+    def test_purge_drops_devices_unseen_for_30_days_active_or_not(self):
+        from notification.tasks import purge_inactive_fcm_devices
+        self.add_devices('tok-fresh', 'tok-stale-on', 'tok-stale-off')
+        old = timezone.now() - timedelta(days=31)
+        FCMDevice.objects.filter(token='tok-stale-on').update(updated_at=old)
+        FCMDevice.objects.filter(token='tok-stale-off').update(updated_at=old, is_active=False)
+
+        self.assertEqual(purge_inactive_fcm_devices(), 2)
+        self.assertEqual(list(FCMDevice.objects.values_list('token', flat=True)), ['tok-fresh'])
+
+    def test_purge_is_scheduled_daily(self):
+        from django_celery_beat.models import PeriodicTask
+        task = PeriodicTask.objects.get(name='purge_inactive_fcm_devices')
+        self.assertEqual(task.task, 'notification.tasks.purge_inactive_fcm_devices')
+        self.assertTrue(task.enabled)
