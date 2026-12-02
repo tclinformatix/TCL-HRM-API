@@ -20,6 +20,12 @@ the emergency record whose page made the payment, when one did. A payroll revers
 (:func:`on_payments_reversed`). A part payment leaves the request open, because what is
 still owed can be collected through it.
 
+A request paid through its *own* mark-as-paid is not auto-closed, but its payment is still
+a payroll payment: when the run's payments are reversed (a reversal, or a payroll rejected
+after approval), its voucher is reversed with the rest, so it goes back to APPROVED and can
+be paid again once the run is approved again. Left PAID, it claimed a payment the ledger had
+taken back while the emergency record for the same salary correctly reopened.
+
 Status sync pushes PAID/CANCELLED to ERP, which closes the signatory task, and pushes the
 earlier status again on restore.
 """
@@ -114,7 +120,30 @@ def on_payment_recorded(payment):
 
 def on_payments_reversed(payroll_run):
     """Every payment of ``payroll_run`` was just reversed (``reverse_payments``)."""
-    from service_payroll.models import PayrollPaymentCollection
+    from service_payroll.models import PayrollPaymentCollection, PayrollRecordPayment
+
+    # Paid through their own mark-as-paid: the payment that paid them is reversed, so they
+    # are approved and unpaid again. Only where nothing posted is left for the employee.
+    payments = PayrollRecordPayment.objects.filter(payroll_run=payroll_run)
+    unpaid_employees = (
+        payments.filter(status=PayrollRecordPayment.STATUS_REVERSED)
+        .exclude(employee_id__in=payments.filter(status=PayrollRecordPayment.STATUS_POSTED)
+                 .values('employee_id'))
+        .values('employee_id')
+    )
+    paid_themselves = (
+        PayrollPaymentCollection.objects.select_for_update(of=('self',))
+        .filter(payroll_run=payroll_run, status='PAID', auto_closed_from__isnull=True,
+                employee_id__in=unpaid_employees)
+    )
+    for collection in paid_themselves:
+        collection.status = 'APPROVED'
+        collection.save(update_fields=['status', 'updated_at'])
+        _audit(collection, {
+            'action': 'PAYMENT_REVERSED',
+            'status': {'old': 'PAID', 'new': 'APPROVED'},
+            'payroll_run': payroll_run.run_name,
+        }, 'Reopened: its payroll payment was reversed')
 
     collections = (
         PayrollPaymentCollection.objects.select_for_update(of=('self',))
