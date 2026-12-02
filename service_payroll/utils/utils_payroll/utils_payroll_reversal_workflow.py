@@ -383,20 +383,22 @@ class PayrollReversalUtils:
         records = PayrollRecord.objects.filter(
             Q(is_paid=True) | Q(amount_paid__gt=0), payroll_run=payroll_run)
         count = records.count()
+        if count:
+            cleared = dict(is_paid=False, amount_paid=ZERO, payment_date=None, payment_method='',
+                           paid_from_account_id='', disbursement_batch_seq='')
+            records.update(**cleared)
+            # The parallel system-generated copy carries is_paid/payment_date too, and a
+            # divergence between the two is exactly the kind of thing that surfaces months
+            # later as a report nobody can reconcile.
+            PayrollRecordSystemGenerated.objects.filter(
+                payroll_run=payroll_run, is_paid=True,
+            ).update(is_paid=False, payment_date=None)
+            self._reopen_bank_advices(payroll_run)
+        # The ledger rows, and the hooks that follow them, *after* the records are unpaid:
+        # an emergency record decides whether it is still resolved by reading whether the
+        # salary is paid. Run first, a fully paid record stayed RESOLVED until its page was
+        # next opened.
         PayrollDisbursementUtils.reverse_payments(payroll_run)
-        if not count:
-            return 0
-
-        cleared = dict(is_paid=False, amount_paid=ZERO, payment_date=None, payment_method='',
-                       paid_from_account_id='', disbursement_batch_seq='')
-        records.update(**cleared)
-        # The parallel system-generated copy carries is_paid/payment_date too, and a
-        # divergence between the two is exactly the kind of thing that surfaces months later
-        # as a report nobody can reconcile.
-        PayrollRecordSystemGenerated.objects.filter(
-            payroll_run=payroll_run, is_paid=True,
-        ).update(is_paid=False, payment_date=None)
-        self._reopen_bank_advices(payroll_run)
         return count
 
     @staticmethod

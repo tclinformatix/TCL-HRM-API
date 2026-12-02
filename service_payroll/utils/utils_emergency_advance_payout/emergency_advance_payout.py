@@ -700,11 +700,12 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
             raise ValidationError('The rest would be an advance recovered from the next pay period, '
                                   'which does not exist yet. Create it first.')
         actor = self._actor()
+        approver, _ = rules.emergency_approver(instance.employee, actor)
         advance = SalaryAdvance.objects.create(
             employee=instance.employee, advance_amount=excess, advance_date=timezone.localdate(),
             recovery_start_period=recovery, recovery_installments=1,
             installment_amount=excess, remaining_balance=excess, status='APPROVED',
-            approved_by=actor, approved_at=timezone.now(),
+            approved_by=approver, approved_at=timezone.now(),
             reason=instance.reason or f'Emergency record #{instance.pk}',
             remarks=f'Above the {instance.pay_period.period_name} salary owed, from emergency record #{instance.pk}.',
             created_by=actor,
@@ -713,7 +714,8 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
         instance.save(update_fields=['excess_advance', 'updated_at'])
         log_event(instance, Event.EXCESS_ADVANCE,
                   f'{excess:,.2f} above the salary owed raised as salary advance #{advance.pk}, approved '
-                  f'for the emergency and recovered from {recovery.period_name}. Disburse it to finish.',
+                  f'for the emergency by {approver.employee_full_name() if approver else "nobody"} '
+                  f'and recovered from {recovery.period_name}. Disburse it to finish.',
                   actor, advance_id=advance.pk)
         refresh(instance, actor)
         return advance

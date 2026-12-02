@@ -3,9 +3,12 @@ Emergency records next to salary advances, above the predicted maximum, and in b
 
 * **Alongside an advance.** A not-yet-disbursed advance for the same period no longer blocks a
   record: the record takes it over, approves it on the spot and sets its amount.
-* **Blocked only when the period is paid** - the salary disbursed in full, or an advance for
-  it already paid out (or another record open for it). The headroom and settled-period
-  blocks are warnings now.
+* **Blocked only when the salary is paid** - disbursed in full (or another record open for
+  it). An advance for the period already paid out is a warning: the rest of the limit can
+  still be asked for. The headroom and settled-period blocks are warnings too.
+* **Approved by the final signatory.** The approval an emergency makes is put in the name of
+  the last layer of the salary advance chain (the managing director); the trail names who
+  raised it. Without ERP's answer it falls back to the person raising it.
 * **No approval workflow** for the advance a record raises (see test_emergency_advance_payout).
 * **Above the cap**, confirmed: the advance is raised and disbursed regardless of the caps,
   recovered whole from the next salary with the shortfall carried forward. On the payroll
@@ -30,6 +33,9 @@ from service_payroll.utils.utils_emergency_advance_payout import rules
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
 
 from .test_advance_partial_disbursement import CLIENT, _single_answer
+from employee.models import EmployeeBasicInformation
+from signatory_bridge.client import ERPSignatoryError
+
 from .test_emergency_advance_payout import BASE, _EmergencyFixture
 
 NOTIFY = 'service_payroll.utils.utils_emergency_advance_payout.rules.notify_disbursers'
@@ -138,11 +144,42 @@ class BlockRuleTests(_Fixture):
         self._pay(['ADV001'])
         self.assertIn('already been paid', self._state(self.ho_employee, self.period).data['blocked_reason'])
 
-    def test_a_disbursed_advance_for_the_period_blocks(self):
+    def test_a_disbursed_advance_for_the_period_only_warns(self):
+        """The rest of the limit is still there to ask for (an employee with 1,989 left)."""
         advance = self._advance('DISBURSED')
-        reason = self._state(self.ho_employee, self.october).data['blocked_reason']
-        self.assertIn(f'#{advance.pk}', reason)
-        self.assertIn('already been disbursed', reason)
+        with mock.patch(
+            'service_payroll.utils.utils_salary_advance.utils_advance_headroom.headroom_for',
+            return_value={'headroom': {'max_requestable': '1989.00'}, 'reason': None},
+        ):
+            data = self._state(self.ho_employee, self.october).data
+        self.assertIsNone(data['blocked_reason'])
+        self.assertEqual(data['route'], 'ADVANCE')
+        self.assertIsNone(data['adopt_advance'])
+        self.assertEqual(Decimal(str(data['cap'])), Decimal('1989.00'))
+        self.assertEqual(Decimal(str(data['suggested_amount'])), Decimal('1989.00'))
+        self.assertTrue(any(f'#{advance.pk}' in w and 'already disbursed' in w
+                            for w in data['warnings']), data['warnings'])
+
+    def test_the_headroom_counts_the_disbursed_advance(self):
+        before = self._cap(self.ho_employee, self.october)
+        self._advance('DISBURSED', amount='5000.00')
+        self.assertEqual(self._cap(self.ho_employee, self.october), before - Decimal('5000.00'))
+
+    def test_the_rest_is_raised_as_a_further_advance(self):
+        disbursed = self._advance('DISBURSED', amount='5000.00')
+        record = self._record(self.ho_employee, self.october, amount='1000')
+        self.assertIsNone(record.salary_advance)
+
+        response, _ = self._start_advance(record)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        record.refresh_from_db()
+        further = record.salary_advance
+        self.assertNotEqual(further.pk, disbursed.pk)
+        self.assertEqual((further.status, further.advance_amount, further.recovery_start_period_id),
+                         ('APPROVED', Decimal('1000.00'), self.october.pk))
+        disbursed.refresh_from_db()
+        self.assertEqual(disbursed.status, 'DISBURSED')
 
     def test_an_open_record_still_blocks(self):
         record = self._record(self.ho_employee, self.october, amount='1000')
@@ -518,3 +555,77 @@ class NeedsAdvanceCountTests(_Fixture):
         listed = self.client.get(f'{BASE}fetch-all/', {'company_id': self.company.pk,
                                                        'next_action': 'START_ADVANCE'}).data
         self.assertEqual([row['id'] for row in listed['results']], [record.pk])
+
+
+class FinalSignatoryApprovalTests(_Fixture):
+    """The approval an emergency makes stands on the managing director's authority: it is
+    recorded against the last layer of the salary advance chain, not the person raising it."""
+
+    def setUp(self):
+        super().setUp()
+        self.md = EmployeeBasicInformation.objects.create(
+            employee_id='MD001', employee_first_name='Managing', employee_last_name='Director',
+            employee_company=self.company, employee_status='Active',
+            employee_salary_location=self.head_office)
+
+    def _record_and_raise(self):
+        record = self._record(self.ho_employee, self.october, amount='1000')
+        response, _ = self._start_advance(record)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        record.refresh_from_db()
+        return record
+
+    def test_a_raised_advance_is_approved_by_the_final_signatory(self):
+        self.final_signatories.return_value = ['MD001']
+        record = self._record_and_raise()
+
+        self.assertEqual(record.salary_advance.approved_by, self.md)
+        self.final_signatories.assert_called_with('salary_advance', self.company.pk)
+        skipped = Event.objects.get(record=record, event=Event.APPROVAL_SKIPPED)
+        self.assertEqual(skipped.actor, self.md)
+        self.assertIn('Managing Director (final signatory)', skipped.message)
+        self.assertIn('raised by Payroll Officer', skipped.message)
+        self.assertEqual(skipped.payload['raised_by'], 'ADVTEST')
+        detail = self.client.get(f'{BASE}{record.pk}/fetch/').data
+        approval = next(e for e in detail['events'] if e['event'] == Event.APPROVAL_SKIPPED)
+        self.assertEqual(approval['actor'], 'Managing Director')
+
+    def test_the_first_known_signatory_is_used(self):
+        self.final_signatories.return_value = ['NOBODY', 'MD001']
+        record = self._record_and_raise()
+        self.assertEqual(record.salary_advance.approved_by, self.md)
+
+    def test_an_adopted_advance_is_approved_by_the_final_signatory(self):
+        self.final_signatories.return_value = ['MD001']
+        advance = self._advance('PENDING')
+        with mock.patch(DELETE_APPROVALS):
+            self._record(self.ho_employee, self.october, amount='10000')
+        advance.refresh_from_db()
+        self.assertEqual((advance.status, advance.approved_by), ('APPROVED', self.md))
+
+    def test_erp_failing_falls_back_to_the_actor_and_says_so(self):
+        self.final_signatories.side_effect = ERPSignatoryError('ERP down')
+        record = self._record_and_raise()
+
+        self.assertEqual(record.salary_advance.approved_by.employee_id, 'ADVTEST')
+        skipped = Event.objects.get(record=record, event=Event.APPROVAL_SKIPPED)
+        self.assertEqual(skipped.actor.employee_id, 'ADVTEST')
+        self.assertIn('final signatory could not be resolved', skipped.message)
+
+    def test_no_chain_or_an_unknown_signatory_falls_back_to_the_actor(self):
+        for answer in ([], ['NOBODY']):
+            with self.subTest(answer=answer):
+                self.final_signatories.return_value = answer
+                self.assertIsNone(rules.final_approver(self.company.pk))
+
+    def test_the_excess_advance_is_approved_by_the_final_signatory(self):
+        self.final_signatories.return_value = ['MD001']
+        record = self._record(self.ho_employee, self.period, amount='60000', acknowledge_over_cap=True)
+
+        response, _ = self._resolve_payroll(record, amount='60000')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        record.refresh_from_db()
+        self.assertEqual(record.excess_advance.approved_by, self.md)
+        excess = Event.objects.get(record=record, event=Event.EXCESS_ADVANCE)
+        self.assertIn('Managing Director', excess.message)

@@ -39,12 +39,19 @@ BASE = '/api/service_payroll/emergency-advance-payouts/'
 SYNC_FOR_RUN = '/api/service_payroll/payroll-sync-issues/for-run/'
 SIGNATORY = ('service_payroll.utils.utils_salary_advance.utils_salary_advance_creation_workflow.'
              'ERPSignatoryClient')
+#: Who signs last in the salary advance chain; an emergency approval is put in their name.
+FINAL_SIGNATORIES = 'signatory_bridge.client.ERPSignatoryClient.get_final_signatories'
 
 
 class _EmergencyFixture(_PartialFixture):
 
     def setUp(self):
         super().setUp()
+        # No chain configured unless a test says otherwise: approvals fall back to the actor,
+        # and nothing here ever reaches a real ERP.
+        final = mock.patch(FINAL_SIGNATORIES, return_value=[])
+        self.final_signatories = final.start()
+        self.addCleanup(final.stop)
         # created_by / migrated_by are resolved from request.user.username.
         EmployeeBasicInformation.objects.create(
             employee_id='ADVTEST', employee_first_name='Payroll', employee_last_name='Officer',
@@ -303,6 +310,24 @@ class AutomaticResolutionTests(_EmergencyFixture):
         record.refresh_from_db()
         self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
         self.assertIsNone(record.payroll_payment_id)
+        self.assertEqual(self._events(record)[-2:], [Event.PAYROLL_REVERSED, Event.REOPENED])
+
+    def test_reversing_the_run_reopens_a_record_paid_in_full(self):
+        """The run's reversal unpays the salary before the record looks, so a record whose
+        payment paid the whole salary reopens straight away."""
+        from service_payroll.utils.utils_payroll.utils_payroll_reversal_workflow import (
+            PayrollReversalUtils,
+        )
+        record = self._record(self.ho_employee, self.period, amount='48500')
+        self._resolve_payroll(record)
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_RESOLVED)
+
+        PayrollReversalUtils()._reverse_payments(self.run)
+
+        record.refresh_from_db()
+        self.assertEqual((record.status, record.payroll_payment_id, record.resolved_at),
+                         (Record.STATUS_UNRESOLVED, None, None))
         self.assertEqual(self._events(record)[-2:], [Event.PAYROLL_REVERSED, Event.REOPENED])
 
 

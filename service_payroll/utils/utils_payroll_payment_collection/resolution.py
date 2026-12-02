@@ -15,7 +15,8 @@ request closes:
 * APPROVED          -> PAID       (the money it was approved for went out)
 * DRAFT / PENDING   -> CANCELLED  (nothing left to collect; never approved)
 
-``auto_closed_from`` keeps the status it was closed from. A payroll reversal puts it back
+``auto_closed_from`` keeps the status it was closed from, and ``closed_by_emergency_record``
+the emergency record whose page made the payment, when one did. A payroll reversal puts it back
 (:func:`on_payments_reversed`). A part payment leaves the request open, because what is
 still owed can be collected through it.
 
@@ -34,6 +35,11 @@ _CLOSE_TO = {'DRAFT': 'CANCELLED', 'PENDING': 'CANCELLED', 'APPROVED': 'PAID'}
 #: The request whose own mark-as-paid is moving the money. It is closed by that flow,
 #: not here.
 _paying = ContextVar('payment_collection_paying', default=None)
+
+
+def paying_request_id():
+    """The request whose own mark-as-paid is moving the money right now, or ``None``."""
+    return _paying.get()
 
 
 @contextmanager
@@ -76,21 +82,34 @@ def on_payment_recorded(payment):
     if paying is not None:
         collections = collections.exclude(pk=paying)
 
+    # Paid from an emergency record's page: the request names that record, so both sides
+    # show the one payment (and its one voucher) that settled the salary.
+    from service_payroll.utils.utils_emergency_advance_payout.resolution import (
+        resolving_record_id,
+    )
+    emergency_id = resolving_record_id()
+
     now = timezone.now()
     for collection in collections:
         previous = collection.status
         collection.auto_closed_from = previous
         collection.auto_closed_at = now
         collection.status = _CLOSE_TO[previous]
+        collection.closed_by_emergency_record_id = emergency_id
         collection.save(update_fields=['status', 'auto_closed_from', 'auto_closed_at',
-                                       'updated_at'])
-        _audit(collection, {
+                                       'closed_by_emergency_record', 'updated_at'])
+        changes = {
             'action': 'AUTO_CLOSED',
             'status': {'old': previous, 'new': collection.status},
             'payroll_payment_id': str(payment.pk),
             'payroll_run': payment.payroll_run.run_name,
             'payment_date': str(payment.payment_date),
-        }, 'Closed: salary paid through payroll disbursement')
+        }
+        if emergency_id:
+            changes['emergency_record_id'] = str(emergency_id)
+        _audit(collection, changes,
+               f'Closed: salary paid from emergency record #{emergency_id}' if emergency_id
+               else 'Closed: salary paid through payroll disbursement')
 
 
 def on_payments_reversed(payroll_run):
@@ -106,8 +125,9 @@ def on_payments_reversed(payroll_run):
         collection.status = collection.auto_closed_from
         collection.auto_closed_from = None
         collection.auto_closed_at = None
+        collection.closed_by_emergency_record = None
         collection.save(update_fields=['status', 'auto_closed_from', 'auto_closed_at',
-                                       'updated_at'])
+                                       'closed_by_emergency_record', 'updated_at'])
         _audit(collection, {
             'action': 'AUTO_CLOSE_REVERSED',
             'status': {'old': closed, 'new': collection.status},
