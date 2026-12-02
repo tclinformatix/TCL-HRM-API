@@ -311,10 +311,15 @@ class EmployeePayrollPaymentCollectionRequestUtils(AuditLogMixin):
                 'erp_bank_account_id': self.request.data.get('erp_bank_account_id'),
             }
 
-        PayrollUtils(self.request).mark_as_paid(
-            self.request, payroll_run, [instance.employee.employee_id],
-            payment_date, send_emails, disbursement=disbursement,
+        from service_payroll.utils.utils_payroll_payment_collection.resolution import (
+            paying_request,
         )
+        # This request is paid by its own flow below, not closed as "paid elsewhere".
+        with paying_request(instance.pk):
+            PayrollUtils(self.request).mark_as_paid(
+                self.request, payroll_run, [instance.employee.employee_id],
+                payment_date, send_emails, disbursement=disbursement,
+            )
         instance.status = 'PAID'
         instance.save(update_fields=['status'])
 

@@ -353,6 +353,7 @@ class EmployeeNationalityInformation(models.Model):
     employee_passport_number = models.CharField(max_length=30, null=True, blank=True, verbose_name="Employee Passport Number")
     employee_passport_scanned_copy = models.FileField(upload_to=getEmployeePassportDocumentPath, verbose_name="Employee Passport Scanned Copy",null=True,blank=True)
     employe_ssn=models.CharField(max_length=20, null=True, blank=True, verbose_name="Employee Social Security Number")
+    employee_birth_certificate_number = models.CharField(max_length=30, null=True, blank=True, verbose_name="Employee Birth Certificate Number")
     employee_other_nationality_document = models.FileField(upload_to=getEmployeeNationalityDocumentPath, verbose_name="Employee Other Nationality Document",null=True,blank=True)
     
     class Meta:

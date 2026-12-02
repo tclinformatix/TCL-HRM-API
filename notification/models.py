@@ -18,8 +18,21 @@ class FCMDevice(models.Model):
     token = models.TextField(unique=True)
     device_type = models.CharField(max_length=10, choices=DEVICE_TYPES)
     device_name = models.CharField(max_length=255, blank=True, null=True)
+    # Stable per-install id sent by the app, so a rotated token replaces its
+    # predecessor instead of leaving a stale row behind.
+    device_id = models.CharField(max_length=255, blank=True, null=True, db_index=True)
+    # The login session (JWT `sid`) this token was registered under. Ending
+    # that session switches the token off.
+    sid = models.CharField(max_length=64, blank=True, null=True, db_index=True)
+    app_version = models.CharField(max_length=50, blank=True, null=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['user', 'is_active']),
+        ]
 
     def __str__(self):
         return f"{self.user.username} - {self.device_type}"

@@ -384,6 +384,19 @@ class ERPSignatoryClient:
         )
         return result.get('hrm_object_ids') or []
 
+    def get_final_signatories(self, task_type, company_id):
+        """
+        Employee ids of the last layer of the company's active engine for
+        ``task_type`` — who signs last (the managing director, for salary
+        advances). An empty list when no engine is configured.
+        """
+        params = {'task_type': task_type, 'company_id': company_id}
+        result = self._call(
+            'get', 'sync_consumer/hrm-signatory/final-signatories/', params=params,
+            timeout=READ_TIMEOUT, read_only=True,
+        )
+        return result.get('employee_ids') or []
+
     def delete_approvals(self, task_type, hrm_object_id):
         """
         Deletes the approval chain + HRMTaskSnapshot on ERP's side. Raises

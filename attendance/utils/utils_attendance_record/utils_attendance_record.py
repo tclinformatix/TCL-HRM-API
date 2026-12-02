@@ -12,6 +12,7 @@ from datetime import datetime
 from django.shortcuts import get_object_or_404
 from system_manager.utils.metadata_builder import MetadataBuilder
 from django.db.models import Count
+from django.db.models.functions import Least
 from system_manager.utils.name_search import NameSearch
 import logging
 
@@ -59,12 +60,27 @@ class AttendanceRecordUtil:
             if not date:
                 raise ValidationError("Date is required")
 
-            queryset = AttendanceRecord.objects.select_related('employee').filter(
+            # An employee's status is today's, but this page shows one past date. Exit
+            # dates are often entered late: a resignation effective 1 Oct recorded on
+            # 25 Oct leaves weeks of 'absent' rows written while they still looked
+            # employed. Judge employment on the page's date instead, with the engine's
+            # rule: an exit date is the first day gone, so a row counts only while the
+            # earliest exit date is after it. That date check is also what lets
+            # 'Inactive' in - they show for the days they actually worked.
+            queryset = AttendanceRecord.objects.select_related('employee').annotate(
+                employment_end_date=Least(
+                    'employee__employee_termination_date',
+                    'employee__employee_resigned_date',
+                    'employee__employee_retired_date',
+                    'employee__employee_inactive_date',
+                )
+            ).filter(
+                Q(employment_end_date__isnull=True) | Q(employment_end_date__gt=date),
                 date=date,
                 employee__employee_company__id=company_id,
                 employee__employee_working_location__in=self.locations,
-                employee__employee_status__in=['Active','On Leave','Resigned','Terminated','Retired']
-            )
+                employee__employee_status__in=['Active', 'On Leave', 'Resigned', 'Terminated', 'Retired', 'Inactive'],
+            ).exclude(employee__employee_joining_date__gt=date)
             
             if location_id:
                 PrivateUserData.can_action(self.request,company_id,location_id)

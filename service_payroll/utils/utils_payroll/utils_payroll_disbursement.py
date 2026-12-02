@@ -237,6 +237,12 @@ class PayrollDisbursementUtils:
         )
         # An emergency record waiting on this salary resolves (or notes a part payment).
         on_payment_recorded(payment)
+        # An early payout request still open for this salary closes once it is paid in
+        # full. After the emergency hook, so that one still reads the request as open.
+        from service_payroll.utils.utils_payroll_payment_collection.resolution import (
+            on_payment_recorded as close_collection_requests,
+        )
+        close_collection_requests(payment)
         return payment
 
     @staticmethod
@@ -322,6 +328,11 @@ class PayrollDisbursementUtils:
         restore_converted_advances(payroll_run)
         # Emergency records those payments resolved are open again.
         on_payments_reversed(payroll_run)
+        # So are early payout requests those payments closed.
+        from service_payroll.utils.utils_payroll_payment_collection.resolution import (
+            on_payments_reversed as reopen_collection_requests,
+        )
+        reopen_collection_requests(payroll_run)
         return reversed_count
 
     # ------------------------------------------------------------------ reading

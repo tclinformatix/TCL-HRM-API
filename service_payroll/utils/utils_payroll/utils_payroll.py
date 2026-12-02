@@ -49,6 +49,7 @@ from openpyxl.styles import Font, PatternFill, Border, Side, Alignment, Protecti
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from system_manager.utils.audit_log import AuditLogMixin
+from utils.services.email.inline_images import add_inline_stored_image
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll import payroll_sync
 from service_payroll.utils.utils_payroll import calculation_skips
@@ -5253,7 +5254,6 @@ class PayrollUtils(AuditLogMixin):
 
         context = {
             'company_name': company.name,
-            'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
             'logo': request.build_absolute_uri(
                 settings.STATIC_URL + 'images/nexora.png'
             ) if os.path.exists(
@@ -5300,6 +5300,9 @@ class PayrollUtils(AuditLogMixin):
             'days_on_leave': payroll_record.days_on_leave,
             'leave_breakdown':payroll_record.leave_breakdown
         }
+        # Embedded rather than linked: media is in a private bucket in
+        # production, so the logo has no URL that outlives the presign.
+        add_inline_stored_image(context, 'company_logo', company.logo)
 
         return {
             'to_emails': [employee_email],

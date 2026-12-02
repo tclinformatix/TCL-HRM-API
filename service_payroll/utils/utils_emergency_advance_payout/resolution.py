@@ -46,6 +46,11 @@ ADVANCE_DEAD = ('REJECTED', 'CANCELLED')
 _resolving = ContextVar('emergency_record_resolving', default=None)
 
 
+def resolving_record_id():
+    """The record whose page is making a payroll payment right now, or ``None``."""
+    return _resolving.get()
+
+
 @contextmanager
 def resolving(record_id):
     token = _resolving.set(record_id)
@@ -109,6 +114,8 @@ def _final_payment(payroll):
 def _paid_by_early_payout_request(payroll):
     return PayrollPaymentCollection.objects.filter(
         payroll_run_id=payroll.payroll_run_id, employee_id=payroll.employee_id, status='PAID',
+        # One closed because payroll paid the salary did not pay it itself.
+        auto_closed_from__isnull=True,
     ).exists()
 
 
@@ -138,9 +145,14 @@ def _target(record):
     payroll = employee_record_for_period(record.employee_id, record.pay_period_id)
     if _salary_paid(payroll):
         # Whatever paid it, the need the record stood for has been met.
+        from service_payroll.utils.utils_payroll_payment_collection.resolution import (
+            paying_request_id,
+        )
         if _resolving.get() == record.pk:
             source = Record.SOURCE_RECORD
-        elif _paid_by_early_payout_request(payroll):
+        elif paying_request_id() is not None or _paid_by_early_payout_request(payroll):
+            # An early payout request paying through its own mark-as-paid is only marked PAID
+            # after the payment is written, so while it is being paid it is known by the flag.
             source = Record.SOURCE_EARLY_PAYOUT_REQUEST
         else:
             source = Record.SOURCE_PAYROLL_EXTERNAL
@@ -227,6 +239,10 @@ def open_records_for(employee_id, pay_period_id):
 
 def on_payment_recorded(payment):
     """A payroll payment was just written (``PayrollDisbursementUtils.record_payment``)."""
+    from service_payroll.utils.utils_payroll_payment_collection.resolution import (
+        paying_request_id,
+    )
+
     period_id = payment.payroll_run.pay_period_id
     resolving_id = _resolving.get()
     for record in open_records_for(payment.employee_id, period_id):
@@ -237,6 +253,14 @@ def on_payment_recorded(payment):
             log_event(record, Event.PAYROLL_PAID,
                       f'{_money(payment.amount)} paid from payroll {payment.payroll_run.run_name} '
                       f'on {payment.payment_date}.', payment.paid_by, payment_id=payment.pk)
+        elif paying_request_id() is not None:
+            # Paid by an early payout request's own mark-as-paid: the same salary, one voucher.
+            request_id = paying_request_id()
+            log_event(record, Event.PAYROLL_PAID,
+                      f'{_money(payment.amount)} of the salary was paid through early payout request '
+                      f'#{request_id} ({payment.payroll_run.run_name})'
+                      f'{"" if payment.is_final else " — part payment"}.',
+                      payment.paid_by, payment_id=payment.pk, early_payout_request_id=request_id)
         else:
             log_event(record, Event.PAYROLL_PAID,
                       f'{_money(payment.amount)} of the salary was paid through payroll disbursement '

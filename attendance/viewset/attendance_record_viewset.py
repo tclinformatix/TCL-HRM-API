@@ -902,6 +902,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # From the prefetched context - these were two EXISTS queries per day.
                 record_data['leave_details'] = ctx.leave_details(employee, current_date)
                 record_data['regularization_details'] = ctx.regularization_details(employee, current_date)
+                record_data.update(self._editable_row_fields(attendance_record, employee, current_date, attendance_settings))
 
                 detailed_records.append(record_data)
                 current_date += timedelta(days=1)
@@ -1016,6 +1017,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_weekends': len(weekend_days),
                     'weekend_dates': weekend_days
                 },
+                'employee_eligible_leave_policies': self._eligible_leave_policies(employee),
                 'detailed_attendance': detailed_records
             }
             
@@ -1654,6 +1656,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                 # From the prefetched context - these were two EXISTS queries per day.
                 daily_record['leave_details'] = ctx.leave_details(employee, current_date)
                 daily_record['regularization_details'] = ctx.regularization_details(employee, current_date)
+                daily_record.update(self._editable_row_fields(attendance_record, employee, current_date, attendance_settings))
 
                 daily_records.append(daily_record)
                 current_date += timedelta(days=1)
@@ -1763,6 +1766,7 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
                     'total_weekends': len(weekend_days),
                     'weekend_dates': weekend_days
                 },
+                'employee_eligible_leave_policies': self._eligible_leave_policies(employee),
                 'daily_attendance': daily_records
             }
             
@@ -3574,6 +3578,57 @@ class AttendanceRecordViewSet(viewsets.ModelViewSet):
             )
             return {'applied_for_regularization': True, 'link': link}
         return {'applied_for_regularization': False, 'link': ''}
+
+    @staticmethod
+    def _editable_row_fields(attendance_record, employee, current_date, attendance_settings):
+        """Raw values the Weekly/Monthly report editor needs to edit a day in
+        place: the display fields (capitalised status, HH:MM:SS or '--:--:--')
+        are not round-trippable."""
+        if not attendance_record:
+            return {
+                'has_record': False,
+                'attendance_record_id': None,
+                'raw_status': None,
+                'is_locked': False,
+                'leave_id': None,
+                'leave_type_name': None,
+                'manually_attendance_notes': None,
+                'clock_in_hm': None,
+                'clock_out_hm': None,
+            }
+        tz = pytz.timezone(attendance_settings.time_zone)
+        leave_id = leave_type_name = None
+        if attendance_record.status == AttendanceStatus.ON_LEAVE:
+            from service_leave_management.models import LeaveRequest
+            leave_request = LeaveRequest.objects.filter(
+                employee=employee,
+                leave_start_date__lte=current_date,
+                leave_end_date__gte=current_date,
+                status='Approved',
+            ).select_related('leave_policy').first()
+            if leave_request:
+                leave_id = leave_request.leave_policy_id
+                leave_type_name = leave_request.leave_policy.leave_type
+        return {
+            'has_record': True,
+            'attendance_record_id': attendance_record.pk,
+            'raw_status': attendance_record.status,
+            'is_locked': bool(attendance_record.is_locked),
+            'leave_id': leave_id,
+            'leave_type_name': leave_type_name,
+            'manually_attendance_notes': attendance_record.manually_attendance_notes,
+            'clock_in_hm': attendance_record.check_in_time.astimezone(tz).strftime('%H:%M') if attendance_record.check_in_time else None,
+            'clock_out_hm': attendance_record.check_out_time.astimezone(tz).strftime('%H:%M') if attendance_record.check_out_time else None,
+        }
+
+    @staticmethod
+    def _eligible_leave_policies(employee):
+        from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
+        try:
+            return ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee=employee, include_details=False)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not load eligible leave policies")
+            return []
 
     @staticmethod
     def format_attendance_notes(obj):

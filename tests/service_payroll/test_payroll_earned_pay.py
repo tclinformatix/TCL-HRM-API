@@ -135,6 +135,23 @@ class EarnedPayBoundsTests(SimpleTestCase):
         self.assertEqual(unpaid['earned_base'], Decimal('14667'))
         self.assertEqual(_unpaid(unpaid, 'Unrecorded Deduction'), Decimal('7333'))
 
+    def test_leaver_with_one_paid_day_in_a_31_day_month(self):
+        # October 2026, employee 16027: 1 present + 30 not employed against a 30-day
+        # divisor used up the whole salary. The day worked is still paid.
+        result = _earned(21000, present=1, unpaid_days=30)
+        self.assertEqual(result['earned_base'], Decimal('700'))         # 21000 / 30 x 1
+        self.assertEqual(_unpaid(result, attendance_rules.UNPAID_DAYS_DESCRIPTION), Decimal('21000'))
+        self.assertIn('paid days', result['formula'])
+
+    def test_floor_still_takes_late_penalty(self):
+        result = _earned(21000, late=1, unpaid_days=30, late_threshold=1)
+        self.assertEqual(result['earned_base'], Decimal('700'))
+        self.assertEqual(_total(result['penalty_items']), Decimal('700'))
+
+    def test_no_paid_days_pays_nothing(self):
+        result = _earned(21000, absent=1, unpaid_days=30)
+        self.assertEqual(result['earned_base'], Decimal('0'))
+
     def test_pay_rates_are_reported_for_the_sheet(self):
         rates = _earned(22000, present=28, half=2)['pay_rates']
         self.assertEqual(rates[str(AttendanceStatus.HALF_DAY)], 50.0)
