@@ -36,7 +36,8 @@ from .employee_access import has_access_q
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
 from notification.utils.devices import (
-    deactivate_for_sessions, device_payload, move_session, register_device, touch_session,
+    deactivate_for_sessions, device_payload, has_push_target, move_session, register_device,
+    touch_session,
 )
 import logging
 from django.conf import settings
@@ -120,7 +121,7 @@ def _login_response(user, status_code=status.HTTP_200_OK, extra=None, request=No
     """
     Tokens for a new login: access in the body, refresh in the HttpOnly cookie.
 
-    A mobile client may send its FCM token with the request (`fcm_token`,
+    A client may send its Firebase Installation ID with the request (`fid`,
     `device_type`, `device_id`, `device_name`, `app_version`); it is recorded
     under the new login's session. `old_sid` is the session this login
     replaces for the same client (password change): its device carries over.
@@ -131,7 +132,7 @@ def _login_response(user, status_code=status.HTTP_200_OK, extra=None, request=No
     refresh = issue_tokens(user)
     sid = refresh.get(SID_CLAIM)
     device = device_payload(request.data) if request is not None else {}
-    if device.get('fcm_token'):
+    if has_push_target(device):
         register_device(user, sid, **device)
     elif old_sid:
         move_session(old_sid, sid)
@@ -1284,7 +1285,7 @@ class CookieTokenRefreshView(views.APIView):
             if new_refresh != raw_refresh:
                 remember_rotation(refresh, new_refresh)
         device = device_payload(request.data)
-        if device.get('fcm_token'):
+        if has_push_target(device):
             # The app's FCM token changed while it stayed logged in.
             register_device(user, refresh.get(SID_CLAIM), **device)
         else:

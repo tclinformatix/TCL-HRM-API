@@ -1,9 +1,16 @@
 """
-FCM device tokens, tied to login sessions.
+FCM devices, tied to login sessions.
 
-A device is registered when the client logs in (the FCM token rides along in
-the login body) and is switched off when that login's session ends: logout,
-password change, or any revocation of every session the user holds.
+A device is registered when the client logs in (its FID rides along in the
+login body, or in a later token refresh) and is switched off when that
+login's session ends: logout, password change, or any revocation of every
+session the user holds.
+
+Devices are addressed by Firebase Installation ID (`fid`), as delivered by the
+client's FirebaseMessaging register()/onRegistered(). Registration tokens
+(`fcm_token`, from the deprecated getToken()/onNewToken()) are not accepted.
+Only send `fid` from onRegistered(): an FID read straight from Firebase
+Installations is not registered for messaging.
 """
 import logging
 
@@ -15,7 +22,7 @@ from ..models import FCMDevice
 
 logger = logging.getLogger(__name__)
 
-DEVICE_FIELDS = ('fcm_token', 'device_type', 'device_id', 'device_name', 'app_version')
+DEVICE_FIELDS = ('fid', 'device_type', 'device_id', 'device_name', 'app_version')
 VALID_DEVICE_TYPES = {choice for choice, _ in FCMDevice.DEVICE_TYPES}
 
 
@@ -33,37 +40,48 @@ def device_payload(data):
     return {field: data.get(field) for field in DEVICE_FIELDS if data.get(field) not in (None, '')}
 
 
-def register_device(user, sid, *, fcm_token=None, device_type=None, device_id=None,
+def has_push_target(device):
+    """True when a device payload carries an FID FCM can send to."""
+    return bool(device.get('fid'))
+
+
+def register_device(user, sid, *, fid=None, device_type=None, device_id=None,
                     device_name=None, app_version=None, active=True):
     """
-    Record `fcm_token` as one of `user`'s devices, under login session `sid`.
+    Record `fid` as one of `user`'s devices, under login session `sid`.
 
     Never raises: a malformed device payload must not break the login it came
     with. Returns the device, or None when nothing was registered.
     """
-    token = _clean(fcm_token, 4096)
-    if not token or user is None:
+    fid = _clean(fid, 255)
+    if not fid or user is None:
         return None
 
     device_type = (_clean(device_type, 10) or '').lower()
     if device_type not in VALID_DEVICE_TYPES:
-        logger.info("FCM token ignored for user %s: invalid device_type %r", user.pk, device_type)
+        logger.info("FID ignored for user %s: invalid device_type %r", user.pk, device_type)
         return None
 
-    device_id = _clean(device_id, 255)
+    device_id = _clean(device_id, 255) or fid
+    sid = _clean(sid, 64)
     try:
         with transaction.atomic():
+            if sid:
+                # One login session is one client: an FID it registered
+                # before (the FID was reset) is superseded.
+                FCMDevice.objects.filter(sid=sid, is_active=True) \
+                    .exclude(fid=fid).update(is_active=False)
             if device_id:
-                # Same install, new token: the old token is dead.
+                # Same install, new FID: the old one is dead.
                 FCMDevice.objects.filter(user=user, device_id=device_id, is_active=True) \
-                    .exclude(token=token).update(is_active=False)
-            # A token belongs to one install; on a shared phone it moves to
+                    .exclude(fid=fid).update(is_active=False)
+            # An FID belongs to one install; on a shared phone it moves to
             # whoever logged in last.
             device, _ = FCMDevice.objects.update_or_create(
-                token=token,
+                fid=fid,
                 defaults={
                     'user': user,
-                    'sid': _clean(sid, 64),
+                    'sid': sid,
                     'device_type': device_type,
                     'device_id': device_id,
                     'device_name': _clean(device_name, 255),
@@ -78,7 +96,7 @@ def register_device(user, sid, *, fcm_token=None, device_type=None, device_id=No
 
 
 def deactivate_for_sessions(sids):
-    """Switch off the tokens registered under these login sessions."""
+    """Switch off the devices registered under these login sessions."""
     sids = [sid for sid in (sids or []) if sid]
     if not sids:
         return 0
@@ -90,7 +108,7 @@ def deactivate_for_sessions(sids):
 
 
 def deactivate_for_user(user):
-    """Switch off every token the user has: all of their sessions ended."""
+    """Switch off every device the user has: all of their sessions ended."""
     try:
         return FCMDevice.objects.filter(user_id=user.pk, is_active=True).update(is_active=False)
     except Exception:
