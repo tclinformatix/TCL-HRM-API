@@ -5943,6 +5943,7 @@ class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
     next_action = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
+    disbursement_date = serializers.SerializerMethodField()
 
     class Meta:
         model = EmergencyAdvancePayout
@@ -5953,11 +5954,27 @@ class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
             'amount_basis', 'amount_basis_display', 'reason', 'remarks', 'salary_advance_id',
             'salary_advance_status', 'payroll', 'next_action', 'resolved_at', 'can_edit', 'can_delete',
             'created_at', 'updated_at', 'over_cap_acknowledged', 'excess_advance_id',
-            'excess_advance_status',
+            'excess_advance_status', 'disbursement_date',
         ]
 
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_disbursement_date(self, obj):
+        """When the money went out: the posted payroll payment's date, else the latest posted
+        disbursement on the record's salary advance. None until something has been paid."""
+        payment = obj.payroll_payment
+        if payment is not None and payment.status == PayrollRecordPayment.STATUS_POSTED:
+            return payment.payment_date
+        if not obj.salary_advance_id:
+            return None
+        if hasattr(obj, 'advance_disbursement_date'):
+            return obj.advance_disbursement_date
+        return (AdvanceDisbursement.objects
+                .filter(advance_id=obj.salary_advance_id, status=AdvanceDisbursement.STATUS_POSTED)
+                .order_by('-disbursement_date', '-pk')
+                .values_list('disbursement_date', flat=True)
+                .first())
 
     def get_excess_advance_status(self, obj):
         return obj.excess_advance.status if obj.excess_advance_id else None

@@ -31,7 +31,7 @@ from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 
 from service_payroll.models import (
-    EmergencyAdvancePayout as Record, EmergencyAdvancePayoutEvent as Event, PayPeriod,
+    AdvanceDisbursement, EmergencyAdvancePayout as Record, EmergencyAdvancePayoutEvent as Event, PayPeriod,
     PayrollRecord, PayrollRun, SalaryAdvance,
 )
 from service_payroll.reports.base.recovery import SETTLED_PERIOD_STATUSES
@@ -129,6 +129,14 @@ def annotate_progress(queryset):
         live_payroll_is_paid=_employee_payroll('is_paid'),
         live_payroll_run_id=_employee_payroll('payroll_run_id'),
         live_payroll_run_name=_employee_payroll('payroll_run__run_name'),
+        # Latest posted payout on the record's advance; the serializer prefers the payroll
+        # payment's date when the record was paid from payroll.
+        advance_disbursement_date=Subquery(
+            AdvanceDisbursement.objects
+            .filter(advance_id=OuterRef('salary_advance_id'), status=AdvanceDisbursement.STATUS_POSTED)
+            .order_by('-disbursement_date', '-pk')
+            .values('disbursement_date')[:1]
+        ),
     )
 
 
@@ -292,7 +300,8 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
     def _filtered(self, *, with_status=True):
         company_id = self._require_company_id()
         queryset = annotate_progress(
-            Record.objects.select_related('employee', 'pay_period', 'payroll_run', 'salary_advance')
+            Record.objects.select_related('employee', 'pay_period', 'payroll_run', 'salary_advance',
+                                          'payroll_payment')
             .filter(payroll_location_q(self.locations), employee__employee_company_id=company_id)
         )
         params = self.request.query_params
