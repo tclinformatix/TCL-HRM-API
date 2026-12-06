@@ -293,7 +293,11 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
         company_id = self._require_company_id()
         employee = self._employee(self.request.query_params.get('employee_id'), company_id)
         period = self._pay_period(self.request.query_params.get('pay_period_id'), company_id)
-        return S.creation_state(employee, period)
+        # ``record_id``: the record being edited, so it does not block its own period.
+        record_id = self.request.query_params.get('record_id')
+        if record_id and not str(record_id).isdigit():
+            raise ValidationError({'record_id': 'Invalid record id.'})
+        return S.creation_state(employee, period, exclude_record_id=int(record_id) if record_id else None)
 
     # --- list / summary / detail -----------------------------------------------------
 
@@ -383,24 +387,12 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
     def _acknowledged(value):
         return value in (True, 'true', 'True', '1', 1, 'on')
 
-    def _create_one(self, employee, period, *, amount_raw, reason, remarks, acknowledged, actor):
-        """Record one emergency for ``employee`` in ``period``. Caller holds the transaction.
+    def _checked_amount(self, state, amount_raw, acknowledged):
+        """The amount to record against ``state`` (a ``creation_state``), checked as on create.
 
-        Refused only when the period is already paid (see ``state.creation_state``). An amount
-        above the predicted maximum needs ``acknowledged``. An advance already open for the
-        period is taken over: linked, approved on the spot, and set to the recorded amount.
+        Returns ``(amount, excess, adopt)``: ``excess`` above the predicted maximum (needs
+        ``acknowledged``), and the open advance for the period to take over, locked, or None.
         """
-        from . import rules
-
-        # One open record per employee and period: lock the employee row so two creates
-        # for the same person queue rather than both passing the check.
-        EmployeeBasicInformation.objects.select_for_update().filter(pk=employee.pk).first()
-        state = S.creation_state(employee, period)
-        if state['blocked_reason']:
-            raise ValidationError(state['blocked_reason'])
-        reason = (reason or '').strip()
-        if not reason:
-            raise ValidationError({'reason': 'Say why the employee needs the money now.'})
         amount = self._clean_amount(
             amount_raw if amount_raw not in (None, '') else state['suggested_amount'])
         excess = S.over_cap(state, amount)
@@ -424,6 +416,45 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
                 raise ValidationError({'amount': (
                     f'Salary advance #{adopt.pk} has already paid out {adopt.disbursed_amount:,.2f}; '
                     'the record cannot be for less.')})
+        return amount, excess, adopt
+
+    def _adopt_advance(self, instance, adopt, amount, actor):
+        """Make ``adopt`` (an open advance for the record's period) part of ``instance``."""
+        from . import rules
+
+        if adopt.advance_amount != amount:
+            adopt.advance_amount = amount
+            adopt.save()
+        instance.salary_advance = adopt
+        instance.route_started_at = timezone.now()
+        instance.route_started_by = actor
+        instance.save(update_fields=['salary_advance', 'route_started_at', 'route_started_by',
+                                     'updated_at'])
+        log_event(instance, Event.ADVANCE_ADOPTED,
+                  f'Salary advance #{adopt.pk} ({adopt.get_status_display().lower()}) for this '
+                  f'period is now part of this record, for {amount:,.2f}.', actor,
+                  advance_id=adopt.pk)
+        if adopt.status in ('DRAFT', 'PENDING'):
+            rules.approve_now(adopt, actor, instance)
+        refresh(instance, actor)
+
+    def _create_one(self, employee, period, *, amount_raw, reason, remarks, acknowledged, actor):
+        """Record one emergency for ``employee`` in ``period``. Caller holds the transaction.
+
+        Refused only when the period is already paid (see ``state.creation_state``). An amount
+        above the predicted maximum needs ``acknowledged``. An advance already open for the
+        period is taken over: linked, approved on the spot, and set to the recorded amount.
+        """
+        # One open record per employee and period: lock the employee row so two creates
+        # for the same person queue rather than both passing the check.
+        EmployeeBasicInformation.objects.select_for_update().filter(pk=employee.pk).first()
+        state = S.creation_state(employee, period)
+        if state['blocked_reason']:
+            raise ValidationError(state['blocked_reason'])
+        reason = (reason or '').strip()
+        if not reason:
+            raise ValidationError({'reason': 'Say why the employee needs the money now.'})
+        amount, excess, adopt = self._checked_amount(state, amount_raw, acknowledged)
 
         instance = Record.objects.create(
             employee=employee,
@@ -446,21 +477,7 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
                      if excess > ZERO else '') + '.', actor, route=state['route'])
 
         if adopt is not None:
-            if adopt.advance_amount != amount:
-                adopt.advance_amount = amount
-                adopt.save()
-            instance.salary_advance = adopt
-            instance.route_started_at = timezone.now()
-            instance.route_started_by = actor
-            instance.save(update_fields=['salary_advance', 'route_started_at', 'route_started_by',
-                                         'updated_at'])
-            log_event(instance, Event.ADVANCE_ADOPTED,
-                      f'Salary advance #{adopt.pk} ({adopt.get_status_display().lower()}) for this '
-                      f'period is now part of this record, for {amount:,.2f}.', actor,
-                      advance_id=adopt.pk)
-            if adopt.status in ('DRAFT', 'PENDING'):
-                rules.approve_now(adopt, actor, instance)
-            refresh(instance, actor)
+            self._adopt_advance(instance, adopt, amount, actor)
         return instance
 
     @transaction.atomic
@@ -577,19 +594,39 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
                 instance.salary_advance and instance.salary_advance.status not in ADVANCE_DEAD):
             raise ValidationError('Only an unresolved record with no advance in progress can be edited.')
         data = self.request.data
+        actor = self._actor()
         fields = ['updated_by', 'updated_at']
         changes = []
-        if 'amount' in data:
+        adopt = None
+        period_changed = (data.get('pay_period') not in (None, '')
+                          and str(data.get('pay_period')) != str(instance.pay_period_id))
+        if period_changed:
+            # Moving the record to another period: checked as if it were recorded there now.
+            EmployeeBasicInformation.objects.select_for_update().filter(pk=instance.employee_id).first()
+            period = self._pay_period(data.get('pay_period'), instance.employee.employee_company_id)
+            state = S.creation_state(instance.employee, period, exclude_record_id=instance.pk)
+            if state['blocked_reason']:
+                raise ValidationError(state['blocked_reason'])
+            amount, excess, adopt = self._checked_amount(
+                state, data.get('amount'), self._acknowledged(data.get('acknowledge_over_cap')))
+            changes.append(f'pay period {instance.pay_period.period_name} → {period.period_name}')
+            if amount != instance.amount:
+                changes.append(f'amount {instance.amount:,.2f} → {amount:,.2f}')
+            instance.pay_period = period
+            instance.payroll_run_id = (state['payroll']['run'] or {}).get('id')
+            instance.amount = amount
+            instance.suggested_amount = state['cap'] if state['cap'] is not None else state['suggested_amount']
+            instance.amount_basis = state['amount_basis']
+            instance.over_cap_acknowledged = excess > ZERO
+            fields += ['pay_period', 'payroll_run', 'amount', 'suggested_amount', 'amount_basis',
+                       'over_cap_acknowledged']
+        elif 'amount' in data:
             state = S.creation_state(instance.employee, instance.pay_period, exclude_record_id=instance.pk)
             if state['blocked_reason']:
                 raise ValidationError(state['blocked_reason'])
-            amount = self._clean_amount(data.get('amount'))
-            excess = S.over_cap(state, amount)
-            if excess > ZERO and not (self._acknowledged(data.get('acknowledge_over_cap'))
-                                      or instance.over_cap_acknowledged):
-                raise ValidationError({'amount': f'{amount:,.2f} is {excess:,.2f} above the predicted '
-                                                 f'{state["cap"]:,.2f}. Confirm the amount to keep it.',
-                                       'code': 'over_cap'})
+            amount, excess, _ = self._checked_amount(
+                state, data.get('amount'),
+                self._acknowledged(data.get('acknowledge_over_cap')) or instance.over_cap_acknowledged)
             instance.over_cap_acknowledged = excess > ZERO
             fields.append('over_cap_acknowledged')
             if amount != instance.amount:
@@ -607,10 +644,12 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
                     changes.append(name)
                 setattr(instance, name, value)
                 fields.append(name)
-        instance.updated_by = self._actor()
+        instance.updated_by = actor
         instance.save(update_fields=fields)
         if changes:
-            log_event(instance, Event.EDITED, 'Edited: ' + ', '.join(changes) + '.', instance.updated_by)
+            log_event(instance, Event.EDITED, 'Edited: ' + ', '.join(changes) + '.', actor)
+        if adopt is not None:
+            self._adopt_advance(instance, adopt, instance.amount, actor)
         return self._detail(instance.pk)
 
     @transaction.atomic
