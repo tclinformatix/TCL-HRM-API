@@ -58,7 +58,8 @@ def accrue(balance, earned_total, cap):
 def carry_into(previous, balance, cap):
     """
     Carry what is left on `previous` into `balance`: its balance less pending
-    requests, held to max_carry_forward_days and the cap (carry_forward_amount).
+    requests, times the policy's carry-forward percentage and held to the cap
+    (carry_forward_amount).
     Only the change since the last carry is applied, so this can run every day and
     picks up late corrections to the previous year (December attendance regularized
     in January, a December leave cancelled after year end).
@@ -190,7 +191,7 @@ def carry_forward_year(year):
     service = ServiceLeaveManagementUtils()
     policies = CompanyLeavePolicy.objects.filter(
         is_active=True, include_earned_leave=False, is_special_leave=False,
-        max_carry_forward_days__gt=0,
+        max_carry_forward_percentage__gt=0,
     ).select_related('company')
 
     processed, failed = 0, 0

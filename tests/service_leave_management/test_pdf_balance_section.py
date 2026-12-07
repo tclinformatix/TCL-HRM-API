@@ -50,7 +50,7 @@ class PdfBalanceSectionTestCase(TestCase):
             employee_joining_date=date.today() - timedelta(days=900))
         self.policy = CompanyLeavePolicy.objects.create(
             company=self.company, leave_type='Annual Leave', leave_days_per_year=20,
-            max_carry_forward_days=5, is_paid=True, include_holidays=True)
+            max_carry_forward_percentage=50, is_paid=True, include_holidays=True)
         self.approver = EmployeeBasicInformation.objects.create(
             employee_id='PDF002', employee_first_name='App', employee_last_name='Rover',
             employee_company=self.company, employee_department=self.dept,
@@ -110,7 +110,7 @@ class PdfBalanceSectionTestCase(TestCase):
         for i in range(2, 8):
             CompanyLeavePolicy.objects.create(
                 company=self.company, leave_type=f'Extra Leave Type {i}',
-                leave_days_per_year=5, max_carry_forward_days=0,
+                leave_days_per_year=5, max_carry_forward_percentage=0,
                 is_paid=True, include_holidays=True)
 
         req = LeaveRequest(

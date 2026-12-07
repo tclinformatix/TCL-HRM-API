@@ -39,7 +39,7 @@ class EarnedLeaveTestBase(WorkspaceTestBase):
         self.policy = CompanyLeavePolicy.objects.create(
             company=self.alpha, leave_type='Earned Leave', include_earned_leave=True,
             employee_eligibilty=6, number_of_days=18, leave_earned_for_number_of_days=1,
-            max_earned_leave_balance=40, max_carry_forward_days=40,
+            max_earned_leave_balance=40, max_carry_forward_percentage=100,
         )
         self.subject = self.employee(self.alpha, self.alpha_hq)
         self.subject.employee_joining_date = dt.date(YEAR - 2, 1, 1)

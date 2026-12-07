@@ -26,7 +26,7 @@ def schedule(apps, schema_editor):
                 'crontab': crontab,
                 'enabled': True,
                 'one_off': False,
-                'description': 'Carry unused leave (available less pending, up to the policy maximum) into next year',
+                'description': 'Carry the policy percentage of unused leave (available less pending) into next year',
             },
         )
 

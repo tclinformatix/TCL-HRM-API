@@ -1,5 +1,7 @@
 from django.db import models
+from decimal import Decimal, ROUND_HALF_UP
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator, MaxValueValidator
 from business_company.models import Company, CompanyDepartment, Holiday,CompanyLocation
 from employee.models import EmployeeBasicInformation,EmployeeReportingHierarchy
 from django.db.models import Q
@@ -22,7 +24,13 @@ class CompanyLeavePolicy(models.Model):
     skip_department_lead_if_in_signatory = models.BooleanField(default=False)
     leave_type = models.CharField(max_length=255, null=False, blank=False)
     leave_days_per_year = models.IntegerField(default=0)
-    max_carry_forward_days = models.IntegerField(default=0, help_text="Maximum number of days that can be carried forward to the next year")
+    max_carry_forward_percentage = models.PositiveSmallIntegerField(
+        default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        help_text="Percentage of the unused days (available less pending) carried into next year, "
+                  "rounded to the nearest whole day. 0 = nothing carries. Earned leave is also "
+                  "held to max_earned_leave_balance.",
+    )
     is_paid = models.BooleanField(default=True, null=False, blank=False)
     terms_and_conditions = models.TextField(null=True, blank=True, help_text="Terms and conditions for the leave policy")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -55,33 +63,34 @@ class CompanyLeavePolicy(models.Model):
         if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_active=True,is_special_leave=True,company=self.company).exclude(id=self.id).exists():
             raise ValidationError(f"Special Leave Category Already Exists")
 
-        if self.max_carry_forward_days is None:
-            self.max_carry_forward_days = 0
-        if self.max_carry_forward_days < 0:
-            raise ValidationError("Max carry forward days cannot be negative")
+        if self.max_carry_forward_percentage is None:
+            self.max_carry_forward_percentage = 0
+        if not 0 <= self.max_carry_forward_percentage <= 100:
+            raise ValidationError("Max carry forward percentage must be between 0 and 100")
         if self.is_special_leave:
             # Special leave is granted fresh every year and never carries over.
-            self.max_carry_forward_days = 0
-        # Earned leave: a carry limit above max_earned_leave_balance is allowed and
-        # simply held to the cap (carry_forward_limit), so lowering the cap never
-        # has to touch this field first.
+            self.max_carry_forward_percentage = 0
 
         super().clean()
 
     @property
     def carries_forward(self):
         """Whether any unused days of this policy can move into the next year."""
-        return not self.is_special_leave and (self.max_carry_forward_days or 0) > 0
+        return not self.is_special_leave and (self.max_carry_forward_percentage or 0) > 0
 
-    def carry_forward_limit(self):
-        """Most days one year can hand to the next: max_carry_forward_days, and for
-        earned leave never more than the balance cap either."""
-        if not self.carries_forward:
+    def carry_forward_days(self, unused_days):
+        """Days carried out of `unused_days`: the policy's percentage of them, rounded
+        to the nearest whole day (half up: 50% of 7 -> 4), never below 0, and for
+        earned leave never above the balance cap."""
+        if not self.carries_forward or unused_days <= 0:
             return 0
-        limit = self.max_carry_forward_days
+        days = int(
+            (Decimal(unused_days) * self.max_carry_forward_percentage / 100)
+            .quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        )
         if self.include_earned_leave and self.max_earned_leave_balance and self.max_earned_leave_balance > 0:
-            limit = min(limit, self.max_earned_leave_balance)
-        return limit
+            days = min(days, self.max_earned_leave_balance)
+        return days
 
     def save(self, *args, **kwargs):
         self.clean()
@@ -1408,22 +1417,21 @@ class EmployeeLeaveBalance(models.Model):
         """Days this year hands to the next.
 
         What is still available, less what pending requests have reserved in this
-        year (20 entitled, 10 approved, 2 pending -> 8), held to the policy's carry
-        limit. A pending request that is later approved would have taken those days
+        year (20 entitled, 10 approved, 2 pending -> 8 unused), times the policy's
+        carry-forward percentage (50% -> 4). A pending request that is later approved would have taken those days
         anyway; one that is rejected after year end re-syncs the carry
         (sync_carry_forward), so reserving them here never loses days for good.
 
         `extra_pending` reserves days not yet saved as a request (a request being
         validated); `exclude_pk` leaves one out of the pending total.
         """
-        limit = self.leave_policy.carry_forward_limit()
-        if limit <= 0:
+        if not self.leave_policy.carries_forward:
             return 0
         pending = LeaveRequest.get_pending_days(
             self.employee, self.leave_policy, self.year, exclude_pk=exclude_pk,
         )
         leftover = self.get_available_balance() - pending - extra_pending
-        return max(0, min(leftover, limit))
+        return self.leave_policy.carry_forward_days(leftover)
 
     @classmethod
     def balance_or_default(cls, employee, leave_policy, year):

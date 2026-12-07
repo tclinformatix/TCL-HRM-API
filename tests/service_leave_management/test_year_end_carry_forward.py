@@ -1,7 +1,8 @@
 """Year-end carry forward.
 
-carry = available - pending in the closing year, held to max_carry_forward_days
-(and, for earned leave, to max_earned_leave_balance). The 31 December task
+carry = (available - pending in the closing year) x max_carry_forward_percentage,
+rounded to the nearest whole day (and, for earned leave, held to
+max_earned_leave_balance). The 31 December task
 carries regular leave; a leave crossing New Year can count the carry it is about
 to receive; and a request decided after year end re-syncs the carry.
 """
@@ -53,7 +54,7 @@ class CarryForwardTestBase(TestCase):
         # about the carry rather than about the holiday calendar.
         self.policy = CompanyLeavePolicy.objects.create(
             company=self.company, leave_type='Annual Leave', leave_days_per_year=20,
-            max_carry_forward_days=10, is_paid=True, include_holidays=True,
+            max_carry_forward_percentage=100, is_paid=True, include_holidays=True,
         )
 
     def _balance(self, year, used=0, carry=0):
@@ -95,17 +96,30 @@ class YearEndTaskTest(CarryForwardTestBase):
         self.assertEqual(next_year.carry_forward_balance, 8)
         self.assertEqual(next_year.get_available_balance(), 28)
 
-    def test_carry_stops_at_the_policy_maximum(self):
-        self.policy.max_carry_forward_days = 5
+    def test_the_percentage_of_unused_days_is_carried(self):
+        """10 unused (20 - 10 approved, 2 pending -> 8), 50% -> 4."""
+        self.policy.max_carry_forward_percentage = 50
         self.policy.save()
-        self._balance(YEAR, used=2)
+        self._balance(YEAR, used=10)
+        self.pending(dt.date(YEAR, 12, 28), dt.date(YEAR, 12, 29), 2)
 
         self.run_task()
 
-        self.assertEqual(self.balance(YEAR + 1).carry_forward_balance, 5)
+        self.assertEqual(self.balance(YEAR + 1).carry_forward_balance, 4)
+
+    def test_a_half_day_rounds_up_and_less_rounds_down(self):
+        self.policy.max_carry_forward_percentage = 50
+        self.policy.save()
+        balance = self._balance(YEAR, used=13)          # 7 unused -> 3.5 -> 4
+        self.assertEqual(balance.carry_forward_amount(), 4)
+
+        self.policy.max_carry_forward_percentage = 20
+        self.policy.save()
+        balance.refresh_from_db()                       # 7 unused -> 1.4 -> 1
+        self.assertEqual(balance.carry_forward_amount(), 1)
 
     def test_a_policy_without_carry_forward_is_left_alone(self):
-        self.policy.max_carry_forward_days = 0
+        self.policy.max_carry_forward_percentage = 0
         self.policy.save()
         self._balance(YEAR, used=2)
 
@@ -115,11 +129,11 @@ class YearEndTaskTest(CarryForwardTestBase):
 
     def test_special_leave_never_carries(self):
         self.policy.is_special_leave = True
-        self.policy.max_carry_forward_days = 10
+        self.policy.max_carry_forward_percentage = 50
         self.policy.save()
         self.policy.refresh_from_db()
 
-        self.assertEqual(self.policy.max_carry_forward_days, 0)
+        self.assertEqual(self.policy.max_carry_forward_percentage, 0)
         self.run_task()
         self.assertIsNone(self.balance(YEAR + 1))
 
@@ -127,7 +141,7 @@ class YearEndTaskTest(CarryForwardTestBase):
         self.run_task()
 
         self.assertEqual(self.balance(YEAR).total_used_days, 0)
-        self.assertEqual(self.balance(YEAR + 1).carry_forward_balance, 10)
+        self.assertEqual(self.balance(YEAR + 1).carry_forward_balance, 20)
 
     def test_leave_already_booked_in_next_year_is_kept(self):
         """The row next year already has (a January leave approved in December)
@@ -204,7 +218,7 @@ class EarnedLeaveAcrossNewYearTest(CarryForwardTestBase):
         self.earned = CompanyLeavePolicy.objects.create(
             company=self.company, leave_type='Earned Leave', include_earned_leave=True,
             employee_eligibilty=0, number_of_days=18, leave_earned_for_number_of_days=1,
-            max_earned_leave_balance=40, max_carry_forward_days=10, include_holidays=True,
+            max_earned_leave_balance=40, max_carry_forward_percentage=100, include_holidays=True,
         )
         EmployeeLeaveBalance.objects.create(
             employee=self.employee, leave_policy=self.earned, year=YEAR, leave_balance=6,
@@ -233,8 +247,8 @@ class EarnedLeaveAcrossNewYearTest(CarryForwardTestBase):
         self.assertFalse(rows[YEAR + 1]['fits'])
         self.assertEqual(rows[YEAR + 1]['shortfall'], 1)
 
-    def test_the_carry_limit_holds_the_expectation(self):
-        self.earned.max_carry_forward_days = 1
+    def test_the_percentage_holds_the_expectation(self):
+        self.earned.max_carry_forward_percentage = 20     # 20% of 6 = 1.2 -> 1
         self.earned.save()
 
         rows = self.evaluate(dt.date(YEAR + 1, 1, 1), dt.date(YEAR + 1, 1, 2))
@@ -257,17 +271,17 @@ class EarnedLeaveAcrossNewYearTest(CarryForwardTestBase):
         rows = self.evaluate(dt.date(YEAR, 12, 20), dt.date(YEAR, 12, 21))   # 2 days
         self.assertTrue(rows[YEAR]['fits'])
 
-    def test_earned_carry_takes_pending_off_and_stops_at_the_limit(self):
+    def test_earned_carry_takes_pending_off_then_applies_the_percentage(self):
         balance = self.balance(YEAR, self.earned)
         self.pending(dt.date(YEAR, 12, 29), dt.date(YEAR, 12, 29), 1, policy=self.earned)
         self.assertEqual(balance.carry_forward_amount(), 5)
 
-        self.earned.max_carry_forward_days = 3
+        self.earned.max_carry_forward_percentage = 50     # 2.5 -> 3
         self.earned.save()
         balance.refresh_from_db()
         self.assertEqual(balance.carry_forward_amount(), 3)
 
-        self.earned.max_carry_forward_days = 0
+        self.earned.max_carry_forward_percentage = 0
         self.earned.save()
         balance.refresh_from_db()
         self.assertEqual(balance.carry_forward_amount(), 0)
@@ -275,14 +289,15 @@ class EarnedLeaveAcrossNewYearTest(CarryForwardTestBase):
 
 class PolicyValidationTest(CarryForwardTestBase):
 
-    def test_a_negative_carry_limit_is_refused(self):
-        self.policy.max_carry_forward_days = -1
-        with self.assertRaises(ValidationError):
-            self.policy.save()
+    def test_a_percentage_outside_0_to_100_is_refused(self):
+        for value in (-1, 101):
+            self.policy.max_carry_forward_percentage = value
+            with self.assertRaises(ValidationError):
+                self.policy.save()
 
     def test_earned_leave_carry_is_held_to_the_balance_cap(self):
         policy = CompanyLeavePolicy(
             company=self.company, include_earned_leave=True,
-            max_carry_forward_days=50, max_earned_leave_balance=40,
+            max_carry_forward_percentage=100, max_earned_leave_balance=40,
         )
-        self.assertEqual(policy.carry_forward_limit(), 40)
+        self.assertEqual(policy.carry_forward_days(50), 40)
