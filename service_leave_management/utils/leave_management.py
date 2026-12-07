@@ -17,6 +17,7 @@ from .utils_service_leavel_management import ServiceLeaveManagementUtils
 from notification.utils.service import notification_service
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from utils.storage_helpers import field_file_exists
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +249,7 @@ class LeaveManagement(AuditLogMixin):
         """
         leave_request = self._scoped_leave_request(pk)
         document = get_object_or_404(LeaveRequestDocuments,pk=document_id,leave_request=leave_request)
-        if not document.document or not os.path.isfile(document.document.path):
+        if not document.document or not field_file_exists(document.document):
             raise ValidationError("Document file not found")
         self.log_action(
             request=self.request,
@@ -376,7 +377,7 @@ class LeaveManagement(AuditLogMixin):
                 signatory_title = "New Leave Request for Approval"
                 for approval in created_approvals:
                     layer = approval.signatory_layer 
-                    signatory_description = f"Leave request from {leave_request.employee.employee_id} for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
+                    signatory_description = f"Leave request from {leave_request.employee.employee_id} ({leave_request.employee.employee_full_name()}) for {leave_request.leave_policy.leave_type} ({leave_request.leave_days} days) requires your approval at layer {first_layer_num}."
                 
                     signatory_link = notification_service.generate_link(f'leave-management/employee-leave-management/{leave_request.id}?company={leave_request.employee.employee_company.id}')
                     
@@ -502,9 +503,7 @@ class LeaveManagement(AuditLogMixin):
             removed_docs = self.request.data.getlist('removed_docs', []) if hasattr(self.request.data, 'getlist') else self.request.data.get('removed_docs', [])
             for doc in removed_docs:
                 file = LeaveRequestDocuments.objects.get(pk=doc)
-                path = file.document.path
-                if os.path.isfile(path):
-                    os.remove(path)
+                # The model's delete() removes the stored file too.
                 file.delete()
             for doc in documents:
                 LeaveRequestDocuments.objects.create(

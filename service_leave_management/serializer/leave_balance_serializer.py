@@ -17,12 +17,9 @@ def validate_balance_figures(leave_policy, total_used_days, carry_forward_balanc
         raise serializers.ValidationError(
             {"carry_forward_balance": "Carry forward balance cannot be negative."}
         )
-    if carry_forward_balance > leave_policy.max_carry_forward_days:
+    if carry_forward_balance > 0 and not leave_policy.carries_forward:
         raise serializers.ValidationError(
-            {"carry_forward_balance": (
-                f"Carry forward balance cannot exceed the policy maximum of "
-                f"{leave_policy.max_carry_forward_days} day(s)."
-            )}
+            {"carry_forward_balance": "This leave policy does not carry days forward."}
         )
     entitlement = leave_policy.leave_days_per_year + carry_forward_balance
     if total_used_days > entitlement:
@@ -148,7 +145,7 @@ class EmployeeLeaveBalanceDetailSerializer(serializers.ModelSerializer):
                 'id': obj.leave_policy.id,
                 'leave_type': obj.leave_policy.leave_type,
                 'leave_days_per_year': obj.leave_policy.leave_days_per_year,
-                'max_carry_forward_days': obj.leave_policy.max_carry_forward_days,
+                'max_carry_forward_percentage': obj.leave_policy.max_carry_forward_percentage,
                 'include_earned_leave': obj.leave_policy.include_earned_leave,
                 'is_special_leave': obj.leave_policy.is_special_leave,
                 'is_active': obj.leave_policy.is_active,

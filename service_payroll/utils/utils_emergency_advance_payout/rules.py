@@ -5,8 +5,9 @@ An emergency record is HR saying "this person needs money now". Three things fol
 ordinary advance application does not get:
 
 * **No approval workflow.** The advance a record raises (or an advance the record adopts) is
-  approved on the spot by whoever records it - the emergency *is* the decision. Nothing goes
-  to the ERP signatory chain.
+  approved on the spot - the emergency *is* the decision. Nothing goes to the ERP signatory
+  chain; the approval is put in the name of the chain's final signatory (the managing
+  director), whose authority it stands on, and the trail says who actually raised it.
 * **The cap is advice, not a wall.** The system's predicted maximum (advance headroom, or the
   salary still owed) is shown, and going above it needs an explicit acknowledgement. Payroll
   then recovers the whole advance from the next salary; a shortfall carries forward as
@@ -80,12 +81,48 @@ def uncapped(advance):
         Q(salary_advance=advance, over_cap_acknowledged=True) | Q(excess_advance=advance)).exists()
 
 
+def final_approver(company_id):
+    """The employee in the last layer of the company's salary advance signatory chain (the
+    managing director), or ``None`` when ERP cannot say - unreachable, no chain configured,
+    or a signatory HRM does not know. The first one when the last layer has several."""
+    from employee.models import EmployeeBasicInformation
+
+    try:
+        from signatory_bridge.client import ERPSignatoryClient
+        employee_ids = ERPSignatoryClient().get_final_signatories('salary_advance', company_id)
+    except Exception as exc:
+        logger.warning('Could not read the final salary advance signatory of company %s: %s',
+                       company_id, exc)
+        return None
+    for employee_id in employee_ids or []:
+        employee = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+        if employee is not None:
+            return employee
+    if employee_ids:
+        logger.warning('Final salary advance signatories %s of company %s are not HRM employees',
+                       employee_ids, company_id)
+    return None
+
+
+def emergency_approver(employee, actor):
+    """Who an emergency approval is recorded against: the final signatory, else ``actor``.
+    Returns ``(approver, resolved)``; ``resolved`` is False when it fell back to ``actor``."""
+    approver = final_approver(employee.employee_company_id)
+    return (approver, True) if approver is not None else (actor, False)
+
+
+def _name(employee):
+    return employee.employee_full_name() if employee is not None else 'someone unknown'
+
+
 def approve_now(advance, actor, record):
     """Approve ``advance`` without the signatory workflow, for an emergency record.
 
-    A pending advance already has an approval chain in ERP; it is withdrawn first. ERP refuses
-    that once a layer has signed - the approval then stands here regardless (the record is the
-    authority), and the record's trail says the chain could not be withdrawn.
+    The approval is recorded against the chain's final signatory (see
+    :func:`emergency_approver`); ``actor`` is who raised it. A pending advance already has an
+    approval chain in ERP; it is withdrawn first. ERP refuses that once a layer has signed -
+    the approval then stands here regardless (the record is the authority), and the record's
+    trail says the chain could not be withdrawn.
     """
     from service_payroll.models import EmergencyAdvancePayoutEvent as Event
 
@@ -100,15 +137,22 @@ def approve_now(advance, actor, record):
             logger.warning('Emergency record %s: could not withdraw approvals of advance %s: %s',
                            record.pk, advance.pk, exc)
             note = ' The approval chain in ERP could not be withdrawn and may still show it.'
+    approver, resolved = emergency_approver(record.employee, actor)
     previous = advance.get_status_display().lower()
     advance.status = 'APPROVED'
-    advance.approved_by = actor
+    advance.approved_by = approver
     advance.approved_at = timezone.now()
     advance.save(update_fields=['status', 'approved_by', 'approved_at', 'updated_at',
                                 'installment_amount', 'remaining_balance'])
-    log_event(record, Event.APPROVAL_SKIPPED,
-              f'Salary advance #{advance.pk} ({previous}) approved for the emergency without the '
-              f'approval workflow.{note}', actor, advance_id=advance.pk)
+    if resolved:
+        text = (f'Salary advance #{advance.pk} ({previous}) approved by {_name(approver)} (final '
+                f'signatory) for the emergency; raised by {_name(actor)}, no approval workflow.')
+    else:
+        text = (f'Salary advance #{advance.pk} ({previous}) approved for the emergency without the '
+                'approval workflow. The final signatory could not be resolved, so it is recorded '
+                f'against {_name(actor)}.')
+    log_event(record, Event.APPROVAL_SKIPPED, text + note, approver,
+              advance_id=advance.pk, raised_by=getattr(actor, 'employee_id', None))
 
 
 def notify_disbursers(records, actor=None):

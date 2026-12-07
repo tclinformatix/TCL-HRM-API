@@ -14,7 +14,6 @@ take ``employee`` from the payload; pass the employee in the context instead:
     )
 """
 
-import logging
 from datetime import date
 
 from rest_framework import serializers
@@ -22,16 +21,15 @@ from rest_framework import serializers
 from business_company.models import CompanyDepartment, CompanyLocation, Designation
 from employee.serializer.employee_serializer.base_serializer import EmployeeSummaryMixin
 from service_payroll.models import SalaryStructure
-from ..models import CompanySalaryAppraisalSettings, OPEN_SALARY_INCREMENT_STATUSES, SalaryIncrementRequest
+from ..models import OPEN_SALARY_INCREMENT_STATUSES, SalaryIncrementRequest
 from .common import (
+    SignatoryReadMixin,
     current_salary_assignment,
     designation_details,
     named_details,
     salary_structure_details,
     validate_final_fields_company,
 )
-
-logger = logging.getLogger(__name__)
 
 # Must match TASK_TYPE in utils/utils_signatory_handler.py
 SIGNATORY_TASK_TYPE = 'salary_increment_request'
@@ -62,7 +60,7 @@ class SalaryIncrementRequestListSerializer(EmployeeSummaryMixin, serializers.Mod
         return obj.status in EDITABLE_STATUSES
 
 
-class SalaryIncrementRequestDetailSerializer(EmployeeSummaryMixin, serializers.ModelSerializer):
+class SalaryIncrementRequestDetailSerializer(SignatoryReadMixin, EmployeeSummaryMixin, serializers.ModelSerializer):
     employee_details = serializers.SerializerMethodField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     current_designation_details = serializers.SerializerMethodField()
@@ -75,6 +73,7 @@ class SalaryIncrementRequestDetailSerializer(EmployeeSummaryMixin, serializers.M
     final_department_details = serializers.SerializerMethodField()
     signatory_details = serializers.SerializerMethodField()
     signatory_history = serializers.SerializerMethodField()
+    signatory_task_type = SIGNATORY_TASK_TYPE
     can_edit = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
     can_submit = serializers.SerializerMethodField()
@@ -137,62 +136,6 @@ class SalaryIncrementRequestDetailSerializer(EmployeeSummaryMixin, serializers.M
 
     def get_can_submit(self, obj):
         return obj.status == 'draft'
-
-    def _requesting_employee_id(self):
-        request = self.context.get('request')
-        return request.user.username if request and request.user.is_authenticated else None
-
-    def _erp_signatory_parts(self, obj):
-        """
-        This record's signatory details and history in one ERP call instead of two.
-        None if the bulk read failed, in which case each field makes its own call.
-        """
-        memo = getattr(self, '_erp_signatory_memo', None)
-        if memo is None:
-            memo = self._erp_signatory_memo = {}
-        if obj.pk not in memo:
-            from signatory_bridge.client import fetch_signatory_bulk
-            bulk = fetch_signatory_bulk(
-                SIGNATORY_TASK_TYPE, [obj.pk], self._requesting_employee_id(),
-                self.context.get('all_false', False), include=['details', 'history'],
-            )
-            memo[obj.pk] = None if bulk is None else bulk.get(str(obj.pk), {})
-        return memo[obj.pk]
-
-    def get_signatory_details(self, obj):
-        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
-        if obj.status == 'draft':
-            return None
-        parts = self._erp_signatory_parts(obj)
-        if parts is not None:
-            return parts.get('details')
-        try:
-            return ERPSignatoryClient().get_signatory_details(
-                SIGNATORY_TASK_TYPE, obj.pk, self._requesting_employee_id(),
-                self.context.get('all_false', False),
-            )
-        except ERPSignatoryError as e:
-            logger.warning("ERP signatory-details failed for %s %s: %s", SIGNATORY_TASK_TYPE, obj.pk, e)
-            return None
-        except Exception:
-            logger.exception("Unexpected error fetching ERP signatory-details for %s %s", SIGNATORY_TASK_TYPE, obj.pk)
-            return None
-
-    def get_signatory_history(self, obj):
-        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
-        if obj.status == 'draft':
-            return None
-        parts = self._erp_signatory_parts(obj)
-        if parts is not None:
-            return parts.get('history')
-        try:
-            return ERPSignatoryClient().get_signatory_history(SIGNATORY_TASK_TYPE, obj.pk)
-        except ERPSignatoryError as e:
-            logger.warning("ERP signatory-history failed for %s %s: %s", SIGNATORY_TASK_TYPE, obj.pk, e)
-            return None
-        except Exception:
-            logger.exception("Unexpected error fetching ERP signatory-history for %s %s", SIGNATORY_TASK_TYPE, obj.pk)
-            return None
 
 
 class SalaryIncrementRequestWriteSerializer(serializers.ModelSerializer):
@@ -270,13 +213,9 @@ class SalaryIncrementRequestCreateSerializer(SalaryIncrementRequestWriteSerializ
             raise serializers.ValidationError(
                 f"Employee already has a salary increment request in {open_request.get_status_display()} status."
             )
-        settings = CompanySalaryAppraisalSettings.objects.filter(company_id=employee.employee_company_id).first()
-        if settings is None:
-            raise serializers.ValidationError("No salary appraisal settings found for the employee's company.")
         assignment = current_salary_assignment(employee)
         if assignment is None:
             raise serializers.ValidationError("Employee has no active salary structure.")
-        attrs['salary_increment_settings'] = settings
         attrs['current_salary'] = assignment.salary_amount
         return attrs
 

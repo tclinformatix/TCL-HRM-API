@@ -6,6 +6,7 @@ from django.db.models import Count, Avg, Min, Max, Q, F, Case, When, IntegerFiel
 from django.db.models.functions import TruncDate, ExtractYear, Coalesce
 from rest_framework import serializers
 from .models import *
+from utils.storage_helpers import delete_field_file
 
 
 class JobPostingSerializer(serializers.ModelSerializer):
@@ -326,18 +327,11 @@ class JobPostingSerializer(serializers.ModelSerializer):
         
         if new_cover_image and instance.cover_image:
             try:
-                # Get the old file path
-                old_image_path = instance.cover_image.path
-                
-                # Check if the old file exists and is different from the new one
-                if os.path.isfile(old_image_path):
-                    # Only delete if it's actually a different file
-                    if hasattr(new_cover_image, 'name') and new_cover_image.name != os.path.basename(old_image_path):
-                        try:
-                            os.remove(old_image_path)
-                        except OSError as e:
-                            # Log the error but don't fail the update
-                            print(f"Warning: Could not delete old cover image {old_image_path}: {e}")
+                old_image_name = instance.cover_image.name
+                # Only delete if it's actually a different file; storage
+                # errors are logged inside and never fail the update.
+                if hasattr(new_cover_image, 'name') and new_cover_image.name != os.path.basename(old_image_name):
+                    delete_field_file(instance.cover_image)
             except (ValueError, AttributeError) as e:
                 # Handle cases where the old image path is not accessible
                 print(f"Warning: Could not access old cover image path: {e}")

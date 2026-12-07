@@ -33,6 +33,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.metadata_builder import MetadataBuilder
+from utils.storage_helpers import field_file_exists, read_field_file
 
 logger = logging.getLogger(__name__)
 
@@ -432,8 +433,8 @@ class MessFoodingHeaderUtil(AuditLogMixin):
         header_info = context['header_information']
         company_logo_field = header_info['company_logo']
 
-        if company_logo_field and hasattr(company_logo_field, 'path') and os.path.exists(company_logo_field.path):
-            company_logo_img = Image(company_logo_field.path, width=60, height=60)
+        if company_logo_field and field_file_exists(company_logo_field):
+            company_logo_img = Image(read_field_file(company_logo_field), width=60, height=60)
             company_logo_img.hAlign = 'LEFT'
         else:
             company_logo_img = Spacer(1, 60)

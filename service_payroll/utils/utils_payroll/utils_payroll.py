@@ -49,6 +49,7 @@ from openpyxl.styles import Font, PatternFill, Border, Side, Alignment, Protecti
 from rest_framework import serializers
 from service_payroll.utils.utils_workhours import get_employee_salary_for_the_month
 from system_manager.utils.audit_log import AuditLogMixin
+from utils.services.email.inline_images import add_inline_stored_image
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll import payroll_sync
 from service_payroll.utils.utils_payroll import calculation_skips
@@ -91,6 +92,7 @@ from service_payroll.models import LoanRepayment
 from signatory_bridge.client import ERPSignatoryClient
 from django.utils.timezone import localtime, now
 from django.conf import settings
+from utils.storage_helpers import field_file_exists, read_field_file
 
 logger = logging.getLogger(__name__)
 
@@ -5252,7 +5254,6 @@ class PayrollUtils(AuditLogMixin):
 
         context = {
             'company_name': company.name,
-            'company_logo': request.build_absolute_uri(company.logo.url) if company.logo else '',
             'logo': request.build_absolute_uri(
                 settings.STATIC_URL + 'images/nexora.png'
             ) if os.path.exists(
@@ -5299,6 +5300,9 @@ class PayrollUtils(AuditLogMixin):
             'days_on_leave': payroll_record.days_on_leave,
             'leave_breakdown':payroll_record.leave_breakdown
         }
+        # Embedded rather than linked: media is in a private bucket in
+        # production, so the logo has no URL that outlives the presign.
+        add_inline_stored_image(context, 'company_logo', company.logo)
 
         return {
             'to_emails': [employee_email],
@@ -5426,8 +5430,8 @@ class PayrollRunExportUtils:
         # Title
         company_name = data['metadata']['company']['name']
         company = Company.objects.get(name=company_name)
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=150, height=150)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 60)
@@ -6304,8 +6308,8 @@ class PayrollRunExportUtils:
         company_name = data['metadata']['company']['name']
         company = Company.objects.get(name=company_name)
         
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=100, height=100)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=100, height=100)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 40)
@@ -6611,8 +6615,8 @@ class PayrollRunExportUtils:
 
         # Company logo and header
         company = Company.objects.get(name=totals_data['company'])
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=60, height=60)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=60, height=60)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 30)
@@ -7278,8 +7282,8 @@ class PayrollRunExportUtils:
         )
 
         company = Company.objects.get(name=totals_data['company'])
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=150, height=150)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 60)
@@ -7970,9 +7974,9 @@ class PayrollRunExportUtils:
 
         company_name = totals_data.get('company')
         company_obj = Company.objects.filter(name=company_name).first() if company_name else None
-        if company_obj and company_obj.logo and os.path.exists(company_obj.logo.path):
+        if company_obj and company_obj.logo and field_file_exists(company_obj.logo):
             try:
-                logo_img = XLImage(company_obj.logo.path)
+                logo_img = XLImage(read_field_file(company_obj.logo))
                 logo_img.width = 55
                 logo_img.height = 55
                 ws_summary.add_image(logo_img, 'A1')
@@ -8344,8 +8348,8 @@ class PayrollRunExportUtils:
             # Try to add company logo
             try:
                 company_obj = Company.objects.get(name=company_name)
-                if company_obj.logo and os.path.exists(company_obj.logo.path):
-                    img = XLImage(company_obj.logo.path)
+                if company_obj.logo and field_file_exists(company_obj.logo):
+                    img = XLImage(read_field_file(company_obj.logo))
                     img.width = 80
                     img.height = 80
                     worksheet.add_image(img, 'A1')
@@ -8551,8 +8555,8 @@ class PayrollRunExportUtils:
         company_name = totals_data.get('company', '')
         company = Company.objects.get(name=company_name)
         
-        if company.logo and os.path.exists(company.logo.path):
-            logo = Image(company.logo.path, width=150, height=150)
+        if company.logo and field_file_exists(company.logo):
+            logo = Image(read_field_file(company.logo), width=150, height=150)
             logo.hAlign = 'LEFT'
         else:
             logo = Spacer(1, 60)
@@ -9310,8 +9314,8 @@ class PayrollRunExportUtils:
             company = Company.objects.get(name=comprehensive_data['company'])
             
             # Company logo
-            if company.logo and os.path.exists(company.logo.path):
-                logo = Image(company.logo.path, width=80, height=80)
+            if company.logo and field_file_exists(company.logo):
+                logo = Image(read_field_file(company.logo), width=80, height=80)
                 logo.hAlign = 'LEFT'
             else:
                 logo = Spacer(1, 80)

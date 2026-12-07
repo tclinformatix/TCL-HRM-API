@@ -583,12 +583,15 @@ def earned_pay(salary, rate, working_data, rules, pay_period, unpaid_days=0):
     and unpaid leave at whatever the company configured, absence at 0% - and so do the
     period's weekly and special holidays inside the employment window, at 100%.
 
-    Two bounds, both on the earned base:
+    Three bounds, all on the earned base:
 
     * it never exceeds the salary - a 31-day month against a 30-day divisor would
       otherwise pay 31 days;
     * a period with nothing unpaid pays exactly the salary - the base is the salary less
-      the unpaid days, never re-derived as rate x paid days.
+      the unpaid days, never re-derived as rate x paid days;
+    * it is never zero while there are paid days - if the unpaid days use up the whole
+      salary (1 paid + 30 unpaid days in a 31-day month), the paid days are paid at the
+      daily rate instead. Only then; otherwise the salary-less-unpaid figure stands.
 
     Returns a dict:
 
@@ -657,6 +660,18 @@ def earned_pay(salary, rate, working_data, rules, pay_period, unpaid_days=0):
     earned_base = max(ZERO, _quantize(salary - total_unpaid))
     note = ('Nothing unpaid this period, so the full salary is paid.' if not unpaid_items
             else 'Monthly salary less the unpaid days.')
+    formula = f'{salary:.2f} (monthly salary) - {total_unpaid:.2f} (unpaid days) = {earned_base:.2f}'
+
+    # Zero-salary floor. In a 31-day month against a 30-day divisor the paid and unpaid
+    # days add up to 31, so a leaver with 1 paid day and 30 not-employed days lost the
+    # whole salary and was paid nothing for the day worked. Only when the unpaid days
+    # use up the entire salary are the paid days paid at the daily rate; every other
+    # case keeps `salary - unpaid days` exactly.
+    if earned_base == ZERO and paid_days > 0 and rate:
+        earned_base = min(salary, _quantize(rate * paid_days))
+        note = ('The unpaid days used up the whole salary (a 31-day month counted on a '
+                '30-day basis), so the days actually paid are paid at the daily rate.')
+        formula = f'{rate:.2f} (daily salary) x {paid_days} (paid days) = {earned_base:.2f}'
 
     penalty_items = build_attendance_line_items(
         rate, working_data, penalty_rules, pay_period, budget=earned_base,
@@ -676,7 +691,7 @@ def earned_pay(salary, rate, working_data, rules, pay_period, unpaid_days=0):
         'pay_rates': pay_rates,
         'per_day_rate': rate,
         'explanation': note,
-        'formula': f'{salary:.2f} (monthly salary) - {total_unpaid:.2f} (unpaid days) = {earned_base:.2f}',
+        'formula': formula,
     }
 
 

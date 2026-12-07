@@ -1,10 +1,14 @@
 """Small helpers shared by the salary appraisal serializers."""
 
+import logging
+
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
 from service_payroll.models import EmployeeSalaryStructure
+
+logger = logging.getLogger(__name__)
 
 
 def current_salary_assignment(employee):
@@ -64,3 +68,72 @@ def validate_final_fields_company(data, company_id):
             errors[field] = f"Selected {label} does not belong to the employee's company."
     if errors:
         raise serializers.ValidationError(errors)
+
+
+class SignatoryReadMixin:
+    """
+    ``signatory_details`` / ``signatory_history`` read from the ERP signatory engine.
+    The serializer sets ``signatory_task_type``. Nothing is asked of ERP for a record that
+    was never submitted.
+    """
+
+    signatory_task_type = None
+
+    def signatory_status(self, obj):
+        return obj.status
+
+    def _requesting_employee_id(self):
+        request = self.context.get('request')
+        return request.user.username if request and request.user.is_authenticated else None
+
+    def _erp_signatory_parts(self, obj):
+        """
+        This record's signatory details and history in one ERP call instead of two.
+        None if the bulk read failed, in which case each field makes its own call.
+        """
+        memo = getattr(self, '_erp_signatory_memo', None)
+        if memo is None:
+            memo = self._erp_signatory_memo = {}
+        if obj.pk not in memo:
+            from signatory_bridge.client import fetch_signatory_bulk
+            bulk = fetch_signatory_bulk(
+                self.signatory_task_type, [obj.pk], self._requesting_employee_id(),
+                self.context.get('all_false', False), include=['details', 'history'],
+            )
+            memo[obj.pk] = None if bulk is None else bulk.get(str(obj.pk), {})
+        return memo[obj.pk]
+
+    def get_signatory_details(self, obj):
+        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+        if self.signatory_status(obj) in (None, 'draft'):
+            return None
+        parts = self._erp_signatory_parts(obj)
+        if parts is not None:
+            return parts.get('details')
+        try:
+            return ERPSignatoryClient().get_signatory_details(
+                self.signatory_task_type, obj.pk, self._requesting_employee_id(),
+                self.context.get('all_false', False),
+            )
+        except ERPSignatoryError as e:
+            logger.warning("ERP signatory-details failed for %s %s: %s", self.signatory_task_type, obj.pk, e)
+            return None
+        except Exception:
+            logger.exception("Unexpected error fetching ERP signatory-details for %s %s", self.signatory_task_type, obj.pk)
+            return None
+
+    def get_signatory_history(self, obj):
+        from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+        if self.signatory_status(obj) in (None, 'draft'):
+            return None
+        parts = self._erp_signatory_parts(obj)
+        if parts is not None:
+            return parts.get('history')
+        try:
+            return ERPSignatoryClient().get_signatory_history(self.signatory_task_type, obj.pk)
+        except ERPSignatoryError as e:
+            logger.warning("ERP signatory-history failed for %s %s: %s", self.signatory_task_type, obj.pk, e)
+            return None
+        except Exception:
+            logger.exception("Unexpected error fetching ERP signatory-history for %s %s", self.signatory_task_type, obj.pk)
+            return None

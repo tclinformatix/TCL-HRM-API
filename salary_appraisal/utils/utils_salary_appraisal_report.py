@@ -31,6 +31,7 @@ from business_company.models import Company
 from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.private_user_data import PrivateUserData
 from ..models import SalaryChangeHistory
+from utils.storage_helpers import field_file_exists, read_field_file
 
 
 class SalaryAppraisalReportUtils(AuditLogMixin):
@@ -75,6 +76,9 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
         employee_id = params.get('employee_id')
         if employee_id:
             queryset = queryset.filter(employee__employee_id=employee_id)
+        change_type = params.get('change_type') or params.get('action_type')
+        if change_type:
+            queryset = queryset.filter(change_type=change_type)
 
         for param, lookup in (('start_date', 'effective_from__gte'), ('end_date', 'effective_from__lte')):
             value = params.get(param)
@@ -95,10 +99,69 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
             raise ValidationError("No salary change history found for the given filters")
         return queryset, company
 
+    @staticmethod
+    def _placement(current, final, attr):
+        """(current, final) labels; the final one reads 'Unchanged' when nothing moved."""
+        current_label = getattr(current, attr) if current else 'N/A'
+        if final is None:
+            return current_label, 'N/A'
+        if current is not None and final.pk == current.pk:
+            return current_label, 'Unchanged'
+        return current_label, getattr(final, attr)
+
+    def _row(self, history, for_excel):
+        """One report row: what kind of change was applied, then each current -> final pair."""
+        current_salary = history.current_salary or 0
+        final_salary = history.final_salary or 0
+        delta = final_salary - current_salary
+        percentage = (delta / current_salary * 100) if current_salary > 0 else 0
+
+        current_location, final_location = self._placement(history.current_working_location, history.final_working_location, 'name')
+        current_department, final_department = self._placement(history.current_department, history.final_department, 'name')
+        current_designation, final_designation = self._placement(history.current_designation, history.final_designation, 'title')
+
+        row = {
+            'Employee ID': history.employee.employee_id,
+            'Employee Name': history.employee.employee_full_name(),
+            'Change Type': history.get_change_type_display(),
+            'Current Location': current_location,
+            'Final Location': final_location,
+            'Current Department': current_department,
+            'Final Department': final_department,
+            'Current Designation': current_designation,
+            'Final Designation': final_designation,
+        }
+        if for_excel:
+            current_structure, final_structure = self._placement(
+                history.current_salary_structure, history.final_salary_structure, 'structure_name',
+            )
+            row.update({
+                'Current Salary Structure': current_structure,
+                'Final Salary Structure': final_structure,
+                'Current Salary': float(current_salary),
+                'Final Salary': float(final_salary),
+                'Salary Change Amount': float(delta),
+                'Salary Change %': round(float(percentage), 2),
+            })
+        else:
+            row.update({
+                'Current Salary': f"{current_salary:,.2f}",
+                'Final Salary': f"{final_salary:,.2f}",
+                'Salary Change': f"{delta:+,.2f} ({percentage:+.2f}%)" if delta else 'No change',
+            })
+        row.update({
+            'Effective From': history.effective_from.strftime('%Y-%m-%d') if history.effective_from else 'N/A',
+            'Effective To': history.effective_to.strftime('%Y-%m-%d') if history.effective_to else 'Ongoing',
+            'Fiscal Year': f"{history.fiscal_start_year}-{history.fiscal_end_year}" if history.fiscal_start_year and history.fiscal_end_year else 'N/A',
+        })
+        if for_excel:
+            row['Created At'] = history.created_at.strftime('%Y-%m-%d %H:%M') if history.created_at else 'N/A'
+        return row
+
     def _metadata(self, company, total_records):
         return {
             'company': company.name,
-            'report_name': 'Salary Appraisal Report',
+            'report_name': 'Promotion and Appraisal Report',
             'location': self.request.query_params.get('location_name', 'All Locations'),
             'date_range': self._get_date_range_text(),
             'total_records': total_records,
@@ -119,28 +182,11 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
     def export_pdf(self):
         try:
             queryset, company = self._queryset()
-            data = []
-            for history in queryset:
-                data.append({
-                    'Employee ID': history.employee.employee_id,
-                    'Employee Name': history.employee.employee_full_name(),
-                    'Current Location': history.current_working_location.name if history.current_working_location else 'N/A',
-                    'Final Location': history.final_working_location.name if history.final_working_location else 'N/A',
-                    'Current Department': history.current_department.name if history.current_department else 'N/A',
-                    'Final Department': history.final_department.name if history.final_department else 'N/A',
-                    'Current Designation': history.current_designation.title if history.current_designation else 'N/A',
-                    'Final Designation': history.final_designation.title if history.final_designation else 'N/A',
-                    'Current Salary': f"{history.current_salary:,.2f}" if history.current_salary else '0.00',
-                    'Final Salary': f"{history.final_salary:,.2f}" if history.final_salary else '0.00',
-                    'Increment': f"{(history.final_salary - history.current_salary):,.2f}" if history.current_salary and history.final_salary else '0.00',
-                    'Effective From': history.effective_from.strftime('%Y-%m-%d') if history.effective_from else 'N/A',
-                    'Effective To': history.effective_to.strftime('%Y-%m-%d') if history.effective_to else 'Ongoing',
-                    'Fiscal Year': f"{history.fiscal_start_year}-{history.fiscal_end_year}" if history.fiscal_start_year and history.fiscal_end_year else 'N/A'
-                })
+            data = [self._row(history, for_excel=False) for history in queryset]
 
             pdf_buffer = self._generate_pdf(data, self._metadata(company, len(data)), company)
             response = HttpResponse(pdf_buffer.getvalue(), content_type='application/pdf')
-            filename = f"{company.name}_Salary_Appraisal_Report_{timezone.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+            filename = f"{company.name}_Promotion_and_Appraisal_Report_{timezone.now().strftime('%Y%m%d_%H%M%S')}.pdf"
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             self.log_action(request=self.request, action='READ', model_name='SalaryChangeHistory', record_id='export_pdf')
             return response
@@ -150,37 +196,14 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
     def export_excel(self):
         try:
             queryset, company = self._queryset()
-            data = []
-            for history in queryset:
-                increment = (history.final_salary - history.current_salary) if history.current_salary and history.final_salary else 0
-                percentage = ((increment / history.current_salary) * 100) if history.current_salary and history.current_salary > 0 else 0
-                data.append({
-                    'Employee ID': history.employee.employee_id,
-                    'Employee Name': history.employee.employee_full_name(),
-                    'Current Location': history.current_working_location.name if history.current_working_location else 'N/A',
-                    'Final Location': history.final_working_location.name if history.final_working_location else 'N/A',
-                    'Current Department': history.current_department.name if history.current_department else 'N/A',
-                    'Final Department': history.final_department.name if history.final_department else 'N/A',
-                    'Current Designation': history.current_designation.title if history.current_designation else 'N/A',
-                    'Final Designation': history.final_designation.title if history.final_designation else 'N/A',
-                    'Current Salary Structure': history.current_salary_structure.structure_name if history.current_salary_structure else 'N/A',
-                    'Final Salary Structure': history.final_salary_structure.structure_name if history.final_salary_structure else 'N/A',
-                    'Current Salary': float(history.current_salary) if history.current_salary else 0.0,
-                    'Final Salary': float(history.final_salary) if history.final_salary else 0.0,
-                    'Increment Amount': float(increment),
-                    'Increment %': round(percentage, 2),
-                    'Effective From': history.effective_from.strftime('%Y-%m-%d') if history.effective_from else 'N/A',
-                    'Effective To': history.effective_to.strftime('%Y-%m-%d') if history.effective_to else 'Ongoing',
-                    'Fiscal Year': f"{history.fiscal_start_year}-{history.fiscal_end_year}" if history.fiscal_start_year and history.fiscal_end_year else 'N/A',
-                    'Created At': history.created_at.strftime('%Y-%m-%d %H:%M') if history.created_at else 'N/A'
-                })
+            data = [self._row(history, for_excel=True) for history in queryset]
 
             excel_buffer = self._generate_excel(data, self._metadata(company, len(data)), company)
             response = HttpResponse(
                 excel_buffer.getvalue(),
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             )
-            filename = f"{company.name}_Salary_Appraisal_Report_{timezone.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+            filename = f"{company.name}_Promotion_and_Appraisal_Report_{timezone.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
             response['Content-Disposition'] = f'attachment; filename="{filename}"'
             self.log_action(request=self.request, action='READ', model_name='SalaryChangeHistory', record_id='export_excel')
             return response
@@ -256,8 +279,8 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
         )
         
         # Header with company logo and Nexora logo
-        if company.logo and os.path.exists(company.logo.path):
-            company_logo = Image(company.logo.path, width=80, height=80)
+        if company.logo and field_file_exists(company.logo):
+            company_logo = Image(read_field_file(company.logo), width=80, height=80)
             company_logo.hAlign = 'LEFT'
         else:
             company_logo = Spacer(1, 80)
@@ -349,7 +372,7 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
             ])
             
             # Right align numeric columns using a separate style
-            numeric_cols = ['Current Salary', 'Final Salary', 'Increment']
+            numeric_cols = ['Current Salary', 'Final Salary', 'Salary Change']
             numeric_cell_style = ParagraphStyle(
                 'NumericCell',
                 parent=data_cell_style,
@@ -379,7 +402,7 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
         
         workbook = openpyxl.Workbook()
         worksheet = workbook.active
-        worksheet.title = "Salary Appraisal Report"
+        worksheet.title = "Promotion and Appraisal Report"
         
         # Header section
         # Company logo (if exists)
@@ -465,14 +488,14 @@ class SalaryAppraisalReportUtils(AuditLogMixin):
                 worksheet.column_dimensions[column_letter].width = adjusted_width
                 
                 # Right-align and format numeric columns
-                if column_name in ['Current Salary', 'Final Salary', 'Increment Amount']:
+                if column_name in ['Current Salary', 'Final Salary', 'Salary Change Amount']:
                     for row in worksheet.iter_rows(min_row=current_row, max_row=worksheet.max_row,
                                                 min_col=col_idx, max_col=col_idx):
                         for cell in row:
                             cell.alignment = Alignment(horizontal='right', vertical='top', wrap_text=True)
                             cell.number_format = '#,##0.00'
                 
-                elif column_name == 'Increment %':
+                elif column_name == 'Salary Change %':
                     for row in worksheet.iter_rows(min_row=current_row, max_row=worksheet.max_row,
                                                 min_col=col_idx, max_col=col_idx):
                         for cell in row:

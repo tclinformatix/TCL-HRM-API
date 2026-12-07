@@ -1,4 +1,5 @@
 import logging
+from django.db import transaction
 from django.utils import timezone
 from typing import List, Union
 from ..models import Notification, UserNotification, FCMDevice
@@ -10,10 +11,32 @@ import os
 
 try:
     import firebase_admin
-    from firebase_admin import credentials, messaging
+    from firebase_admin import credentials, messaging, exceptions as firebase_exceptions
     FIREBASE_AVAILABLE = True
+    # FCM's answer for an FID that will never work again.
+    DEAD_FID_ERRORS = (
+        messaging.UnregisteredError,
+        messaging.SenderIdMismatchError,
+    )
 except ImportError:
     FIREBASE_AVAILABLE = False
+    DEAD_FID_ERRORS = ()
+
+def _is_dead_fid_error(error):
+    """
+    FCM's answer for an FID that will never work again. INVALID_ARGUMENT also
+    covers a malformed message, which says nothing about the FID, so it only
+    counts when FCM blames the FID itself.
+    """
+    if isinstance(error, DEAD_FID_ERRORS):
+        return True
+    if FIREBASE_AVAILABLE and isinstance(error, firebase_exceptions.InvalidArgumentError):
+        return 'installation id' in str(error).lower()
+    return False
+
+
+# FIDs per send_each_for_multicast call.
+FCM_MULTICAST_LIMIT = 500
 
 logger = logging.getLogger(__name__)
 
@@ -32,13 +55,16 @@ class NotificationService:
             return
             
         if not firebase_admin._apps:
+            if not FIREBASE_CONFIG.get('project_id') or not FIREBASE_CONFIG.get('private_key'):
+                logger.error("Firebase credentials missing from the environment - push notifications disabled")
+                return
             try:
                 cred = credentials.Certificate(FIREBASE_CONFIG)
                 firebase_admin.initialize_app(cred)
                 logger.info("Firebase initialized successfully")
 
             except Exception as e:
-                logger.warning(f"Firebase initialization failed: {e}")
+                logger.error(f"Firebase initialization failed - push notifications disabled: {e}")
     
     def create_notification(self, title: str, description: str,notification_type: str = 'info',link: str = None,company: Union[Company, int] = None,
                             created_by: Union[HRMUser, int] = None) -> Notification:
@@ -384,53 +410,108 @@ class NotificationService:
             return False
     
     def _send_push_notification(self, user: HRMUser, notification: Notification, user_notification: UserNotification):
-
+        """
+        Queue the push for after the surrounding transaction commits, so the
+        request never waits on FCM. Sent inline when the task cannot be queued.
+        """
         if not FIREBASE_AVAILABLE:
             return
-        
-        devices = FCMDevice.objects.filter(user=user, is_active=True)
-        if not devices.exists():
-            return
-        
-        tokens = list(devices.values_list('token', flat=True))
-        
-        try:
-            # Prepare message
-            message_data = {
-                'notification_id': str(notification.id),
-                'notification_type': notification.notification_type,
-                'link': notification.link or ''
-            }
-            
+        user_notification_id = user_notification.pk
+
+        def _queue():
+            try:
+                from ..tasks import send_push_notification_task
+                send_push_notification_task.delay(user_notification_id)
+            except Exception:
+                logger.warning("Could not queue push for user notification %s; sending inline",
+                               user_notification_id, exc_info=True)
+                try:
+                    self.deliver_push(user_notification_id)
+                except Exception:
+                    logger.exception("Inline push failed for user notification %s", user_notification_id)
+
+        transaction.on_commit(_queue)
+
+    def deliver_push(self, user_notification: Union[UserNotification, int]) -> int:
+        """
+        Push one user notification to every active device of its recipient.
+
+        Returns the number of devices it reached. FIDs FCM reports as gone
+        are switched off; transient failures leave them alone.
+        """
+        if not FIREBASE_AVAILABLE or not firebase_admin._apps:
+            return 0
+        if not isinstance(user_notification, UserNotification):
+            user_notification = (UserNotification.objects
+                                 .select_related('notification', 'notification_to')
+                                 .filter(pk=user_notification).first())
+            if user_notification is None:
+                return 0
+
+        user = user_notification.notification_to
+        notification = user_notification.notification
+        from .devices import live_device_cutoff
+        fids = list(FCMDevice.objects
+                    .filter(user=user, is_active=True, updated_at__gte=live_device_cutoff())
+                    .values_list('fid', flat=True))
+        if not fids:
+            return 0
+
+        description = notification.description or ''
+        body = description[:100] + '...' if len(description) > 100 else description
+        unread = UserNotification.objects.filter(notification_to=user, read=False).count()
+        data = {
+            'notification_id': str(notification.id),
+            'user_notification_id': str(user_notification.pk),
+            'notification_type': notification.notification_type or '',
+            'link': notification.link or '',
+        }
+
+        delivered = 0
+        dead_fids = []
+        for start in range(0, len(fids), FCM_MULTICAST_LIMIT):
+            batch = fids[start:start + FCM_MULTICAST_LIMIT]
             message = messaging.MulticastMessage(
-                notification=messaging.Notification(
-                    title=notification.title,
-                    body=notification.description[:100] + '...' if len(notification.description) > 100 else notification.description
+                fids=batch,
+                notification=messaging.Notification(title=notification.title, body=body),
+                data=data,
+                android=messaging.AndroidConfig(
+                    priority='high',
+                    notification=messaging.AndroidNotification(channel_id='default', sound='default'),
                 ),
-                data=message_data,
-                tokens=tokens
+                apns=messaging.APNSConfig(
+                    payload=messaging.APNSPayload(aps=messaging.Aps(sound='default', badge=unread)),
+                ),
+                webpush=messaging.WebpushConfig(
+                    headers={'Urgency': 'high'},
+                    notification=messaging.WebpushNotification(title=notification.title, body=body),
+                    # FCM refuses a non-HTTPS link (and with it the whole message).
+                    fcm_options=(messaging.WebpushFCMOptions(link=notification.link)
+                                 if (notification.link or '').startswith('https://') else None),
+                ),
             )
-            
-            response = messaging.send_multicast(message)
-            
-            if response.success_count > 0:
-                user_notification.push_sent = True
-                user_notification.push_sent_at = timezone.now()
-                user_notification.save(update_fields=['push_sent', 'push_sent_at'])
-            
-            # Handle failed tokens
-            if response.failure_count > 0:
-                failed_tokens = []
-                for idx, resp in enumerate(response.responses):
-                    if not resp.success:
-                        failed_tokens.append(tokens[idx])
-                
-                # Deactivate invalid tokens
-                if failed_tokens:
-                    FCMDevice.objects.filter(token__in=failed_tokens).update(is_active=False)
-            
-        except Exception as e:
-            logger.error(f"Failed to send push notification: {e}")
+            try:
+                response = messaging.send_each_for_multicast(message)
+            except Exception:
+                logger.exception("FCM send failed for user notification %s", user_notification.pk)
+                continue
+
+            delivered += response.success_count
+            for fid, result in zip(batch, response.responses):
+                if not result.success:
+                    if _is_dead_fid_error(result.exception):
+                        dead_fids.append(fid)
+                    else:
+                        logger.warning("FCM delivery failed (FID kept): %s", result.exception)
+
+        if dead_fids:
+            FCMDevice.objects.filter(fid__in=dead_fids).update(is_active=False)
+
+        if delivered:
+            user_notification.push_sent = True
+            user_notification.push_sent_at = timezone.now()
+            user_notification.save(update_fields=['push_sent', 'push_sent_at'])
+        return delivered
 
 
 notification_service = NotificationService()

@@ -4857,9 +4857,11 @@ class PayrollPaymentCollectionListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'employee_id', 'employee_name', 'payroll_run', 'payroll_run_name',
             'pay_period_name', 'amount', 'status', 'reason',
+            'auto_closed_from', 'auto_closed_at', 'closed_by_emergency_record',
             'can_edit', 'can_delete', 'can_submit', 'can_export',
             'created_at', 'updated_at',
         ]
+        read_only_fields = ['auto_closed_from', 'auto_closed_at', 'closed_by_emergency_record']
 
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name() if obj.employee else None
@@ -4912,6 +4914,7 @@ class PayrollPaymentCollectionDetailSerializer(SignatoryBridgeMixin, serializers
             'id', 'employee', 'employee_id', 'employee_name', 'employee_details',
             'payroll_run', 'payroll_run_name', 'pay_period_name', 'payroll_run_status',
             'amount', 'reason', 'remarks', 'status',
+            'auto_closed_from', 'auto_closed_at', 'closed_by_emergency_record',
             'payroll_breakdown',
             'approved_at', 'approved_by', 'approved_by_name',
             'can_edit', 'can_delete', 'can_submit', 'can_export', 'can_mark_as_paid',
@@ -5940,6 +5943,7 @@ class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
     next_action = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
+    disbursement_date = serializers.SerializerMethodField()
 
     class Meta:
         model = EmergencyAdvancePayout
@@ -5950,11 +5954,27 @@ class EmergencyAdvancePayoutListSerializer(serializers.ModelSerializer):
             'amount_basis', 'amount_basis_display', 'reason', 'remarks', 'salary_advance_id',
             'salary_advance_status', 'payroll', 'next_action', 'resolved_at', 'can_edit', 'can_delete',
             'created_at', 'updated_at', 'over_cap_acknowledged', 'excess_advance_id',
-            'excess_advance_status',
+            'excess_advance_status', 'disbursement_date',
         ]
 
     def get_employee_name(self, obj):
         return obj.employee.employee_full_name() if obj.employee else None
+
+    def get_disbursement_date(self, obj):
+        """When the money went out: the posted payroll payment's date, else the latest posted
+        disbursement on the record's salary advance. None until something has been paid."""
+        payment = obj.payroll_payment
+        if payment is not None and payment.status == PayrollRecordPayment.STATUS_POSTED:
+            return payment.payment_date
+        if not obj.salary_advance_id:
+            return None
+        if hasattr(obj, 'advance_disbursement_date'):
+            return obj.advance_disbursement_date
+        return (AdvanceDisbursement.objects
+                .filter(advance_id=obj.salary_advance_id, status=AdvanceDisbursement.STATUS_POSTED)
+                .order_by('-disbursement_date', '-pk')
+                .values_list('disbursement_date', flat=True)
+                .first())
 
     def get_excess_advance_status(self, obj):
         return obj.excess_advance.status if obj.excess_advance_id else None
@@ -6001,11 +6021,30 @@ class EmergencyAdvancePayoutDetailSerializer(EmergencyAdvancePayoutListSerialize
     updated_by_info = serializers.SerializerMethodField()
     resolved_by_info = serializers.SerializerMethodField()
     route_started_by_info = serializers.SerializerMethodField()
+    early_payout_requests = serializers.SerializerMethodField()
 
     class Meta(EmergencyAdvancePayoutListSerializer.Meta):
         fields = EmergencyAdvancePayoutListSerializer.Meta.fields + [
             'employee_details', 'resolution', 'payroll_payment', 'events', 'route_started_at',
             'created_by_info', 'updated_by_info', 'resolved_by_info', 'route_started_by_info',
+            'early_payout_requests',
+        ]
+
+    def get_early_payout_requests(self, obj):
+        """Early payout requests for the same salary that this record's payment closed, or
+        whose own payment resolved this record - the one payment both sides point at."""
+        from django.db.models import Q
+
+        query = Q(closed_by_emergency_record=obj)
+        if (obj.status == obj.STATUS_RESOLVED
+                and obj.resolution_source == obj.SOURCE_EARLY_PAYOUT_REQUEST
+                and obj.payroll_record_id):
+            query |= Q(payroll_run_id=obj.payroll_record.payroll_run_id, employee_id=obj.employee_id,
+                       status='PAID', auto_closed_from__isnull=True)
+        return [
+            {'id': row.pk, 'status': row.status, 'status_display': row.get_status_display(),
+             'amount': str(row.amount), 'closed_by_this_record': row.closed_by_emergency_record_id == obj.pk}
+            for row in PayrollPaymentCollection.objects.filter(query).order_by('pk')
         ]
 
     def get_employee_details(self, obj):

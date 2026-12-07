@@ -1,5 +1,7 @@
 from django.db import models
+from decimal import Decimal, ROUND_HALF_UP
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator, MaxValueValidator
 from business_company.models import Company, CompanyDepartment, Holiday,CompanyLocation
 from employee.models import EmployeeBasicInformation,EmployeeReportingHierarchy
 from django.db.models import Q
@@ -9,6 +11,7 @@ import os
 from .utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 from django.db import transaction
 from django.utils import timezone
+from utils.storage_helpers import delete_field_file
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +24,13 @@ class CompanyLeavePolicy(models.Model):
     skip_department_lead_if_in_signatory = models.BooleanField(default=False)
     leave_type = models.CharField(max_length=255, null=False, blank=False)
     leave_days_per_year = models.IntegerField(default=0)
-    max_carry_forward_days = models.IntegerField(default=0, help_text="Maximum number of days that can be carried forward to the next year")
+    max_carry_forward_percentage = models.PositiveSmallIntegerField(
+        default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        help_text="Percentage of the unused days (available less pending) carried into next year, "
+                  "rounded to the nearest whole day. 0 = nothing carries. Earned leave is also "
+                  "held to max_earned_leave_balance.",
+    )
     is_paid = models.BooleanField(default=True, null=False, blank=False)
     terms_and_conditions = models.TextField(null=True, blank=True, help_text="Terms and conditions for the leave policy")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -54,7 +63,34 @@ class CompanyLeavePolicy(models.Model):
         if self.is_special_leave and CompanyLeavePolicy.objects.filter(is_active=True,is_special_leave=True,company=self.company).exclude(id=self.id).exists():
             raise ValidationError(f"Special Leave Category Already Exists")
 
+        if self.max_carry_forward_percentage is None:
+            self.max_carry_forward_percentage = 0
+        if not 0 <= self.max_carry_forward_percentage <= 100:
+            raise ValidationError("Max carry forward percentage must be between 0 and 100")
+        if self.is_special_leave:
+            # Special leave is granted fresh every year and never carries over.
+            self.max_carry_forward_percentage = 0
+
         super().clean()
+
+    @property
+    def carries_forward(self):
+        """Whether any unused days of this policy can move into the next year."""
+        return not self.is_special_leave and (self.max_carry_forward_percentage or 0) > 0
+
+    def carry_forward_days(self, unused_days):
+        """Days carried out of `unused_days`: the policy's percentage of them, rounded
+        to the nearest whole day (half up: 50% of 7 -> 4), never below 0, and for
+        earned leave never above the balance cap."""
+        if not self.carries_forward or unused_days <= 0:
+            return 0
+        days = int(
+            (Decimal(unused_days) * self.max_carry_forward_percentage / 100)
+            .quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        )
+        if self.include_earned_leave and self.max_earned_leave_balance and self.max_earned_leave_balance > 0:
+            days = min(days, self.max_earned_leave_balance)
+        return days
 
     def save(self, *args, **kwargs):
         self.clean()
@@ -269,8 +305,20 @@ class LeaveRequest(models.Model):
         request does not count its own days against itself.
         """
         rows = []
-        for year, days_in_year in sorted(self.get_days_breakdown_for_year_interval().items()):
+        breakdown = self.get_days_breakdown_for_year_interval()
+        current_year = timezone.localdate().year
+        for year, days_in_year in sorted(breakdown.items()):
             figures = self._balance_figures_for_year(year, create_missing)
+            if year == current_year + 1:
+                # Next year has not received this year's carry yet (that happens at
+                # 23:59 on 31 December), so a December-to-January leave would find
+                # nothing there -- earned leave starts next year at 0. Count what this
+                # year is expected to carry, after this request's own days in it.
+                expected = self._expected_carry_forward(
+                    current_year, breakdown.get(current_year, 0), exclude_pk,
+                )
+                figures['expected_carry_forward'] = expected
+                figures['current_leave_balance'] += expected
             available_balance = figures['current_leave_balance']
             pending_days = LeaveRequest.get_pending_days(
                 self.employee, self.leave_policy, year, exclude_pk=exclude_pk,
@@ -290,6 +338,14 @@ class LeaveRequest(models.Model):
             else:
                 fits, shortfall, reason = True, 0, None
 
+            if fits and days_in_year and year == current_year and (current_year + 1) not in breakdown:
+                # Days taken now shrink what carries into next year. If next year has
+                # already promised those days to approved or pending leave, taking them
+                # here would leave next year short once the carry lands.
+                shortfall = self._next_year_commitment_shortfall(current_year, days_in_year, exclude_pk)
+                if shortfall:
+                    fits, reason = False, 'next_year_commitment'
+
             rows.append({
                 'year': year,
                 'days_in_year': days_in_year,
@@ -301,6 +357,42 @@ class LeaveRequest(models.Model):
                 'reason': reason,
             })
         return rows
+
+    def _expected_carry_forward(self, year, own_days_in_year, exclude_pk):
+        """Change to `year + 1`'s balance once `year` carries over: the carry it will
+        receive, less any already recorded on it (e.g. an early manual carry)."""
+        if not self.leave_policy.carries_forward:
+            return 0
+        previous = EmployeeLeaveBalance.balance_or_default(self.employee, self.leave_policy, year)
+        extra = 0 if self.charged_days_by_year else own_days_in_year
+        expected = previous.carry_forward_amount(extra_pending=extra, exclude_pk=exclude_pk)
+        next_year = EmployeeLeaveBalance.objects.filter(
+            employee=self.employee, leave_policy=self.leave_policy, year=year + 1,
+        ).first()
+        already_carried = next_year.carry_forward_balance if next_year else 0
+        return expected - already_carried
+
+    def _next_year_commitment_shortfall(self, year, days_in_year, exclude_pk):
+        """Days of next year's approved/pending leave this request would leave
+        uncovered by shrinking `year`'s carry. 0 when it fits."""
+        if not self.leave_policy.carries_forward or self.charged_days_by_year:
+            return 0
+        next_year = EmployeeLeaveBalance.objects.filter(
+            employee=self.employee, leave_policy=self.leave_policy, year=year + 1,
+        ).first()
+        if next_year is None:
+            return 0  # nothing booked in next year yet
+        previous = EmployeeLeaveBalance.balance_or_default(self.employee, self.leave_policy, year)
+        carry_without = previous.carry_forward_amount(exclude_pk=exclude_pk)
+        carry_with = previous.carry_forward_amount(extra_pending=days_in_year, exclude_pk=exclude_pk)
+        if carry_with >= carry_without:
+            return 0  # leftover stays above the carry limit: next year gets the same
+        own_balance = next_year.get_available_balance() - next_year.carry_forward_balance
+        pending = LeaveRequest.get_pending_days(
+            self.employee, self.leave_policy, year + 1, exclude_pk=exclude_pk,
+        )
+        deficit = pending - (own_balance + carry_with)
+        return max(0, min(deficit, carry_without - carry_with))
 
     def _needs_balance_check(self):
         """Whether this save should be validated against the leave balance.
@@ -366,6 +458,12 @@ class LeaveRequest(models.Model):
         messages read as they always have.
         """
         year_label = f" for {row['year']}" if spans_years else ""
+        if row['reason'] == 'next_year_commitment':
+            return (
+                f"Insufficient leave balance{year_label}: {row['shortfall']} of these days are already "
+                f"promised to leave booked in {row['year'] + 1}, which relies on them being carried "
+                f"forward. Requested: {row['days_in_year']}"
+            )
         if row['reason'] == 'balance':
             return (
                 f"Insufficient leave balance{year_label}. "
@@ -399,11 +497,12 @@ class LeaveRequest(models.Model):
             else:
                 self.leave_days = self._calculate_working_days(self.leave_policy.include_holidays)
 
+            old_status = None
             # Detect status change from non-approved to approved
             if not is_new:
                 old_request = LeaveRequest.objects.get(pk=self.pk)
                 old_status = old_request.status
-                
+
                 # Deduct balance: non-approved → approved
                 if old_status != 'Approved' and self.status == 'Approved':
                     self._update_leave_balance_with_action('Approved')
@@ -438,9 +537,35 @@ class LeaveRequest(models.Model):
             super().save(*args, **kwargs)
             if is_new:
                 self._create_approval_records()
+            if is_new or old_status != self.status:
+                self._resync_closed_year_carry_forward()
         else:
             super().save(*args, **kwargs)
     
+    def _resync_closed_year_carry_forward(self):
+        """A decision on a request in a year that has already closed changes what that
+        year should have carried: re-run its carry once this transaction commits."""
+        current_year = timezone.localdate().year
+        closed_years = [
+            year for year in range(self.leave_start_date.year, self.leave_end_date.year + 1)
+            if year < current_year
+        ]
+        if not closed_years or not self.leave_policy.carries_forward:
+            return
+        employee, leave_policy = self.employee, self.leave_policy
+
+        def resync():
+            for year in closed_years:
+                try:
+                    sync_carry_forward(employee, leave_policy, year)
+                except Exception:
+                    logger.exception(
+                        "Could not re-sync the %s carry forward of %s's %s leave",
+                        year, employee.employee_id, leave_policy.leave_type,
+                    )
+
+        transaction.on_commit(resync)
+
     def _days_per_year(self, include_holidays):
         """Chargeable days in this request, split by the year each day falls in.
 
@@ -833,9 +958,7 @@ class LeaveRequestDocuments(models.Model):
         verbose_name_plural = "Leave Request Documents"
 
     def delete(self,*args, **kwargs):
-        
-        if os.path.isfile(self.document.path):
-            os.remove(self.document.path)
+        delete_field_file(self.document)
         super().delete()
 
 
@@ -1290,6 +1413,39 @@ class EmployeeLeaveBalance(models.Model):
             self.leave_balance = self.get_available_balance()
         super().save(*args, **kwargs)
     
+    def carry_forward_amount(self, extra_pending=0, exclude_pk=None):
+        """Days this year hands to the next.
+
+        What is still available, less what pending requests have reserved in this
+        year (20 entitled, 10 approved, 2 pending -> 8 unused), times the policy's
+        carry-forward percentage (50% -> 4). A pending request that is later approved would have taken those days
+        anyway; one that is rejected after year end re-syncs the carry
+        (sync_carry_forward), so reserving them here never loses days for good.
+
+        `extra_pending` reserves days not yet saved as a request (a request being
+        validated); `exclude_pk` leaves one out of the pending total.
+        """
+        if not self.leave_policy.carries_forward:
+            return 0
+        pending = LeaveRequest.get_pending_days(
+            self.employee, self.leave_policy, self.year, exclude_pk=exclude_pk,
+        )
+        leftover = self.get_available_balance() - pending - extra_pending
+        return self.leave_policy.carry_forward_days(leftover)
+
+    @classmethod
+    def balance_or_default(cls, employee, leave_policy, year):
+        """The saved row, or an unsaved one holding what an untouched year has:
+        the full entitlement, nothing used, nothing carried."""
+        balance = cls.objects.filter(employee=employee, leave_policy=leave_policy, year=year).first()
+        if balance is None:
+            balance = cls(
+                employee=employee, leave_policy=leave_policy, year=year,
+                total_used_days=0, carry_forward_balance=0,
+                leave_balance=0 if leave_policy.include_earned_leave else (leave_policy.leave_days_per_year or 0),
+            )
+        return balance
+
     def carry_forward_to_next_year(self):
         """Carry this year's unused days into next year's balance.
 
@@ -1304,14 +1460,7 @@ class EmployeeLeaveBalance(models.Model):
         if self.leave_policy.include_earned_leave:
             return None  # will be handled by celery task
 
-        if self.leave_policy.is_special_leave:
-            # Special leave is granted fresh each year and never carries over.
-            carry_forward = 0
-        else:
-            unused_days = self.leave_policy.leave_days_per_year - self.total_used_days
-            carry_forward = max(
-                0, min(unused_days, self.leave_policy.max_carry_forward_days)
-            )
+        carry_forward = self.carry_forward_amount()
 
         next_year_balance, created = EmployeeLeaveBalance.objects.get_or_create(
             employee=self.employee,
@@ -1333,6 +1482,38 @@ class EmployeeLeaveBalance(models.Model):
         verbose_name_plural = "Employee Leave Balances"
         unique_together = ('employee', 'leave_policy', 'year')
         ordering = ['employee', 'leave_policy']
+
+
+def sync_carry_forward(employee, leave_policy, year):
+    """Bring `year`'s carry into `year + 1` up to date.
+
+    The year-end run carries what was left on 31 December, but requests from that
+    year can still be decided afterwards: a pending December leave rejected in
+    January frees days, an approved one cancelled hands them back. Re-running the
+    carry for the closed year keeps next year in step. Idempotent: only
+    carry_forward_balance moves, and only by the difference.
+    """
+    from .tasks import BALANCE_FIELDS, balance_cap, carry_into, locked_balance
+
+    with transaction.atomic():
+        balance = EmployeeLeaveBalance.objects.select_for_update().filter(
+            employee=employee, leave_policy=leave_policy, year=year,
+        ).first()
+        if balance is None:
+            return None
+        next_year = EmployeeLeaveBalance.objects.filter(
+            employee=employee, leave_policy=leave_policy, year=year + 1,
+        ).first()
+        # Nothing carries and nothing was carried: no row to open or fix.
+        if not leave_policy.carries_forward and not (next_year and next_year.carry_forward_balance):
+            return next_year
+
+        if leave_policy.include_earned_leave:
+            next_year = locked_balance(employee, leave_policy, year + 1)
+            carry_into(balance, next_year, balance_cap(leave_policy))
+            next_year.save(update_fields=BALANCE_FIELDS)
+            return next_year
+        return balance.carry_forward_to_next_year()
 
 class EncashmentRequest(models.Model):
     """

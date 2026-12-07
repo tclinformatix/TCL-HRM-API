@@ -4336,7 +4336,10 @@ class PayrollPaymentCollection(models.Model):
         ('PENDING', 'Pending Approval'),
         ('APPROVED', 'Approved'),
         ('REJECTED','Rejected'),
-        ('PAID','Paid')
+        ('PAID','Paid'),
+        # The salary was paid in full through payroll disbursement while the request was
+        # still a draft or awaiting approval, so there is nothing left for it to collect.
+        ('CANCELLED', 'Cancelled'),
     ]
 
     payroll_run = models.ForeignKey(PayrollRun, on_delete=models.PROTECT, related_name='payment_collection_request')
@@ -4365,6 +4368,19 @@ class PayrollPaymentCollection(models.Model):
     approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.DO_NOTHING,
                                    null=True, blank=True,
                                    related_name='payment_collection_requests_approved')
+
+    # Set when the salary was paid in full *outside* this request (Payroll Disbursement,
+    # an emergency record, ...) and that closed it: APPROVED -> PAID, DRAFT/PENDING ->
+    # CANCELLED. Holds the status it was closed from, so a payroll reversal can put it
+    # back. Null for a request paid through its own mark-as-paid. See
+    # utils_payroll_payment_collection.resolution.
+    auto_closed_from = models.CharField(max_length=20, null=True, blank=True)
+    auto_closed_at = models.DateTimeField(null=True, blank=True)
+    # The emergency record whose payment closed it, when that is what paid the salary.
+    # Cleared with ``auto_closed_from`` when the payment is reversed.
+    closed_by_emergency_record = models.ForeignKey(
+        'EmergencyAdvancePayout', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='closed_early_payout_requests')
 
     class Meta:
         verbose_name = 'Payroll Payment Collection Request'

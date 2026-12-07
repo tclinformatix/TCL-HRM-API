@@ -490,5 +490,95 @@ class TestAutomatedEmailService(TestCase):
         self.assertEqual(status_info['error'], "Email log not found")
 
 
+class TestInlineEmailImages(TestCase):
+    """Stored images are embedded (cid:), never linked: in production media is in a
+    private bucket whose presigned URLs expire long before the email is read."""
+
+    def setUp(self):
+        from django.core.files.base import ContentFile
+        from django.core.files.storage import InMemoryStorage
+
+        self.storage = InMemoryStorage()
+        self.logo_name = self.storage.save('company/logos/Acme/logo.png', ContentFile(b'\x89PNG-bytes'))
+        patcher = mock.patch('utils.services.email.inline_images.default_storage', self.storage)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        EmailAccounts.objects.create(
+            purpose="default", email_address="test@example.com", username="u",
+            password="p", smtp_server="smtp.example.com", smtp_port=587,
+            use_tls=True, use_ssl=False, is_active=True,
+        )
+        EmailTemplate.objects.create(
+            name="logo_template", purpose="default", subject="Hi",
+            body_text="Hi",
+            body_html='{% if company_logo %}<img src="{{ company_logo }}">{% else %}NO-LOGO{% endif %}',
+        )
+
+    def _context(self, name):
+        from types import SimpleNamespace
+        from utils.services.email.inline_images import add_inline_stored_image
+        return add_inline_stored_image({}, 'company_logo', SimpleNamespace(name=name))
+
+    def _parse(self, raw):
+        import email
+        return email.message_from_string(raw)
+
+    @mock.patch('smtplib.SMTP')
+    def test_stored_logo_is_attached_inline(self, mock_smtp):
+        smtp = MockSMTP()
+        mock_smtp.return_value = smtp
+        success, _, _ = AutomatedEmailService.send_email(
+            to_emails="r@example.com", subject="s", template_name="logo_template",
+            context_data=self._context(self.logo_name),
+        )
+        self.assertTrue(success)
+        message = self._parse(smtp.sent_messages[0][2])
+        html = next(p for p in message.walk() if p.get_content_type() == 'text/html')
+        self.assertIn('src="cid:company_logo"', html.get_payload(decode=True).decode())
+        image = next(p for p in message.walk() if p.get_content_maintype() == 'image')
+        self.assertEqual(image['Content-ID'], '<company_logo>')
+        self.assertEqual(image.get_content_type(), 'image/png')
+        self.assertEqual(image.get_payload(decode=True), b'\x89PNG-bytes')
+        self.assertTrue(any(p.get_content_type() == 'multipart/related' for p in message.walk()))
+
+    @mock.patch('smtplib.SMTP')
+    def test_unreadable_logo_falls_back_to_no_logo(self, mock_smtp):
+        smtp = MockSMTP()
+        mock_smtp.return_value = smtp
+        AutomatedEmailService.send_email(
+            to_emails="r@example.com", subject="s", template_name="logo_template",
+            context_data=self._context('company/logos/missing.png'),
+        )
+        message = self._parse(smtp.sent_messages[0][2])
+        html = next(p for p in message.walk() if p.get_content_type() == 'text/html')
+        self.assertIn('NO-LOGO', html.get_payload(decode=True).decode())
+        self.assertFalse(any(p.get_content_maintype() == 'image' for p in message.walk()))
+
+    def test_empty_field_sets_blank_and_declares_nothing(self):
+        from utils.services.email.inline_images import INLINE_IMAGES_KEY, add_inline_stored_image
+        context = add_inline_stored_image({}, 'company_logo', None)
+        self.assertEqual(context, {'company_logo': ''})
+        self.assertNotIn(INLINE_IMAGES_KEY, context)
+
+    @mock.patch('smtplib.SMTP')
+    def test_bulk_send_embeds_logo_and_reads_it_once(self, mock_smtp):
+        smtp = MockSMTP()
+        smtp.noop = lambda: None
+        mock_smtp.return_value = smtp
+        payloads = [
+            {'to_emails': [f'r{i}@example.com'], 'subject': 's', 'template_name': 'logo_template',
+             'context_data': self._context(self.logo_name), 'purpose': 'default'}
+            for i in range(3)
+        ]
+        with mock.patch.object(self.storage, 'open', wraps=self.storage.open) as opened:
+            results = AutomatedEmailService.send_bulk_emails(payloads, delay_between=0)
+        self.assertTrue(all(ok for ok, _, _ in results))
+        self.assertEqual(opened.call_count, 1)
+        for _, _, raw in smtp.sent_messages:
+            message = self._parse(raw)
+            self.assertTrue(any(p['Content-ID'] == '<company_logo>' for p in message.walk()))
+
+
 if __name__ == '__main__':
     unittest.main()

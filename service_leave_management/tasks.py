@@ -57,14 +57,14 @@ def accrue(balance, earned_total, cap):
 
 def carry_into(previous, balance, cap):
     """
-    Carry what is left on `previous` (never below 0 or above the cap) into `balance`.
+    Carry what is left on `previous` into `balance`: its balance less pending
+    requests, times the policy's carry-forward percentage and held to the cap
+    (carry_forward_amount).
     Only the change since the last carry is applied, so this can run every day and
     picks up late corrections to the previous year (December attendance regularized
     in January, a December leave cancelled after year end).
     """
-    carried = max(0, previous.leave_balance)
-    if cap is not None:
-        carried = min(carried, cap)
+    carried = previous.carry_forward_amount()
     credit(balance, carried - balance.carry_forward_balance, cap)
     balance.carry_forward_balance = carried
 
@@ -131,7 +131,12 @@ def process_monthly_earned_leave_accrual(company_id):
                             previous.save(update_fields=BALANCE_FIELDS)
 
                         balance = locked_balance(employee, earned_leave_policy, current_year)
-                        if previous:
+                        # The carry follows late corrections to last year through
+                        # January only. Later on it stays as carried, so changing the
+                        # policy's carry limit mid-year never reaches back into a year
+                        # that has already been carried; a request decided on a closed
+                        # year still re-syncs through sync_carry_forward.
+                        if previous and current_date.month == 1:
                             carry_into(previous, balance, cap)
                         accrue(balance, earned_in_year(employee, earned_leave_policy, current_year, current_date), cap)
                         balance.save(update_fields=BALANCE_FIELDS)
@@ -175,3 +180,64 @@ def process_monthly_earned_leave_accrual(company_id):
     except Exception as e:
         logger.error(f"Error processing earned leave accrual: {str(e)}", exc_info=True)
         return {'success': False, 'error': str(e)}
+
+
+def carry_forward_year(year):
+    """Year `year`'s regular (non-earned) carry forward into `year + 1`, for every
+    company. Earned leave carries in process_monthly_earned_leave_accrual instead:
+    that run credits December's last days first, then carries."""
+    from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
+
+    service = ServiceLeaveManagementUtils()
+    policies = CompanyLeavePolicy.objects.filter(
+        is_active=True, include_earned_leave=False, is_special_leave=False,
+        max_carry_forward_percentage__gt=0,
+    ).select_related('company')
+
+    processed, failed = 0, 0
+    for policy in policies:
+        employees = EmployeeBasicInformation.objects.filter(
+            employee_company=policy.company, employee_status='Active',
+            employee_joining_date__year__lte=year,
+        )
+        for employee in employees:
+            try:
+                # A transaction per employee: one failure does not undo the rest, and
+                # the row lock makes a leave approved mid-run wait for this one.
+                with transaction.atomic():
+                    # An untouched year is a full entitlement -- the most unused days.
+                    service.create_leave_balance(employee, year, policy)
+                    balance = EmployeeLeaveBalance.objects.select_for_update().get(
+                        employee=employee, leave_policy=policy, year=year,
+                    )
+                    next_balance = balance.carry_forward_to_next_year()
+                logger.info(
+                    f"Carry forward {next_balance.carry_forward_balance} {policy.leave_type} days "
+                    f"from {year} -> {year + 1} for {employee.employee_id}"
+                )
+                processed += 1
+            except Exception as e:
+                failed += 1
+                logger.error(
+                    f"Carry forward of {policy.leave_type} for {employee.employee_id} failed: {e}",
+                    exc_info=True,
+                )
+    return {'success': True, 'year': year, 'processed': processed, 'failed': failed}
+
+
+@shared_task
+def carry_forward_leave_balances(year=None):
+    """
+    Year-end carry forward, scheduled at 23:59 on 31 December (Asia/Dhaka) and
+    again at 00:30 on 1 January as a catch-up for a missed run or a request decided
+    in the last minute. Without `year` it carries the year closing now: the current
+    year on 31 December, otherwise the previous one. Safe to repeat.
+    """
+    if year is None:
+        today = timezone.localdate()
+        year = today.year if (today.month, today.day) == (12, 31) else today.year - 1
+    year = int(year)
+    logger.info(f"Starting leave carry forward from {year} to {year + 1}")
+    result = carry_forward_year(year)
+    logger.info(f"Completed leave carry forward from {year}: {result}")
+    return result

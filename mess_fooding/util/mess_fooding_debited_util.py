@@ -43,7 +43,7 @@ class MessFoodingDebitedUtil(AuditLogMixin):
             builder.add_choices("mess_fooding_header_status", dict(MessFoodingHeader.STATUS_CHOICES))
             builder.add_serializer("companies", self.companies, CompanyListSerializer)
         if employee == "true":
-            builder.add_employee(status=['Active'])
+            builder.add_employee(status=['Active'], include_exited_in_period=True)
         if pay_period == "true":
             builder.add_pay_period()
         if mess_fooding_header == "true":

@@ -78,6 +78,7 @@ from django.db.models import Q
 from system_manager.utils.fuzzy_search import FuzzySearch
 from system_manager.utils.pagination import Pagination
 from authentication.session_security import set_default_password
+from utils.storage_helpers import delete_field_file
 
 class EmployeeUtils(AuditLogMixin):
 
@@ -723,54 +724,36 @@ class EmployeeUtils(AuditLogMixin):
         if not instance:
             return
         for field_name in field_names:
-            file_field = getattr(instance, field_name, None)
-            if not file_field:
-                continue
-            try:
-                path = file_field.path
-            except (ValueError, NotImplementedError):
-                continue
-            if os.path.isfile(path):
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+            delete_field_file(getattr(instance, field_name, None))
 
     @staticmethod
     def _snapshot_file_paths(instance, field_names):
-        """Record where each file currently lives, before an update replaces it."""
-        paths = {}
+        """Record each field's stored file name, before an update replaces it.
+
+        Names, not filesystem paths: they work on both local disk and R2.
+        """
+        names = {}
         if not instance:
-            return paths
+            return names
         for field_name in field_names:
             file_field = getattr(instance, field_name, None)
-            if not file_field:
-                continue
-            try:
-                paths[field_name] = file_field.path
-            except (ValueError, NotImplementedError):
-                continue
-        return paths
+            if file_field and file_field.name:
+                names[field_name] = file_field.name
+        return names
 
     @staticmethod
-    def _remove_replaced_files(instance, previous_paths):
+    def _remove_replaced_files(instance, previous_names):
         """Delete the files an update left orphaned (replaced or cleared)."""
-        for field_name, previous_path in previous_paths.items():
+        for field_name, previous_name in previous_names.items():
             file_field = getattr(instance, field_name, None)
-            current_path = None
-            if file_field:
-                try:
-                    current_path = file_field.path
-                except (ValueError, NotImplementedError):
-                    current_path = None
-
-            if current_path == previous_path:
+            current_name = file_field.name if file_field else None
+            if current_name == previous_name:
                 continue
-            if os.path.isfile(previous_path):
-                try:
-                    os.remove(previous_path)
-                except OSError:
-                    pass
+            storage = instance._meta.get_field(field_name).storage
+            try:
+                storage.delete(previous_name)
+            except Exception:
+                pass
 
     @transaction.atomic
     def delete_employee_basic_information(self,pk):

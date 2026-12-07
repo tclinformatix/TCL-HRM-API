@@ -21,6 +21,7 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 
 from system_manager.utils.numbered_canvas import NumberedCanvas
+from utils.storage_helpers import read_field_file
 
 FONT_PATH = os.path.join(settings.BASE_DIR, 'utils', 'fonts', 'Kalpurush.ttf')
 if 'BanglaFont' not in pdfmetrics.getRegisteredFontNames():
@@ -134,9 +135,9 @@ class EmployeeReportPDFRenderer:
         if not company or not company.logo:
             return None
         try:
-            logo_path = company.logo.path
-            if os.path.exists(logo_path):
-                logo = Image(logo_path, width=self.LOGO_MAX_WIDTH, height=self.LOGO_MAX_HEIGHT)
+            logo_data = read_field_file(company.logo)
+            if logo_data:
+                logo = Image(logo_data, width=self.LOGO_MAX_WIDTH, height=self.LOGO_MAX_HEIGHT)
                 logo.hAlign = 'LEFT'
                 return logo
             return None

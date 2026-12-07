@@ -61,12 +61,43 @@ def bump_version():
     users is not cheaply knowable — a role edit can fan out to thousands.
     """
     try:
-        return cache.incr(_VERSION_KEY)
+        version = cache.incr(_VERSION_KEY)
     except ValueError:
         # Key absent (evicted or never set) — seed it past 1 so any entry
         # written against the assumed-default 1 is not silently reused.
         cache.set(_VERSION_KEY, 2, _VERSION_TTL)
-        return 2
+        version = 2
+    _broadcast_version(version)
+    return version
+
+
+# Every notifications socket joins this group (notification/consumers.py).
+VERSION_GROUP = 'perm_version'
+
+
+def _broadcast_version(version):
+    """
+    Push the new version to every open browser tab over the notifications
+    WebSocket, so tabs reload their permissions within a second instead of
+    polling `permission-check/version/` (which, from every tab behind one
+    office address, was steady traffic the host's abuse filter noticed).
+
+    Best effort: the version is already bumped, and a channel-layer outage must
+    not turn a saved permission edit into an error. The frontend's slow
+    fallback poll catches up.
+    """
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+
+        layer = get_channel_layer()
+        if layer is None:
+            return
+        async_to_sync(layer.group_send)(
+            VERSION_GROUP, {'type': 'permission_version', 'version': version},
+        )
+    except Exception:
+        logger.exception("Permission version broadcast failed")
 
 
 def user_key(user_id, company_id=None):

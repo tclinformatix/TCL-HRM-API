@@ -30,6 +30,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -171,7 +172,7 @@ class PayrollDisbursementViewSet(AuditLogMixin, viewsets.ViewSet):
                 raise DRFValidationError(
                     f'{payroll_run.run_name} is {payroll_run.get_status_display()}. Only an '
                     f'approved payroll run can be disbursed.')
-            payment_date = request.data.get('payment_date') or timezone.localdate()
+            payment_date = self._payment_date(request.data.get('payment_date'))
             summary = PayrollUtils(request).mark_as_paid(
                 request, payroll_run,
                 request.data.get('employee_ids') or [],
@@ -192,6 +193,27 @@ class PayrollDisbursementViewSet(AuditLogMixin, viewsets.ViewSet):
                 **summary,
             }, status=status.HTTP_200_OK)
         return self._handle(run, 'disburse')
+
+    @staticmethod
+    def _payment_date(raw):
+        """
+        The date a batch is paid on: today when blank, never later than today.
+
+        It becomes the voucher date, so a future date would post to a ledger day that has not
+        happened yet and number the voucher in a month that has not started.
+        """
+        today = timezone.localdate()
+        if not raw:
+            return today
+        try:
+            payment_date = parse_date(str(raw))
+        except ValueError:
+            payment_date = None
+        if payment_date is None:
+            raise DRFValidationError('The payment date must be a date in YYYY-MM-DD format.')
+        if payment_date > today:
+            raise DRFValidationError('The payment date cannot be in the future.')
+        return payment_date
 
     @staticmethod
     def _paid_message(summary):

@@ -172,6 +172,9 @@ def bump_auth_version(user):
     type(user).objects.filter(pk=user.pk).update(auth_version=F('auth_version') + 1)
     user.refresh_from_db(fields=['auth_version'])
     invalidate_user_caches(user)
+    # No login is left, so no device should get this account's pushes.
+    from notification.utils.devices import deactivate_for_user
+    deactivate_for_user(user)
 
 
 def invalidate_user_caches(user):

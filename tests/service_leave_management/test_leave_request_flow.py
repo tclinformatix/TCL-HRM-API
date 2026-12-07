@@ -48,7 +48,7 @@ class LeaveFlowTestBase(WorkspaceTestBase):
             is_recurring_weekly=True, non_working_days='friday,saturday',
         )
         self.casual = CompanyLeavePolicy.objects.create(
-            company=self.alpha, leave_type='Casual Leave', leave_days_per_year=10, max_carry_forward_days=3,
+            company=self.alpha, leave_type='Casual Leave', leave_days_per_year=10, max_carry_forward_percentage=50,
         )
 
         self.first_approver = self.employee(self.alpha, self.alpha_hq)
@@ -585,12 +585,15 @@ class LeaveBalanceRulesTest(LeaveFlowTestBase):
         self.assertEqual(self.patch_balance(balance, total_used_days=12).status_code, 200)
         self.assertEqual(self.patch_balance(balance, total_used_days=13).status_code, 400)
 
-    def test_carry_forward_cannot_exceed_the_policy_maximum(self):
+    def test_carry_forward_is_refused_on_a_policy_that_does_not_carry(self):
         balance = self.seed_balance(used=0)
+        self.assertEqual(self.patch_balance(balance, carry_forward_balance=4).status_code, 200)
 
+        self.casual.max_carry_forward_percentage = 0
+        self.casual.save()
         self.assertEqual(self.patch_balance(balance, carry_forward_balance=4).status_code, 400)
 
-    def test_carry_forward_moves_unused_days_up_to_the_maximum(self):
+    def test_carry_forward_moves_the_policy_percentage_of_unused_days(self):
         balance = self.seed_balance(used=4)
 
         response = self.api(self.hr_user).post(f'{BALANCES}{balance.pk}/carry-forward/', format='json')
@@ -609,7 +612,7 @@ class LeaveBalanceRulesTest(LeaveFlowTestBase):
         )
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(self.balance(year=self.year + 1).carry_forward_balance, 3)
+        self.assertEqual(self.balance(year=self.year + 1).carry_forward_balance, 5)   # 50% of 10
 
     def test_balance_list_filters_by_employee_code(self):
         self.seed_balance(used=1)

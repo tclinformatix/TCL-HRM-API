@@ -5,14 +5,15 @@ from notification.utils.service import notification_service
 from signatory_bridge.registry import SignatoryTaskHandler, register_task_handler
 from signatory_bridge.status_sync import ERP_CANCELLED, register_status_sync
 
+from .utils_notifications import notify_hr_of_request
 from .utils_schedule import apply_on, cancel, increment_task_name
 
 logger = logging.getLogger(__name__)
 
 TASK_TYPE = 'salary_increment_request'
 
-MANAGEMENT_LINK = 'salary-appraisal/employee-salary-increment-management/{pk}'
-EMPLOYEE_LINK = 'salary-appraisal/employee-salary-increment-request/{pk}'
+MANAGEMENT_LINK = 'salary-appraisal/employee-salary-increment-management/{pk}?company={company_id}'
+EMPLOYEE_LINK = 'salary-appraisal/employee-salary-increment-request/{pk}?company={company_id}'
 
 
 def schedule_increment(salary_increment_request):
@@ -56,6 +57,12 @@ class SalaryIncrementRequestSignatoryHandler(SignatoryTaskHandler):
             )
             notification_service.send_to_user(notification, salary_increment_request.employee.employee_id)
         self.notify_safely(f'{TASK_TYPE}:{salary_increment_request.pk} {label}', send)
+
+    def rejection_refusal(self, hrm_object_id):
+        record = self._get_request(hrm_object_id)
+        if record and record.is_applied:
+            return "This salary increment has already been applied to the employee. Cannot reject now."
+        return None
 
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
         salary_increment_request = self._get_request(hrm_object_id)
@@ -106,6 +113,7 @@ class SalaryIncrementRequestSignatoryHandler(SignatoryTaskHandler):
             f"Your salary increment of {salary_increment_request.increment_percentage}% has been approved and {when}.",
             'approved',
         )
+        notify_hr_of_request(salary_increment_request, 'approved', actor=(payload or {}).get('actor'))
 
     def on_rejected(self, hrm_object_id, payload):
         with transaction.atomic():
@@ -132,6 +140,7 @@ class SalaryIncrementRequestSignatoryHandler(SignatoryTaskHandler):
             "Your salary increment request has been rejected.",
             'rejected',
         )
+        notify_hr_of_request(salary_increment_request, 'rejected', actor=(payload or {}).get('actor'))
 
 
 def register():

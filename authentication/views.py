@@ -35,9 +35,14 @@ from employee.models import EmployeeBasicInformation
 from .employee_access import has_access_q
 from employee.serializers import EmployeeDetailSerializer
 from notification.utils.service import notification_service
+from notification.utils.devices import (
+    deactivate_for_sessions, device_payload, has_push_target, move_session, register_device,
+    touch_session,
+)
 import logging
 from django.conf import settings
 from sync_provider.session_events import notify_erp_session_revoked
+from utils.storage_helpers import delete_field_file, field_file_exists
 
 logger = logging.getLogger(__name__)
 
@@ -112,12 +117,25 @@ def send_verification_code(user, subject="Email Verification for new Signup"):
     return email_status, email_message
 
 
-def _login_response(user, status_code=status.HTTP_200_OK, extra=None):
-    """Tokens for a new login: access in the body, refresh in the HttpOnly cookie."""
+def _login_response(user, status_code=status.HTTP_200_OK, extra=None, request=None, old_sid=None):
+    """
+    Tokens for a new login: access in the body, refresh in the HttpOnly cookie.
+
+    A client may send its Firebase Installation ID with the request (`fid`,
+    `device_type`, `device_id`, `device_name`, `app_version`); it is recorded
+    under the new login's session. `old_sid` is the session this login
+    replaces for the same client (password change): its device carries over.
+    """
     # A new login starts from the current grants, not whatever was cached for
     # the user's previous session.
     invalidate_user_caches(user)
     refresh = issue_tokens(user)
+    sid = refresh.get(SID_CLAIM)
+    device = device_payload(request.data) if request is not None else {}
+    if has_push_target(device):
+        register_device(user, sid, **device)
+    elif old_sid:
+        move_session(old_sid, sid)
     body = {'user': UserSerializer(user).data, 'super_user': user.is_superuser}
     body.update(extra or {})
     response = Response(token_payload(refresh, body), status=status_code)
@@ -347,7 +365,7 @@ class VerifyEmailView(views.APIView):
             except Exception as e:
                 logger.warning("Error logging user update CRUD operation: %s", e)
 
-            return _login_response(user, extra={'message': 'Email verified successfully.'})
+            return _login_response(user, extra={'message': 'Email verified successfully.'}, request=request)
 
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -563,9 +581,14 @@ class LoginView(views.APIView):
             # Still on the default password. The token this returns works only
             # on change-password, and there is no refresh token.
             self._log_authentication(user, 'LOGIN', {'password_change_required': True})
+            change_token = issue_password_change_token(user)
+            # Held, switched off, until the password is changed; change-password
+            # then carries it over to the real session.
+            register_device(user, change_token.get(SID_CLAIM), active=False,
+                            **device_payload(request.data))
             return Response({
                 'password_change_required': True,
-                'access': str(issue_password_change_token(user)),
+                'access': str(change_token),
                 'user': UserSerializer(user).data,
                 'super_user': user.is_superuser,
                 'message': 'Please set a new password to continue.',
@@ -573,7 +596,7 @@ class LoginView(views.APIView):
 
         # Log successful login
         self._log_authentication(user, 'LOGIN')
-        return _login_response(user)
+        return _login_response(user, request=request)
 
     def _send_verification_code(self, user):
         """Generate and email a verification code; returns (email_status, message)."""
@@ -952,6 +975,8 @@ class LogoutView(views.APIView):
         for sid in sids:
             revoke_session(sid)
             notify_erp_session_revoked(sid)
+        # This device stops receiving the account's push notifications.
+        deactivate_for_sessions(sids)
         # The next login rebuilds the user's permissions from scratch.
         invalidate_user_caches(user)
 
@@ -1125,7 +1150,8 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             logger.warning("Error logging password change CRUD operation: %s", e)
 
-        return _login_response(user, extra={'message': 'Password changed successfully'})
+        return _login_response(user, extra={'message': 'Password changed successfully'},
+                               request=request, old_sid=old_sid)
 
     @action(detail=False,methods=['POST'])
     def update_profile(self,request):
@@ -1159,8 +1185,8 @@ class AuthenticatedUser(AuditLogMixin, viewsets.ViewSet):
             employee.employee_last_name  =employee_last_name
         if employee_profile_picture:
             if employee.employee_photo:
-                if os.path.isfile(employee.employee_photo.path):
-                    os.remove(employee.employee_photo.path)
+                if field_file_exists(employee.employee_photo):
+                    delete_field_file(employee.employee_photo)
             employee.employee_photo = employee_profile_picture
 
         employee.save()
@@ -1258,6 +1284,13 @@ class CookieTokenRefreshView(views.APIView):
             new_refresh = serializer.validated_data.get('refresh', raw_refresh)
             if new_refresh != raw_refresh:
                 remember_rotation(refresh, new_refresh)
+        device = device_payload(request.data)
+        if has_push_target(device):
+            # The app's FCM token changed while it stayed logged in.
+            register_device(user, refresh.get(SID_CLAIM), **device)
+        else:
+            # The session is alive, so its device keeps getting pushes.
+            touch_session(refresh.get(SID_CLAIM))
         body = {'access': new_access}
         if getattr(settings, 'AUTH_RETURN_REFRESH_IN_BODY', True):
             body['refresh'] = new_refresh

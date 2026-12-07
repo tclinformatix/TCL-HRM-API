@@ -458,9 +458,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             removed_docs = self.request.data.getlist('removed_docs', []) if hasattr(self.request.data, 'getlist') else self.request.data.get('removed_docs', [])
             for doc in removed_docs:
                 file = LeaveRequestDocuments.objects.get(pk=doc)
-                path = file.document.path
-                if os.path.isfile(path):
-                    os.remove(path)
+                # The model's delete() removes the stored file too.
                 file.delete()
             documents = self.request.FILES.getlist('documents')
             for doc in documents:

@@ -5,11 +5,13 @@ import traceback
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.mime.application import MIMEApplication
+from email.mime.image import MIMEImage
 from django.template import Template, Context
 from django.conf import settings
 from django.utils import timezone
 from utils.models import EmailAccounts, EmailTemplate,EmailLog
 from system_manager.exceptions.exception_manager import ExceptionManager
+from utils.services.email.inline_images import resolve_inline_images
 
 class AutomatedEmailService:
     """
@@ -56,6 +58,25 @@ class AutomatedEmailService:
             logger = logging.getLogger('email_service')
             logger.error(f"Error rendering template: {str(e)}")
             return template_content  # Return original content as fallback
+
+    @staticmethod
+    def _html_part(html_content, inline_images):
+        """The HTML body, wrapped with its inline images when there are any.
+
+        Without images this is the plain text/html part as before; with them it
+        is a multipart/related so ``cid:`` references resolve in mail clients.
+        """
+        html = MIMEText(html_content, 'html')
+        if not inline_images:
+            return html
+        related = MIMEMultipart('related')
+        related.attach(html)
+        for cid, content, subtype in inline_images:
+            image = MIMEImage(content, _subtype=subtype)
+            image.add_header('Content-ID', f'<{cid}>')
+            image.add_header('Content-Disposition', 'inline', filename=f'{cid}.{subtype}')
+            related.attach(image)
+        return related
     
     @classmethod
     def send_email(cls, to_emails, subject, text_content=None, html_content=None, purpose='default', 
@@ -115,7 +136,9 @@ class AutomatedEmailService:
             return False, error_msg, email_log.id if email_log else None
         
         # Use template if provided
+        inline_images = []
         try:
+            context_data, inline_images = resolve_inline_images(context_data)
             if template_name and context_data:
                 template = cls.get_email_template(template_name, purpose)
                 if template:
@@ -154,7 +177,7 @@ class AutomatedEmailService:
             # Attach text and HTML parts
             msg.attach(MIMEText(text_content, 'plain'))
             if html_content:
-                msg.attach(MIMEText(html_content, 'html'))
+                msg.attach(cls._html_part(html_content, inline_images))
             
             # Add file attachments if provided
             if attachments:
@@ -309,6 +332,8 @@ class AutomatedEmailService:
 
         results = []
         server = None
+        # Every payslip in a batch carries the same company logo; read it once.
+        inline_image_cache = {}
         try:
             server = _open_connection()
 
@@ -320,7 +345,9 @@ class AutomatedEmailService:
                         to_emails = [to_emails]
                     subject = email_data['subject']
                     template_name = email_data.get('template_name')
-                    context_data = email_data.get('context_data')
+                    context_data, inline_images = resolve_inline_images(
+                        email_data.get('context_data'), cache=inline_image_cache,
+                    )
                     from_email = email_data.get('from_email')
 
                     email_log = EmailLog.objects.create(
@@ -347,7 +374,7 @@ class AutomatedEmailService:
                     msg['To'] = ', '.join(to_emails)
                     msg.attach(MIMEText(text_content or '', 'plain'))
                     if html_content:
-                        msg.attach(MIMEText(html_content, 'html'))
+                        msg.attach(cls._html_part(html_content, inline_images))
 
                     server.sendmail(msg['From'], to_emails, msg.as_string())
 

@@ -3,6 +3,7 @@ import os
 from rest_framework import serializers
 
 from ..models import CompanyGroup
+from utils.storage_helpers import delete_field_file
 
 IMAGE_FIELDS = ['logo', 'big_logo', 'small_logo', 'favicon']
 
@@ -40,12 +41,7 @@ class OldImageCleanupMixin:
             old_file = getattr(instance, field_name)
             if not old_file:
                 continue
-            old_file_path = old_file.path
-            if os.path.isfile(old_file_path):
-                try:
-                    os.remove(old_file_path)
-                except OSError as e:
-                    print(f"Error deleting old {field_name}: {e}")
+            delete_field_file(old_file)
 
 
 class CompanyGroupListSerializer(CompanyGroupImageURLMixin, serializers.ModelSerializer):

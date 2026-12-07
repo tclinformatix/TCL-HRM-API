@@ -41,7 +41,13 @@ WORKFLOWS = {
     'attendance_regularization_request': (
         'attendance', 'AttendanceRegularizationRequest', ('pending',), ('approved',),
     ),
+    'salary_appraisal': (
+        'salary_appraisal', 'SalaryAppraisal', ('pending',), ('approved',),
+    ),
 }
+
+#: Workflows whose status is not held in a field called ``status``.
+STATUS_FIELDS = {'salary_appraisal': 'approval_status'}
 
 _EVENTS = {'Approved': 'approved', 'Rejected': 'rejected'}
 
@@ -69,21 +75,23 @@ class Command(BaseCommand):
                 continue
             model = apps.get_model(app_label, model_name)
             handler = get_task_handler(task_type)
+            status_field = STATUS_FIELDS.get(task_type, 'status')
             statuses = awaiting + (closed if options['report_closed'] else ())
-            records = model.objects.filter(status__in=statuses).order_by('pk')
+            records = model.objects.filter(**{f'{status_field}__in': statuses}).order_by('pk')
             if options.get('object_id'):
                 records = records.filter(pk=options['object_id'])
 
             for record in records:
+                record_status = getattr(record, status_field)
                 overall, actor = self._erp_outcome(client, task_type, record, counts)
                 if overall is None:
                     continue
 
-                if record.status in closed:
+                if record_status in closed:
                     if overall != 'Approved':
                         counts['mismatched_closed'] += 1
                         self.stdout.write(self.style.WARNING(
-                            f"{task_type}:{record.pk} HRM={record.status} but ERP chain is "
+                            f"{task_type}:{record.pk} HRM={record_status} but ERP chain is "
                             f"{overall} — needs a person, not changed"
                         ))
                     else:
@@ -95,7 +103,7 @@ class Command(BaseCommand):
                     counts['in_sync'] += 1
                     continue
 
-                line = f"{task_type}:{record.pk} HRM={record.status} ERP={overall} -> {event}"
+                line = f"{task_type}:{record.pk} HRM={record_status} ERP={overall} -> {event}"
                 if not options['apply']:
                     counts['planned'] += 1
                     self.stdout.write(f"[dry-run] {line}")

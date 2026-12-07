@@ -1,8 +1,9 @@
 """
 Salary appraisals: HR's direct ones, and the ones the yearly policy creates.
 
-Neither goes through a signatory chain. An HR appraisal is applied on its effective date
-as soon as it is saved; an auto-created one waits for HR to approve or reject it.
+HR saves an appraisal as a draft and submits it to the ERP signatory engine; the signatory
+handler applies it on its effective date once the chain approves. An auto-created one has
+no chain: it waits for HR to approve or reject it.
 """
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -13,6 +14,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from business_company.serializers import CompanyListSerializer
+from signatory_bridge.client import ERPSignatoryClient
 from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.metadata_builder import MetadataBuilder
 from system_manager.utils.name_search import NameSearch
@@ -23,13 +25,17 @@ from ..serializers.common import (
     current_salary_assignment, designation_details, named_details, salary_structure_details,
 )
 from ..serializers.salary_appraisal_serializer import (
+    SIGNATORY_TASK_TYPE,
     AutoSalaryAppraisalApproveSerializer,
+    HRSalaryAppraisalDetailSerializer,
+    HRSalaryAppraisalListSerializer,
     SalaryAppraisalCreateSerializer,
     SalaryAppraisalDetailSerializer,
     SalaryAppraisalListSerializer,
     SalaryAppraisalUpdateSerializer,
 )
-from .utils_schedule import appraisal_task_name, apply_on, cancel
+from .utils_approvers import approver_ids, requesting_employee_id
+from .utils_schedule import appraisal_task_name, cancel
 
 MODEL_NAME = 'SalaryAppraisal'
 
@@ -37,6 +43,7 @@ MODEL_NAME = 'SalaryAppraisal'
 class _SalaryAppraisalUtils(AuditLogMixin):
 
     AUTO_CREATED = False
+    LIST_SERIALIZER = SalaryAppraisalListSerializer
 
     def __init__(self, request):
         self.request = request
@@ -69,6 +76,7 @@ class _SalaryAppraisalUtils(AuditLogMixin):
         if self.request.query_params.get("static", "false") == "true":
             builder.add_serializer("companies", self.companies, CompanyListSerializer)
             builder.add_choices("appraisal_types", SalaryAppraisal.CATEGORY)
+            builder.add_choices("action_types", SalaryAppraisal.ACTION_TYPES)
             builder.add_choices("approval_status", SalaryAppraisal.STATUS_CHOICES)
         if self.request.query_params.get("employee", "false") == "true":
             builder.add_employee(status=['Active'])
@@ -82,7 +90,8 @@ class _SalaryAppraisalUtils(AuditLogMixin):
             builder.add_department()
         return builder.build()
 
-    def fetch_all(self):
+    def _filtered(self):
+        """The appraisals in scope, narrowed by the query parameters."""
         try:
             company_id = self.request.query_params.get("company_id")
             if not company_id:
@@ -96,31 +105,45 @@ class _SalaryAppraisalUtils(AuditLogMixin):
 
             employee_id = self.request.query_params.get("employee_id")
             appraisal_type = self.request.query_params.get("appraisal_type")
+            action_type = self.request.query_params.get("action_type")
             is_applied = self.request.query_params.get("is_applied")
             approval_status = self.request.query_params.get("approval_status")
-            search = self.request.query_params.get("search")
             if employee_id:
                 queryset = queryset.filter(employee__employee_id=employee_id)
             if appraisal_type:
                 queryset = queryset.filter(appraisal_type=appraisal_type)
+            if action_type:
+                queryset = queryset.filter(action_type=action_type)
             if is_applied in ('true', 'false'):
                 queryset = queryset.filter(is_applied=is_applied == 'true')
             if approval_status:
                 queryset = queryset.filter(auto_created_approval_status=approval_status)
-            if search:
-                queryset = NameSearch.annotate(
-                    queryset,
-                    name_fields=(
-                        'employee__employee_first_name',
-                        'employee__employee_middle_name',
-                        'employee__employee_last_name',
-                    ),
-                )
-                queryset = queryset.filter(NameSearch.build_q(search) | Q(employee__employee_id__icontains=search))
+            queryset = self._search(queryset)
 
+            return queryset
+        except Exception:
+            raise
+
+    def _search(self, queryset):
+        search = self.request.query_params.get("search")
+        if not search:
+            return queryset
+        queryset = NameSearch.annotate(
+            queryset,
+            name_fields=(
+                'employee__employee_first_name',
+                'employee__employee_middle_name',
+                'employee__employee_last_name',
+            ),
+        )
+        return queryset.filter(NameSearch.build_q(search) | Q(employee__employee_id__icontains=search))
+
+    def fetch_all(self):
+        try:
+            queryset = self._filtered()
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
-            data = paginator.get_paginated_response(SalaryAppraisalListSerializer(page, many=True).data)
+            data = paginator.get_paginated_response(self.LIST_SERIALIZER(page, many=True).data)
             self.log_action(request=self.request, action='READ', model_name=MODEL_NAME, record_id='all')
             return data
         except Exception:
@@ -132,12 +155,16 @@ class _SalaryAppraisalUtils(AuditLogMixin):
         except Exception:
             raise
 
+    def _check_deletable(self, salary_appraisal):
+        pass
+
     @transaction.atomic
     def delete(self, pk):
         try:
             salary_appraisal = self._get_appraisal(pk, lock=True)
             if salary_appraisal.is_applied:
                 raise ValidationError("Cannot delete an appraisal that has already been applied.")
+            self._check_deletable(salary_appraisal)
             data = self._detail(salary_appraisal)
             cancel(appraisal_task_name(salary_appraisal))
             salary_appraisal.delete()
@@ -148,7 +175,33 @@ class _SalaryAppraisalUtils(AuditLogMixin):
 
 
 class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
-    """Appraisals HR raises directly, applied on their effective date."""
+    """Appraisals HR raises, applied on their effective date once the signatories approve."""
+
+    LIST_SERIALIZER = HRSalaryAppraisalListSerializer
+
+    def _detail(self, salary_appraisal):
+        return HRSalaryAppraisalDetailSerializer(salary_appraisal, context={'request': self.request}).data
+
+    def _check_deletable(self, salary_appraisal):
+        # One scheduled before approval existed (no approval status) can still be withdrawn.
+        if salary_appraisal.approval_status not in (None, 'draft'):
+            raise ValidationError("Only a draft appraisal can be deleted.")
+
+    @staticmethod
+    def _by_status(queryset, status_):
+        """One filter over both the approval status and the workflow status."""
+        if not status_:
+            return queryset
+        if status_ == 'applied':
+            return queryset.filter(is_applied=True)
+        if status_ == 'scheduled':
+            return queryset.filter(Q(approval_status__isnull=True) | Q(approval_status='approved'), is_applied=False)
+        if status_ in dict(SalaryAppraisal.APPROVAL_STATUS_CHOICES):
+            return queryset.filter(approval_status=status_)
+        raise ValidationError({'status': f"Unknown status '{status_}'."})
+
+    def _filtered(self):
+        return self._by_status(super()._filtered(), self.request.query_params.get("status"))
 
     def current_salary(self):
         """An employee's salary structure today, for the appraisal form."""
@@ -186,7 +239,8 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
         """
         Copy the employee's present state into the ``current_*`` columns and default the finals to it.
         With ``target_final_salary`` the final salary is kept exactly and ``change_by`` /
-        ``appraisal_type`` are derived from it; otherwise the final salary is computed from ``change_by``.
+        ``appraisal_type`` are derived from it (``no_change`` when it equals the current salary);
+        otherwise the final salary is computed from ``change_by``.
         """
         employee = salary_appraisal.employee
         assignment = current_salary_assignment(employee)
@@ -206,10 +260,14 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             return
 
         current_salary = salary_appraisal.current_salary or Decimal('0')
+        if target_final_salary == current_salary:
+            # Promotion or demotion that keeps the salary as it is
+            salary_appraisal.appraisal_type = 'no_change'
+            salary_appraisal.change_by = Decimal('0')
+            salary_appraisal.final_salary = current_salary
+            return
         if current_salary <= 0:
             raise ValidationError({'final_salary': "Employee's current salary is zero; set the change by percentage instead."})
-        if target_final_salary == current_salary:
-            raise ValidationError({'final_salary': 'Final salary must differ from the current salary.'})
         change_by = (abs(target_final_salary - current_salary) / current_salary * 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         if change_by <= 0:
             raise ValidationError({'final_salary': 'Change from the current salary is too small (under 0.01%).'})
@@ -218,31 +276,26 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
         salary_appraisal.final_salary = target_final_salary
 
     @staticmethod
-    def _apply_exclusion(salary_appraisal, exclude):
-        """``exclude`` keeps the employee out of the next yearly auto-increment."""
-        if exclude is None:
-            return
-        settings = CompanySalaryAppraisalSettings.objects.filter(company_id=salary_appraisal.company_id).first()
-        if settings is None:
-            if exclude:
-                raise ValidationError({'exclude': "No salary appraisal settings found for this company."})
-            return
-        if exclude:
-            settings.skip_employees.add(salary_appraisal.employee)
-        else:
-            settings.skip_employees.remove(salary_appraisal.employee)
+    def _validate_action(salary_appraisal):
+        """
+        A promotion or demotion must move the employee to another designation; the salary may
+        stay. A salary change must change the salary. Either way something must change.
+        """
+        if salary_appraisal.action_type in ('promotion', 'demotion'):
+            if salary_appraisal.final_designation_id == salary_appraisal.current_designation_id:
+                label = salary_appraisal.get_action_type_display().lower()
+                raise ValidationError({'final_designation': f'A {label} must change the designation.'})
+        elif salary_appraisal.appraisal_type == 'no_change':
+            raise ValidationError({'final_salary': 'Final salary must differ from the current salary for a salary change.'})
 
     @staticmethod
-    def _schedule(salary_appraisal):
-        from ..tasks import apply_salary_appraisal
-        return apply_on(
-            apply_salary_appraisal,
-            appraisal_task_name(salary_appraisal),
-            salary_appraisal.pk,
-            salary_appraisal.effective_from,
-            f'Apply salary appraisal for employee {salary_appraisal.employee.employee_id} '
-            f'on {salary_appraisal.effective_from}',
-        )
+    def _set_exclusion(salary_appraisal, exclude):
+        """``exclude`` keeps the employee out of the next yearly auto-increment, from approval on."""
+        if exclude is None:
+            return
+        if exclude and not CompanySalaryAppraisalSettings.objects.filter(company_id=salary_appraisal.company_id).exists():
+            raise ValidationError({'exclude': "No salary appraisal settings found for this company."})
+        salary_appraisal.exclude_from_policy = exclude
 
     @transaction.atomic
     def create(self):
@@ -255,15 +308,17 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             employee = validated_data['employee']
             self._check_employee_access(employee)
 
-            salary_appraisal = SalaryAppraisal(company_id=employee.employee_company_id, **validated_data)
+            salary_appraisal = SalaryAppraisal(
+                company_id=employee.employee_company_id, approval_status='draft', **validated_data
+            )
             self._snapshot_current(salary_appraisal, target_final_salary)
+            self._validate_action(salary_appraisal)
+            self._set_exclusion(salary_appraisal, exclude)
             salary_appraisal.save()
-            self._apply_exclusion(salary_appraisal, exclude)
-            outcome = self._schedule(salary_appraisal)
 
             data = self._detail(salary_appraisal)
             self.log_action(request=self.request, action='CREATE', model_name=MODEL_NAME, record_id=salary_appraisal.pk, changes=data)
-            return {**data, 'schedule': outcome}
+            return data
         except Exception:
             raise
 
@@ -286,18 +341,64 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             for field, value in validated_data.items():
                 setattr(salary_appraisal, field, value)
             self._snapshot_current(salary_appraisal, target_final_salary)
+            self._validate_action(salary_appraisal)
+            self._set_exclusion(salary_appraisal, exclude)
             salary_appraisal.save()
-            self._apply_exclusion(salary_appraisal, exclude)
-            outcome = self._schedule(salary_appraisal)
 
             new_data = self._detail(salary_appraisal)
             self.log_action(
                 request=self.request, action='UPDATE', model_name=MODEL_NAME, record_id=pk,
                 changes=self._get_changes(old_data, new_data),
             )
-            return {**new_data, 'schedule': outcome}
+            return new_data
         except Exception:
             raise
+
+    @transaction.atomic
+    def submit(self, pk):
+        try:
+            salary_appraisal = self._get_appraisal(pk, lock=True)
+            if salary_appraisal.approval_status != 'draft':
+                raise ValidationError("Only a draft appraisal can be submitted.")
+            # The draft may have sat for a while; compare it with the employee as they are today.
+            self._snapshot_current(salary_appraisal, salary_appraisal.final_salary)
+            self._validate_action(salary_appraisal)
+            salary_appraisal.approval_status = 'pending'
+            salary_appraisal.save()
+            self._push_erp_signatory(salary_appraisal)
+
+            data = self._detail(salary_appraisal)
+            self.log_action(
+                request=self.request, action='UPDATE', model_name=MODEL_NAME, record_id=pk,
+                changes={'action': 'submit', 'final_salary': str(salary_appraisal.final_salary)},
+            )
+            return data
+        except Exception:
+            raise
+
+    def _push_erp_signatory(self, salary_appraisal):
+        employee = salary_appraisal.employee
+        ERPSignatoryClient().create_approvals(
+            task_type=SIGNATORY_TASK_TYPE,
+            hrm_object_id=salary_appraisal.pk,
+            company_id=salary_appraisal.company_id,
+            submitter_employee_id=requesting_employee_id(self.request),
+            **approver_ids(employee),
+            status='pending',
+            # Display-only in ERP's Approval Center. HR is the submitter, so the employee
+            # being appraised is named in the payload.
+            payload={
+                'employee_id': employee.employee_id,
+                'employee_name': employee.employee_full_name(),
+                'action_type': salary_appraisal.get_action_type_display(),
+                'current_salary': str(salary_appraisal.current_salary),
+                'final_salary': str(salary_appraisal.final_salary),
+                'final_designation': (
+                    salary_appraisal.final_designation.title if salary_appraisal.final_designation else None
+                ),
+                'effective_from': str(salary_appraisal.effective_from),
+            },
+        )
 
 
 class AutoSalaryAppraisalUtils(_SalaryAppraisalUtils):
