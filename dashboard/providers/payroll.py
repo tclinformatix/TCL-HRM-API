@@ -1117,7 +1117,7 @@ class PayrollForecastProvider(PayrollProvider):
         horizon = next_period.end_date if next_period else self.context.as_of
         approved = self.scope.by_employee(
             SalaryIncrementRequest.objects.filter(
-                company=company, status='Approved', is_applied=False,
+                company=company, status='approved', is_applied=False,
                 effective_from__isnull=False, effective_from__lte=horizon,
             )
         )

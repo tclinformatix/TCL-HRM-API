@@ -5,7 +5,6 @@ from employee.models import EmployeeBasicInformation
 from service_payroll.models import SalaryStructure
 from service_payroll.models import PayrollSettings
 from django.core.validators import MinValueValidator
-from django.db.models import Max
 from decimal import Decimal
 
 
@@ -50,6 +49,13 @@ class SalaryAppraisal(models.Model):
         ('Rejected', 'Rejected'),
     ]
 
+    APPROVAL_STATUS_CHOICES = [
+        ('draft', 'Draft'),
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+    ]
+
     company = models.ForeignKey(Company, on_delete=models.CASCADE,null=True,blank=True)
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='employee_salary_appraisal',null=True,blank=True)
     action_type = models.CharField(max_length=30,default='salary_change',choices=APPRAISAL_ACTION_TYPES,
@@ -77,6 +83,11 @@ class SalaryAppraisal(models.Model):
     is_applied = models.BooleanField(default=False, help_text="Whether the appraisal has been applied when hr approved it")
     applied_at = models.DateTimeField(null=True, blank=True, help_text="When the appraisal was applied, when hr approved it")
 
+    approval_status = models.CharField(max_length=20,null=True,blank=True,choices=APPROVAL_STATUS_CHOICES,
+                                       help_text="Where the ERP signatory chain stands. Empty for automated appraisals and those made before approval existed")
+    exclude_from_policy = models.BooleanField(null=True,blank=True,
+                                              help_text="Whether approval adds the employee to (or removes them from) the yearly policy's skip list")
+
     auto_created = models.BooleanField(default=False,help_text="For system generated appraisal, which is auto")
     auto_created_approval_status = models.CharField(max_length=100,default='Pending',choices=STATUS_CHOICES)
 
@@ -85,6 +96,17 @@ class SalaryAppraisal(models.Model):
 
     class Meta:
         verbose_name = 'Salary Appraisal'
+
+    @property
+    def may_be_applied(self):
+        """False while a signatory chain has yet to approve it, or has rejected it."""
+        return self.approval_status in (None, 'approved')
+
+    @property
+    def workflow_status(self):
+        if self.is_applied:
+            return 'applied'
+        return 'scheduled' if self.may_be_applied else None
 
     def get_final_salary(self):
         change_by = self.change_by
@@ -122,7 +144,8 @@ class SalaryIncrementRequest(models.Model):
 
     STATUS_CHOICES = SALARY_INCREMENT_STATUS_CHOICES
 
-    salary_increment_settings = models.ForeignKey(CompanySalaryAppraisalSettings,on_delete=models.CASCADE,null=False,blank=False)
+    # Set only on older requests; a request no longer depends on the company's settings.
+    salary_increment_settings = models.ForeignKey(CompanySalaryAppraisalSettings,on_delete=models.SET_NULL,null=True,blank=True)
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='salary_increment_request')
     employee = models.ForeignKey(EmployeeBasicInformation,on_delete=models.CASCADE,related_name='salary_increment_request')
@@ -180,49 +203,6 @@ class SalaryIncrementRequest(models.Model):
         final_salary =  self.current_salary + (self.current_salary * Decimal((increment_percentage/100)))
         return final_salary
 
-    def _get_line_managers(self, employee):
-        from employee.models import EmployeeReportingHierarchy
-        line_manager_relations = EmployeeReportingHierarchy.objects.filter(
-            employee=employee,
-            is_active=True,
-            manager__isnull=False
-        ).select_related('manager').order_by('hierarchy_level')
-
-        if not line_manager_relations.exists():
-            return None
-
-        line_managers = [relation.manager for relation in line_manager_relations]
-        line_managers = [manager for manager in line_managers if (manager != employee and manager.employee_status == 'Active')]
-
-        return line_managers if line_managers else None
-
-    def _get_department_heads(self, employee):
-        if not employee.employee_department:
-            return None
-
-        department_employees = EmployeeBasicInformation.objects.filter(
-            employee_status = 'Active',
-            employee_department=employee.employee_department,
-            employee_designation__isnull=False
-        ).select_related('employee_designation')
-
-        if not department_employees.exists():
-            return None
-
-        highest_weight = department_employees.filter(
-            employee_designation__is_management=True
-        ).aggregate(Max('employee_designation__designation_weight'))['employee_designation__designation_weight__max']
-
-        if highest_weight is None:
-            return None
-
-        department_heads = list(department_employees.filter(
-            employee_designation__is_management=True,
-            employee_designation__designation_weight=highest_weight
-        ).exclude(pk=employee.pk))
-
-        return department_heads if department_heads else None
-    
     def __str__(self):
         return f"Employee: {self.employee.employee_full_name()} requested for a salary increment of {self.increment_percentage}%. Current Salary: {self.current_salary}. Salary After Increment: {self.employee_requested_final_salary}. Status: {self.status}"
 
