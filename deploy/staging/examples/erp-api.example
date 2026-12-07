@@ -1,0 +1,28 @@
+PROJECT_ENVIRONMENT='staging'
+# python3 -c "import secrets; print(secrets.token_urlsafe(64))"
+SECRET_KEY='CHANGE_ME'
+
+# Staging's own, never production's. The settings refuse any other name.
+PROD_DATABASE_ENGINE='django.db.backends.postgresql'
+PROD_DATABASE_NAME='TCL-ERP-STAGING'
+PROD_DATABASE_USER='nexora_staging'
+PROD_DATABASE_PASSWORD='CHANGE_ME'
+PROD_DATABASE_HOST='127.0.0.1'
+PROD_DATABASE_PORT='5432'
+
+# The shared Redis; the index is fixed in settings/staging.py.
+VPS_SERVER_IP='127.0.0.1'
+REDIS_SERVER_PORT='6379'
+REDIS_SERVER_PASSWORD='CHANGE_ME'
+
+# The same random value in hrm-api, erp-api and ai; not production's.
+SERVICE_AUTH_SECRET='CHANGE_ME'
+SERVICE_NAME='erp_service'
+ALLOWED_SERVICES='["hrm","nexora_ai"]'
+
+PROD_ALLOWED_HOSTS='["staging-erp-api.tclinformatix.com"]'
+PROD_CORS_ALLOWED_ORIGINS='["https://staging-hrm.tclinformatix.com"]'
+PROD_CSRF_TRUSTED_ORIGINS='["https://staging-hrm.tclinformatix.com"]'
+
+HRM_PROD_API_BASE_URL='https://staging-hrm-api.tclinformatix.com/api/'
+HRM_PROD_AUTH_URL='https://staging-hrm-api.tclinformatix.com/api/auth/service/validate-token/'

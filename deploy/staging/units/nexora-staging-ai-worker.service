@@ -1,0 +1,18 @@
+[Unit]
+Description=Nexora staging: AI Celery worker
+After=network.target postgresql.service redis-server.service
+
+[Service]
+WorkingDirectory=/root/app/nexora/staging/ai
+Environment=DJANGO_SETTINGS_MODULE=nexora_ai.settings.staging PROJECT_ENVIRONMENT=staging
+ExecStart=/root/app/nexora/staging/ai/venv/bin/celery -A nexora_ai worker -Q staging_nexora_ai_queue -c 1 -n staging-ai@%%h -l info
+Restart=always
+RestartSec=5
+# The host also runs production and has run out of memory before: staging is
+# killed first, and production is scheduled first.
+Slice=nexora-staging.slice
+MemoryMax=400M
+OOMScoreAdjust=800
+
+[Install]
+WantedBy=multi-user.target

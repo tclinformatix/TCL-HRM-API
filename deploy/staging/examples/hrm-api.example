@@ -1,0 +1,47 @@
+PROJECT_ENVIRONMENT='staging'
+# python3 -c "import secrets; print(secrets.token_urlsafe(64))"
+SECRET_KEY='CHANGE_ME'
+
+# Staging's own, never production's. The settings refuse any other name.
+PROD_DATABASE_ENGINE='django.db.backends.postgresql'
+PROD_DATABASE_NAME='TCL-HRM-STAGING'
+PROD_DATABASE_USER='nexora_staging'
+PROD_DATABASE_PASSWORD='CHANGE_ME'
+PROD_DATABASE_HOST='127.0.0.1'
+PROD_DATABASE_PORT='5432'
+
+# The shared Redis; the index is fixed in settings/staging.py.
+VPS_SERVER_IP='127.0.0.1'
+REDIS_SERVER_PORT='6379'
+REDIS_SERVER_PASSWORD='CHANGE_ME'
+
+# The same random value in hrm-api, erp-api and ai; not production's.
+SERVICE_AUTH_SECRET='CHANGE_ME'
+SERVICE_NAME='hrm'
+ALLOWED_SERVICES='["erp_service","nexora_ai"]'
+
+PROD_ALLOWED_HOSTS='["staging-hrm-api.tclinformatix.com"]'
+PROD_CORS_ALLOWED_ORIGINS='["https://staging-hrm.tclinformatix.com"]'
+PROD_CSRF_TRUSTED_ORIGINS='["https://staging-hrm.tclinformatix.com"]'
+
+# Signs logins: another random value, not production's.
+JWT_SIGNING_KEY='CHANGE_ME'
+
+PROD_ERP_WEBHOOK_URL='https://staging-erp-api.tclinformatix.com/api/sync_consumer/webhook/'
+PROD_NEXORA_AI_BASE_URL='https://staging-ai.tclinformatix.com'
+HRM_SITE_URL_PROD='https://staging-hrm.tclinformatix.com'
+PRODUCTION_BASE_LINK='https://staging-hrm.tclinformatix.com/'
+API_PRODUCTION_BASE_LINK='https://staging-hrm-api.tclinformatix.com/'
+
+# Push, from the nexora-staging Firebase project's service account. Without it
+# HRM runs and sends no push.
+#TYPE='service_account'
+#PROJECT_ID=
+#PRIVATE_KEY_ID=
+#PRIVATE_KEY=
+#CLIENT_EMAIL=
+#CLIENT_ID=
+#AUTH_URI=
+#TOKEN_URI=
+#AUTH_PROVIDER_X509_CERT_URL=
+#CLIENT_X509_CERT_URL=
