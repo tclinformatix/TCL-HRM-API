@@ -8,6 +8,7 @@ from django.test import TestCase
 
 from authentication.models import HRMUser
 from employee.models import EmployeeBasicInformation
+from service_leave_management.models import LeaveRequest
 from service_payroll.models import PayrollRun
 from system_manager.management import demo_company
 
@@ -37,14 +38,19 @@ class SeedDemoCompanyTest(TestCase):
 
     def test_seeds_twice_without_duplicates(self):
         self.seed()
-        counts = [m.objects.count() for m in (EmployeeBasicInformation, HRMUser, PayrollRun)]
+        counts = [m.objects.count() for m in (EmployeeBasicInformation, HRMUser, PayrollRun, LeaveRequest)]
         admin = HRMUser.objects.get(username='TCL10001')
         self.assertTrue(admin.is_superuser and admin.is_staff and admin.is_verified and not admin.must_change_password)
         self.assertEqual(admin.employee_profile.employee_id, 'TCL10001')
         self.assertTrue(admin.check_password('Admin-Password-1'))
 
+        self.assertEqual(list(PayrollRun.objects.order_by('pay_period__start_date').values_list('status', flat=True)),
+                         ['PAID', 'APPROVED', 'CALCULATED', 'DRAFT'])
+        self.assertEqual(set(LeaveRequest.objects.values_list('status', flat=True)),
+                         {'Pending', 'Approved', 'Rejected', 'Cancelled'})
+
         self.seed(ADMIN_PASSWORD='Another-Password-2')
 
-        self.assertEqual([m.objects.count() for m in (EmployeeBasicInformation, HRMUser, PayrollRun)], counts)
+        self.assertEqual([m.objects.count() for m in (EmployeeBasicInformation, HRMUser, PayrollRun, LeaveRequest)], counts)
         admin.refresh_from_db()
         self.assertTrue(admin.check_password('Admin-Password-1'), 'a re-run must keep the password')
