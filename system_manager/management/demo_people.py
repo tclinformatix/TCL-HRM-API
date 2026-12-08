@@ -19,7 +19,7 @@ from core_hr.models import (DocumentCategory, DocumentGeneration, DocumentReciev
                             DocumentType, EmployeeDocumentType, Notice, NoticeRecipient, NoticeTemplate)
 from employee.models import (CompanyResignationPolicySettings, CompanyTermination, CompanyTerminationPolicySettings,
                              EmployeeBankInformation, EmployeeEducationalInformation,
-                             EmployeeEmergencyContactInformation, EmployeeMedicalHistory,
+                             EmployeeEmergencyContactInformation, EmployeeInvestments, EmployeeMedicalHistory,
                              EmployeeNationalityInformation, EmployeeResignation, EmployeeSkill,
                              EmployeeSkillCatalogue, EmployeeWorkExperience)
 from salary_appraisal.models import CompanySalaryAppraisalSettings, SalaryAppraisal, SalaryIncrementRequest
@@ -91,8 +91,13 @@ class PeopleData:
                     'proficiency': {5: 'expert', 4: 'advanced', 3: 'intermediate'}[score], 'proficiency_score': score,
                     'certified': score == 5})
 
-        # No investment declarations: with one, payroll fails for that employee
-        # (utils_payroll.py compares its year with a date).
+        for eid, kind, amount, status in (('MTX1001', 'Fixed Deposit', 150000, 'Approved'),
+                                          ('MTX1003', 'Mutual Funds', 80000, 'Draft'),
+                                          ('MTX2001', 'Savings Account', 60000, 'Rejected')):
+            EmployeeInvestments.objects.get_or_create(
+                employee=self.employees[eid], fiscal_year=str(self.fiscal[0].year), investment_type=kind, defaults={
+                    'investment_amount': Decimal(amount), 'investment_date': self.fiscal[0],
+                    'declaration_status': status})
 
     # ------------------------------------------------------------------ leave
     def leave(self):
