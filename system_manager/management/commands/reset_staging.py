@@ -26,6 +26,10 @@ class Command(BaseCommand):
         if not yes:
             raise CommandError('This deletes everything in the staging database. Add --yes.')
         with connection.cursor() as cursor:
+            # One at a time: all at once needs thousands of locks, from a pool that
+            # every database on the server shares, production's included.
+            for table in connection.introspection.table_names(cursor):
+                cursor.execute(f'DROP TABLE IF EXISTS {connection.ops.quote_name(table)} CASCADE')
             cursor.execute('DROP SCHEMA public CASCADE')
             cursor.execute('CREATE SCHEMA public')
         connection.close()
