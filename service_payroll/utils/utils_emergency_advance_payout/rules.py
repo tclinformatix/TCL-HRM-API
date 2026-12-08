@@ -5,8 +5,8 @@ An emergency record is HR saying "this person needs money now". Three things fol
 ordinary advance application does not get:
 
 * **No approval workflow.** The advance a record raises (or an advance the record adopts) is
-  approved on the spot - the emergency *is* the decision. Nothing goes to the ERP signatory
-  chain; the approval is put in the name of the chain's final signatory (the managing
+  approved on the spot - the emergency *is* the decision. Nobody in the ERP signatory chain
+  is asked; the approval is put in the name of the chain's final signatory (the managing
   director), whose authority it stands on, and the trail says who actually raised it.
 * **The cap is advice, not a wall.** The system's predicted maximum (advance headroom, or the
   salary still owed) is shown, and going above it needs an explicit acknowledgement. Payroll
@@ -17,6 +17,7 @@ ordinary advance application does not get:
 """
 import logging
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -153,6 +154,96 @@ def approve_now(advance, actor, record):
                 f'against {_name(actor)}.')
     log_event(record, Event.APPROVAL_SKIPPED, text + note, approver,
               advance_id=advance.pk, raised_by=getattr(actor, 'employee_id', None))
+    schedule_emergency_chain(advance)
+
+
+def push_emergency_chain(advance):
+    """Record an emergency approval in ERP, so the final signatory can still reject it.
+
+    ERP gets one layer, already approved, holding the chain's final signatories. It is imported
+    rather than created: nobody is asked to approve anything. The layer names no actor or time,
+    because the signatory did not act personally - and with a time set, ERP's override window
+    would expire and take Override Reject with it.
+
+    Returns True when ERP holds a chain for the advance, False when no final signatory is
+    configured. Raises ``ERPSignatoryError`` when ERP cannot be asked.
+    """
+    from signatory_bridge.client import ERPSignatoryClient, ERPSignatoryError
+    from signatory_bridge.status_sync import erp_status_for
+
+    company_id = advance.employee.employee_company_id
+    client = ERPSignatoryClient()
+    signatories = client.get_final_signatories('salary_advance', company_id)
+    if not signatories:
+        return False
+    try:
+        client.import_approvals(
+            'salary_advance', advance.pk, company_id,
+            layers=[{
+                'sequence': 1,
+                'role_type': 'signatory',
+                'approver_employee_ids': list(signatories),
+                'status': 'Approved',
+                'comments': 'Approved for an emergency record, without the approval workflow.',
+            }],
+            submitter_employee_id=advance.employee.employee_id,
+            status=erp_status_for('salary_advance', advance.status) or 'approved',
+            payload={'advance_amount': str(advance.advance_amount), 'reason': advance.reason},
+        )
+    except ERPSignatoryError as exc:
+        # It went through its own chain (an adopted advance), or was imported before.
+        if 'already exist' not in str(exc):
+            raise
+    return True
+
+
+def schedule_emergency_chain(advance):
+    """Push the chain once the approval is committed. Never fatal: the advance stands without
+    it, and ``manage.py backfill_emergency_signatories`` adds it later."""
+    from service_payroll.models import SalaryAdvance
+
+    def push():
+        try:
+            fresh = SalaryAdvance.objects.select_related('employee').filter(pk=advance.pk).first()
+            if fresh is not None and not push_emergency_chain(fresh):
+                logger.warning('Advance %s has no final signatory to record its emergency approval '
+                               'against', advance.pk)
+        except Exception:
+            logger.exception('Could not record the emergency approval of advance %s in ERP',
+                             advance.pk)
+
+    transaction.on_commit(push)
+
+
+def reapproval_refusal(advance):
+    """Why a rejected ``advance`` may not be approved again, or ``None``.
+
+    Once an emergency advance is rejected its record can be edited and can raise another one;
+    approving the first again would leave two to pay out.
+    """
+    from service_payroll.models import EmergencyAdvancePayout as Record
+    from service_payroll.models import EmergencyAdvancePayoutEvent as Event
+    from service_payroll.utils.utils_salary_advance.utils_advance_same_period import (
+        same_period_conflict,
+    )
+
+    if advance.status != 'REJECTED':
+        return None
+    replaced = (Event.objects.filter(payload__advance_id=str(advance.pk))
+                .exclude(record__in=Record.objects.filter(
+                    Q(salary_advance=advance) | Q(excess_advance=advance)))
+                .first())
+    if replaced is not None:
+        return (f'Emergency record #{replaced.record_id} has since raised another advance in '
+                f'place of #{advance.pk}.')
+    record = Record.objects.filter(salary_advance=advance).first()
+    if record is not None and record.route_started_at and record.events.filter(
+            event=Event.EDITED, created_at__gt=record.route_started_at).exists():
+        return (f'Emergency record #{record.pk} was edited after advance #{advance.pk} was raised. '
+                'Raise a new advance from the record instead.')
+    return same_period_conflict(
+        advance.employee, advance.recovery_start_period, exclude_advance_pk=advance.pk,
+        exclude_record_pk=record.pk if record else None)
 
 
 def notify_disbursers(records, actor=None):
