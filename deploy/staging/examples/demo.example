@@ -1,0 +1,3 @@
+# What the demo users sign in with. 12 characters or more, letters and digits. Also the
+# app repository's secret NEXORA_CONTRACT_PASSWORD and the web's E2E_PASSWORD.
+DEMO_PASSWORD=CHANGE_ME
