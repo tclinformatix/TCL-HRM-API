@@ -407,6 +407,7 @@ salary_advance_routes = [
     # bank each need a different one — the method is a mechanism, not a label.
     path('erp-cash-accounts/', SalaryAdvanceViewSet.as_view({'get': 'erp_cash_accounts'}), name='salary-advance-erp-cash-accounts'),
     path('erp-cheque-books/', SalaryAdvanceViewSet.as_view({'get': 'erp_cheque_books'}), name='salary-advance-erp-cheque-books'),
+    path('erp-cheque-leaves/', SalaryAdvanceViewSet.as_view({'get': 'erp_cheque_leaves'}), name='salary-advance-erp-cheque-leaves'),
     path('erp-cost-centers/', SalaryAdvanceViewSet.as_view({'get': 'erp_cost_centers'}), name='salary-advance-erp-cost-centers'),
     path('erp-config-status/', SalaryAdvanceViewSet.as_view({'get': 'erp_config_status'}), name='salary-advance-erp-config-status'),
     path('<int:pk>/submit/', SalaryAdvanceViewSet.as_view({'post': 'submit_advance'}), name='submit-advance'),
@@ -603,6 +604,7 @@ loan = [
     path('erp-bank-accounts/',LoanViewSet.as_view({'get':'erp_bank_accounts'}),name='loan-erp-bank-accounts'),
     path('erp-cash-accounts/',LoanViewSet.as_view({'get':'erp_cash_accounts'}),name='loan-erp-cash-accounts'),
     path('erp-cheque-books/',LoanViewSet.as_view({'get':'erp_cheque_books'}),name='loan-erp-cheque-books'),
+    path('erp-cheque-leaves/',LoanViewSet.as_view({'get':'erp_cheque_leaves'}),name='loan-erp-cheque-leaves'),
     path('erp-cost-centers/',LoanViewSet.as_view({'get':'erp_cost_centers'}),name='loan-erp-cost-centers'),
     path('erp-config-status/',LoanViewSet.as_view({'get':'erp_config_status'}),name='loan-erp-config-status'),
 

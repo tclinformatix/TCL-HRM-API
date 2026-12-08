@@ -45,6 +45,11 @@ class BatchRoutesTests(BaseLoanAPITestCase):
         self.assertEqual(match.url_name, 'salary-advance-disburse-batch')
         self.assertEqual(match.func.actions['post'], 'disburse_batch')
 
+    def test_the_cheque_page_routes_resolve(self):
+        for module in ('loan', 'salary-advances'):
+            match = resolve(f'/api/service_payroll/{module}/erp-cheque-leaves/')
+            self.assertEqual(match.func.actions['get'], 'erp_cheque_leaves')
+
 
 class RecordPostedBatchTests(BaseLoanAPITestCase):
 
@@ -153,6 +158,23 @@ class DisburseBatchEndpointTests(BaseLoanAPITestCase):
         for loan in self.loans:
             loan.refresh_from_db()
             self.assertEqual(loan.status, 'DISBURSED')
+
+    def test_each_loan_gets_its_chosen_cheque_page(self):
+        def fake_post(client, payload):
+            return {'voucher_no': 'CQ-1', 'journal_entry_id': 'je-q', 'status': 'SUBMITTED',
+                    'items': [{'id': item['loan_disbursement_id'], 'outcome': 'POSTED',
+                               'amount': item['amount']} for item in payload['items']]}
+
+        with mock.patch(f'{CLIENT}.post_loan_disbursement_batch',
+                        autospec=True, side_effect=fake_post) as post:
+            response = self.client.post(self.URL, {
+                'payment_method': 'CHEQUE', 'cheque': {'cheque_book_id': 'BOOK'},
+                'items': [{'id': loan.pk, 'cheque': {'cheque_leaf_id': page}}
+                          for loan, page in zip(self.loans, ('17', '18'))],
+            }, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual([item['cheque']['cheque_leaf_id']
+                          for item in post.call_args.args[1]['items']], ['17', '18'])
 
     def test_an_erp_refusal_rolls_back_every_disbursement(self):
         from service_payroll.utils._utils_erp_accounting.utils_erp_accounting_client import (
