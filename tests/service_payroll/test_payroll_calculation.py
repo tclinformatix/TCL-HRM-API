@@ -21,7 +21,7 @@ from django.test import TestCase
 
 from attendance.models import AttendanceSettings
 from business_company.models import Company, CompanyDepartment, CompanyLocation
-from employee.models import EmployeeBasicInformation
+from employee.models import EmployeeBasicInformation, EmployeeInvestments, EmployeePersonalInformation
 from mess_fooding.models import (
     MessFooding, MessFoodingDebited, MessFoodingHeader,
 )
@@ -29,7 +29,7 @@ from service_payroll.models import (
     AdvanceRecovery, DeductionType, EmployeeLoan, EmployeeSalaryStructure, LoanRepayment,
     LoanType, OutstandingDeductions, OutstandingDeductionsSystemGenerated, PayPeriod,
     PayrollLineItem, PayrollRecord, PayrollRecordSystemGenerated, PayrollRun, PayrollSettings,
-    SalaryAdvance, SalaryStructure,
+    SalaryAdvance, SalaryStructure, TaxBracket,
 )
 from service_payroll.reports.base import recovery
 from system_manager.utils.private_user_data import PrivateUserData
@@ -145,6 +145,56 @@ class PayrollEngineTestCase(TestCase):
             recovery_installments=6, installment_amount=Decimal('1000.00'),
             remaining_balance=Decimal(amount), status=status,
         )
+
+
+class InvestmentRebateTests(PayrollEngineTestCase):
+    """Any investment declaration at all used to stop the employee's payroll with a TypeError."""
+
+    def setUp(self):
+        super().setUp()
+        EmployeePersonalInformation.objects.create(
+            employee_id=self.employee_a, employee_gender='male', employee_fathers_name='F',
+            employee_mothers_name='M', employee_date_of_birth=date(1990, 1, 1))
+        TaxBracket.objects.create(
+            company=self.company, bracket_name='All', gender='male', min_amount=0, max_amount=None,
+            tax_rate=10, effective_from=date(2020, 7, 1))
+        self.run = self._payroll_run(self.period_jan, [self.location_a], [self.employee_a])
+
+    def rebated(self, start=date(2024, 7, 1)):
+        tax = PayrollUtils._calculate_tax(
+            Decimal('1200000'), self.company, self.employee_a, Decimal('100000'), self.run, True,
+            start, date(2025, 6, 30), 12, True, False)
+        return 'INVESTMENT REBATE' in [row['line_item_type'] for row in tax['line_items']]
+
+    def declare(self, fiscal_year, status='Approved'):
+        EmployeeInvestments.objects.create(
+            employee=self.employee_a, fiscal_year=fiscal_year, investment_type='Bonds',
+            investment_amount=Decimal('50000'), investment_date=date(2024, 8, 1), declaration_status=status)
+
+    def test_no_declaration_no_rebate(self):
+        self.assertFalse(self.rebated())
+
+    def test_approved_this_year_gets_the_rebate(self):
+        self.declare('2024')
+        self.assertTrue(self.rebated())
+
+    def test_another_year_does_not(self):
+        self.declare('2023')
+        self.declare('2025')
+        self.assertFalse(self.rebated())
+
+    def test_not_approved_does_not(self):
+        for status in ('Draft', 'Pending', 'Rejected', 'Cancelled'):
+            self.declare('2024', status)
+        self.assertFalse(self.rebated())
+
+    def test_somebody_who_joined_in_the_second_half_of_the_year(self):
+        self.declare('2024')
+        self.assertTrue(self.rebated(start=date(2025, 1, 1)))
+
+    def test_a_badly_written_year_does_not_stop_payroll(self):
+        self.declare('2024-2025')
+        self.assertFalse(self.rebated())
 
 
 class HourlyRateTests(PayrollEngineTestCase):

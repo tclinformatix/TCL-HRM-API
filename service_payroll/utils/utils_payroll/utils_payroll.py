@@ -4436,13 +4436,14 @@ class PayrollUtils(AuditLogMixin):
                 'created_at':timezone.now()
             })
         else:
-            investments = False
-            employee_investments = EmployeeInvestments.objects.filter(employee=employee)
-            for _ in employee_investments:
-                if int(_.fiscal_year) <= int(fiscal_start_year) and _.declaration_status == 'Approved':
-                    investments = True
-                    break
-        
+            # A declaration earns the rebate only in its own fiscal year, named by the year it
+            # starts in. From the settings, like the rest of the tax: for somebody who joined
+            # during the year, fiscal_start_year is the month they joined.
+            investments = EmployeeInvestments.objects.filter(
+                employee=employee, declaration_status='Approved',
+                fiscal_year=str(payroll_settings.fiscal_start.year),
+            ).exists()
+
             rebate_amount = Decimal('0.00')
             if investments:
                 rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
