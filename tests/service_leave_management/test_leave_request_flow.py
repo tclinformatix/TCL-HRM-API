@@ -70,7 +70,16 @@ class LeaveFlowTestBase(WorkspaceTestBase):
         # A future Monday, so self-service requests are never "previous date" ones.
         start = timezone.localdate() + dt.timedelta(days=14)
         self.monday = start + dt.timedelta(days=(7 - start.weekday()) % 7)
+        # Keep the whole test window in one balance year: a week straddling New Year
+        # is charged to two balances, which these tests do not mean to exercise.
+        if (self.monday + dt.timedelta(days=30)).year != self.monday.year:
+            january = dt.date(self.monday.year + 1, 1, 4)
+            self.monday = january + dt.timedelta(days=(7 - january.weekday()) % 7)
         self.year = self.monday.year
+        if self.year > timezone.localdate().year:
+            # Use up this year's days, or the app counts their expected carry-forward
+            # as extra balance in the test year.
+            self.seed_balance(used=self.casual.leave_days_per_year, year=self.year - 1)
 
     # ---------------------------------------------------------------- fixtures
     def acting_user(self, employee):
@@ -618,7 +627,7 @@ class LeaveBalanceRulesTest(LeaveFlowTestBase):
         self.seed_balance(used=1)
 
         response = self.api(self.hr_user).get(
-            f'{BALANCES}fetch/', {'company_id': self.alpha.pk, 'employee_id': self.subject.employee_id},
+            f'{BALANCES}fetch/', {'company_id': self.alpha.pk, 'employee_id': self.subject.employee_id, 'year': self.year},
         )
 
         self.assertEqual(response.status_code, 200, response.data)
