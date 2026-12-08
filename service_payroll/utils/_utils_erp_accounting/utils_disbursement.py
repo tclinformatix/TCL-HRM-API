@@ -206,6 +206,7 @@ class DisbursementUtilsBase:
         )
         disbursement.full_clean(exclude=[self.parent_field])
         disbursement.save()
+        self._choose_cheque_page(disbursement, cheque)
 
         response = self._post_to_erp(parent, disbursement)
 
@@ -313,6 +314,13 @@ class DisbursementUtilsBase:
                 parent, item, data, default_date, batch_cheque, acting,
             ))
 
+        pages = [d._cheque_leaf_id for d in disbursements if hasattr(d, '_cheque_leaf_id')]
+        if len(pages) != len(set(pages)):
+            raise ValidationError(
+                "The same cheque page was chosen for more than one person. Each cheque "
+                "needs a page of its own."
+            )
+
         payload = {
             'company_reference_id': str(company.pk),
             'disbursement_date': str(default_date),
@@ -407,7 +415,21 @@ class DisbursementUtilsBase:
         )
         disbursement.full_clean(exclude=[self.parent_field])
         disbursement.save()
+        # The item's own page only: a page on the batch-wide cheque would put everyone on it.
+        self._choose_cheque_page(disbursement, item.get('cheque') or {})
         return disbursement
+
+    @staticmethod
+    def _choose_cheque_page(disbursement, cheque):
+        """
+        Carry the chosen cheque page to the ERP payload.
+
+        Not stored: it only matters while posting, and the number of the cheque ERP wrote is
+        recorded afterwards. Without one ERP takes the book's next free page.
+        """
+        page = str(cheque.get('cheque_leaf_id') or '').strip()
+        if page and disbursement.payment_method == 'CHEQUE':
+            disbursement._cheque_leaf_id = page
 
     def _record_erp_instruments(self, disbursement, response):
         """Store the ids of whatever ERP created for this method, if anything."""
@@ -709,6 +731,9 @@ class DisbursementUtilsBase:
             'payee_name': disbursement.payee_name or '',
             'is_post_dated': disbursement.is_post_dated,
         }
+        leaf_id = getattr(disbursement, '_cheque_leaf_id', None)
+        if leaf_id:
+            cheque['cheque_leaf_id'] = leaf_id
         payload = {
             self.id_key: str(disbursement.pk),
             # The loan or advance itself. The disbursement is what the voucher keys on, but
