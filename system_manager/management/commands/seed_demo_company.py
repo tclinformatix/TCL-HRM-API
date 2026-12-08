@@ -1,15 +1,17 @@
 """
 Seed staging with the fictional Meridian company.
 
-    DEMO_PASSWORD=... python manage.py seed_demo_company
+    DEMO_PASSWORD=... ADMIN_PASSWORD=... python manage.py seed_demo_company
 
-Builds on the user guide's company (seed_user_guide_demo) and adds what testing needs:
+Builds on management/demo_company.py and adds what testing needs:
 about 50 employees, dates that follow today, leave requests in every state, a loan being
 repaid, and a calculated payroll run for last month. Safe to re-run; refuses to run on
 anything but staging.
 
-Sign in as any of these, with DEMO_PASSWORD:
+Sign in as any of these, with DEMO_PASSWORD unless it says otherwise:
 
+* TCL10001 - superuser, with ADMIN_PASSWORD. Only set when the account is created, so one
+  changed in the app survives the next deploy.
 * MTX1001 - HR manager, every permission (the app's contract tests use this one)
 * MTX2001 - production manager, no extra permissions
 * MTX2004 - machine operator, no extra permissions
@@ -25,12 +27,16 @@ from django.utils import timezone
 from authentication.models import HRMUser
 from employee.models import EmployeeBasicInformation
 from service_leave_management.models import CompanyLeavePolicy, LeaveRequest
-from service_payroll.models import EmployeeLoan, LoanRepayment, LoanType, PayPeriod, PayrollRun, TaxBracket
+from service_payroll.models import EmployeeLoan, LoanRepayment, LoanType, PayPeriod, PayrollRun, PayrollSettings, TaxBracket
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
-from system_manager.management.commands import seed_user_guide_demo as guide
+from system_manager.management import demo_company as guide
 from system_manager.management.staging import require_staging
 
 STAFF_USERS = ['MTX2001', 'MTX2004']
+ADMIN_USER = 'TCL10001'
+# An employee too: self-service pages and ERP approvals look one up by the username.
+ADMIN = (ADMIN_USER, 'Nexora', 'Admin', 'male', 'Managing Director', 'HR & Admin', 'Head Office',
+         'Flexible Office', '2018-01-15', 'Manager', None)
 FIRST_NAMES = ['Abdul', 'Ayesha', 'Babul', 'Champa', 'Delwar', 'Eva', 'Faruk', 'Gulshan', 'Habib', 'Ismat',
                'Jamal', 'Kohinoor', 'Liton']
 LAST_NAMES = ['Ahmed', 'Khatun', 'Sarker']
@@ -53,13 +59,19 @@ def extra_staff():
     return people
 
 
+def fiscal_year(day):
+    """The first and last day of the July-June year `day` is in."""
+    year = day.year if day.month >= 7 else day.year - 1
+    return dt.date(year, 7, 1), dt.date(year + 1, 6, 30)
+
+
 def month(day):
     """The first and last day of the month `day` is in."""
     first = day.replace(day=1)
     return first, (first + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
 
 
-class Command(guide.Command):
+class Command(guide.DemoCompany):
     help = "Seed staging's fictional company: people, attendance, leave, a loan and a payroll run."
 
     def add_arguments(self, parser):
@@ -71,19 +83,24 @@ class Command(guide.Command):
         if len(password) < 12:
             raise CommandError('Set DEMO_PASSWORD (12 characters or more): staging is on the open internet.')
 
+        admin_password = os.environ.get('ADMIN_PASSWORD') or ''
+        if len(admin_password) < 12:
+            raise CommandError(f'Set ADMIN_PASSWORD (12 characters or more), for {ADMIN_USER}.')
+
         self.today = timezone.localdate()
         self.this_month = month(self.today)
         self.last_month = month(self.this_month[0] - dt.timedelta(days=1))
 
-        # The guide's company is dated for its screenshots; staging's follows the calendar.
+        # Dates follow the calendar.
         guide.START, guide.END = self.last_month[0], self.today - dt.timedelta(days=1)
         guide.DEMO_PASSWORD = password
         known = {row[0] for row in guide.EMPLOYEES}
-        guide.EMPLOYEES = guide.EMPLOYEES + [row for row in extra_staff() if row[0] not in known]
+        guide.EMPLOYEES = guide.EMPLOYEES + [row for row in [ADMIN, *extra_staff()] if row[0] not in known]
 
         with transaction.atomic():
             self.seed()
             self.staff_users(password)
+            self.admin_user(admin_password)
         self.attendance()
         self.after_attendance()
         with transaction.atomic():
@@ -92,10 +109,13 @@ class Command(guide.Command):
             self.payroll()
         self.stdout.write(self.style.SUCCESS(
             f'{EmployeeBasicInformation.objects.filter(employee_company=self.company).count()} employees. '
-            f'Sign in as {guide.DEMO_USER}, {" or ".join(STAFF_USERS)}.'))
+            f'Sign in as {ADMIN_USER}, {guide.DEMO_USER}, {" or ".join(STAFF_USERS)}.'))
 
     def pay_setup(self):
         super().pay_setup()
+        self.fiscal = fiscal_year(self.last_month[0])
+        PayrollSettings.objects.filter(company=self.company).update(
+            fiscal_start=self.fiscal[0], fiscal_end=self.fiscal[1])
         # Without brackets for the employee's gender, payroll refuses to calculate.
         for gender, free in (('male', 350000), ('female', 400000), ('other', 475000), ('prefer_not_to_say', 350000)):
             for name, low, high, rate in (('Tax free', 0, free, 0), ('First slab', free, free + 100000, 5),
@@ -119,6 +139,16 @@ class Command(guide.Command):
             user.set_password(password)
             user.must_change_password = False
             user.save()
+
+    def admin_user(self, password):
+        user = HRMUser.objects.filter(username=ADMIN_USER).first()
+        if user is None:
+            user = HRMUser(username=ADMIN_USER, must_change_password=False)
+            user.set_password(password)
+        user.employee_profile = self.employees[ADMIN_USER]
+        user.is_superuser = user.is_staff = user.is_admin = user.is_verified = user.is_active = True
+        user.is_blocked = False
+        user.save()
 
     def leave(self):
         """One request in each state, for the HR manager and for an operator."""
@@ -153,8 +183,8 @@ class Command(guide.Command):
         period = self.periods[self.last_month[0]]
         run, created = PayrollRun.objects.get_or_create(
             company=self.company, pay_period=period, run_name=f'Regular Payroll - {period.period_name}',
-            defaults={'include_overtime': True, 'include_bonuses': True, 'fiscal_start_year': dt.date(2026, 7, 1),
-                      'fiscal_end_year': dt.date(2027, 6, 30), 'created_by': self.employees[guide.DEMO_USER],
+            defaults={'include_overtime': True, 'include_bonuses': True, 'fiscal_start_year': self.fiscal[0],
+                      'fiscal_end_year': self.fiscal[1], 'created_by': self.employees[guide.DEMO_USER],
                       'calculation_started_at': timezone.now()})
         if not created:
             return

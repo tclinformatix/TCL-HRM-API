@@ -1,10 +1,9 @@
 name: Reset staging
 
-# Every night: empties staging's databases and seeds them again, then has the
-# app's repository test against it. Skipped until STAGING_READY is `true`.
+# By hand: empties staging's databases and seeds them again, then has the app's
+# repository test against it. Everything entered on staging is lost. Skipped until
+# STAGING_READY is `true`.
 on:
-  schedule:
-    - cron: '0 18 * * *' # midnight in Dhaka, two hours before the app's nightly
   workflow_dispatch:
 
 permissions:

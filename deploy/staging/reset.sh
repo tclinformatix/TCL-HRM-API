@@ -1,6 +1,6 @@
 #!/bin/bash
-# Empty staging's HRM and ERP databases and seed them again. Runs nightly
-# (.github/workflows/reset-staging.yml). The commands refuse any database but staging's.
+# Empty staging's HRM and ERP databases and seed them again, by hand
+# (.github/workflows/reset-staging.yml). Everything entered on staging is lost. The commands refuse any database but staging's.
 set -eo pipefail
 
 ROOT=/root/app/nexora/staging

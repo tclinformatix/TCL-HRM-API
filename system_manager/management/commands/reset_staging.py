@@ -3,7 +3,7 @@ Empty the staging database: drop every table, then migrate from nothing.
 
     python manage.py reset_staging --yes
 
-Runs nightly from deploy/staging/reset.sh, which reseeds afterwards. Refuses to run on
+Runs from deploy/staging/reset.sh, which reseeds afterwards. Refuses to run on
 anything but staging.
 """
 from django.core.cache import cache
