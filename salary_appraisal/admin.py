@@ -44,6 +44,7 @@ class SalaryAppraisalAdmin(admin.ModelAdmin):
         'current_salary',
         'change_by',
         'final_salary',
+        'approval_status',
         'is_applied',
         'auto_created_approval_status',
         'effective_from'
@@ -54,6 +55,7 @@ class SalaryAppraisalAdmin(admin.ModelAdmin):
         'is_applied',
         'company',
         'effective_from',
+        'approval_status',
         'auto_created_approval_status'
     )
     

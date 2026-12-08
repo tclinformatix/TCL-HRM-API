@@ -382,7 +382,7 @@ class LeaveDefinitionTest(ReportBase):
     def test_a_standard_balance_is_entitlement_plus_carry_forward_less_used(self):
         policy = CompanyLeavePolicy.objects.create(
             company=self.alpha, leave_type='Annual', leave_days_per_year=20,
-            max_carry_forward_days=5)
+            max_carry_forward_percentage=50)
         row = self._balance(policy, used=3, carried=5)
 
         rows = self.detail(self.preview(LEAVE, 'leave-balance',

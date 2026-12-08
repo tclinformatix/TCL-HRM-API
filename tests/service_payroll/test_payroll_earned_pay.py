@@ -215,6 +215,37 @@ class EarnedPayEngineTests(PayrollEngineTestCase):
                              Decimal('0')), Decimal('0'))
         self.assertReconciles(record)
 
+    def test_typed_unrecorded_and_not_employed_amounts_set_the_earned_base(self):
+        unrecorded = 'Unrecorded Deduction'
+        not_employed = attendance_rules.UNPAID_DAYS_DESCRIPTION
+        record = self._record()
+        days = {'days_present': record.days_present, 'days_absent': record.days_absent}
+
+        # Saved one at a time, as the sheet's autosave does: the first must survive the second.
+        record = self._edit(record, **days, unpaid_attendance={unrecorded: 1500})
+        self.assertEqual(record.earned_base_salary, record.base_salary - 1500)
+        record = self._edit(record, **days,
+                            unpaid_attendance={**record.unpaid_attendance, not_employed: 700})
+        self.assertEqual(record.unpaid_attendance, {unrecorded: 1500.0, not_employed: 700.0})
+        self.assertEqual(record.earned_base_salary, record.base_salary - 2200)
+        self.assertReconciles(record)
+
+        # A day count edit prices them from the days again.
+        record = self._edit(record, days_present=record.days_present + 1,
+                            days_absent=record.days_absent,
+                            unpaid_attendance=record.unpaid_attendance)
+        self.assertEqual(record.unpaid_attendance, {})
+        self.assertEqual(record.earned_base_salary, record.base_salary)
+
+    def test_a_typed_zero_is_remembered(self):
+        record = self._record()
+        record = self._edit(record, days_present=record.total_working_days - 2, days_absent=2)
+        days = {'days_present': record.days_present, 'days_absent': record.days_absent}
+        record = self._edit(record, **days, unpaid_attendance={'Absent Deduction': 0})
+        self.assertEqual(record.earned_base_salary, record.base_salary)
+        record = self._edit(record, **days, unpaid_attendance=record.unpaid_attendance)
+        self.assertEqual(record.earned_base_salary, record.base_salary)
+
     def test_a_client_gross_is_never_taken_over_the_rule(self):
         record = self._record()
         record = self._edit(record, days_present=record.total_working_days - 2, days_absent=2,

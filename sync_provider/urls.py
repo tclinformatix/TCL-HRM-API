@@ -13,7 +13,7 @@ from .views import (
     ShiftSyncView,
     HolidaySyncView,
 )
-from signatory_bridge.views import SignatoryApprovalPrecheckView, SignatoryCallbackView
+from signatory_bridge.views import SignatoryApprovalPrecheckView, SignatoryCallbackView, SignatoryRejectionPrecheckView
 
 urlpatterns = [
     path('health/', HealthCheckView.as_view(), name='sync-health'),
@@ -30,4 +30,5 @@ urlpatterns = [
     path('send-notification/',NotificationView.as_view(),name='send-notification'),
     path('signatory-callback/', SignatoryCallbackView.as_view(), name='signatory-callback'),
     path('signatory-approval-precheck/', SignatoryApprovalPrecheckView.as_view(), name='signatory-approval-precheck'),
+    path('signatory-rejection-precheck/', SignatoryRejectionPrecheckView.as_view(), name='signatory-rejection-precheck'),
 ]

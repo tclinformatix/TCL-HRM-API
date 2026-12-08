@@ -46,7 +46,7 @@ class CrossYearLeaveTestCase(TestCase):
         # about the year split rather than about the holiday calendar.
         self.policy = CompanyLeavePolicy.objects.create(
             company=self.company, leave_type='Annual Leave',
-            leave_days_per_year=20, max_carry_forward_days=5,
+            leave_days_per_year=20, max_carry_forward_percentage=50,
             is_paid=True, include_holidays=True,
         )
         # save() builds approval records and refuses a policy with no signatory,

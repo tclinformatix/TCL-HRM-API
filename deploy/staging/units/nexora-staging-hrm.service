@@ -1,0 +1,18 @@
+[Unit]
+Description=Nexora staging: HRM API
+After=network.target postgresql.service redis-server.service
+
+[Service]
+WorkingDirectory=/root/app/nexora/staging/hrm-api
+Environment=DJANGO_SETTINGS_MODULE=tcl_hrm_api.settings.staging PROJECT_ENVIRONMENT=staging
+ExecStart=/root/app/nexora/staging/hrm-api/venv/bin/uvicorn tcl_hrm_api.asgi:application --uds /run/nexora-staging-hrm.sock --workers 2
+Restart=always
+RestartSec=5
+# The host also runs production and has run out of memory before: staging is
+# killed first, and production is scheduled first.
+Slice=nexora-staging.slice
+MemoryMax=900M
+OOMScoreAdjust=800
+
+[Install]
+WantedBy=multi-user.target

@@ -1,8 +1,9 @@
 """
 Serializers for HR-created and auto-created salary appraisals.
 
-These do not go through any signatory chain: HR creates an appraisal directly, and the
-yearly policy task creates the auto ones, which HR then approves or rejects.
+HR's own go through the ERP signatory engine (task type ``salary_appraisal``) and use the
+``HR*`` serializers. The yearly policy task creates the auto ones, which HR approves or
+rejects directly; their serializers never ask ERP anything.
 """
 
 from rest_framework import serializers
@@ -13,12 +14,16 @@ from employee.serializer.employee_serializer.base_serializer import EmployeeSumm
 from service_payroll.models import SalaryStructure
 from ..models import SalaryAppraisal
 from .common import (
+    SignatoryReadMixin,
     company_details,
     designation_details,
     named_details,
     salary_structure_details,
     validate_final_fields_company,
 )
+
+# Must match TASK_TYPE in utils/utils_appraisal_signatory_handler.py
+SIGNATORY_TASK_TYPE = 'salary_appraisal'
 
 
 class SalaryAppraisalListSerializer(EmployeeSummaryMixin, serializers.ModelSerializer):
@@ -132,11 +137,55 @@ class SalaryAppraisalDetailSerializer(EmployeeSummaryMixin, serializers.ModelSer
         return self._auto_pending(obj)
 
 
+class HRSalaryAppraisalListSerializer(SalaryAppraisalListSerializer):
+    approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
+
+    class Meta(SalaryAppraisalListSerializer.Meta):
+        fields = SalaryAppraisalListSerializer.Meta.fields + [
+            'approval_status', 'approval_status_display', 'workflow_status',
+        ]
+        read_only_fields = fields
+
+
+class HRSalaryAppraisalDetailSerializer(SignatoryReadMixin, SalaryAppraisalDetailSerializer):
+    signatory_task_type = SIGNATORY_TASK_TYPE
+    approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
+    signatory_details = serializers.SerializerMethodField()
+    signatory_history = serializers.SerializerMethodField()
+    can_submit = serializers.SerializerMethodField()
+
+    class Meta(SalaryAppraisalDetailSerializer.Meta):
+        fields = SalaryAppraisalDetailSerializer.Meta.fields + [
+            'approval_status', 'approval_status_display', 'workflow_status',
+            'signatory_details', 'signatory_history', 'can_submit',
+        ]
+        read_only_fields = fields
+
+    def signatory_status(self, obj):
+        return obj.approval_status
+
+    def get_is_skipped_from_policy(self, obj):
+        # Until approval the choice is only recorded, not yet made on the skip list.
+        if not obj.may_be_applied and obj.exclude_from_policy is not None:
+            return obj.exclude_from_policy
+        return super().get_is_skipped_from_policy(obj)
+
+    def get_can_edit(self, obj):
+        return obj.approval_status == 'draft'
+
+    def get_can_submit(self, obj):
+        return obj.approval_status == 'draft'
+
+    def get_can_delete(self, obj):
+        # One scheduled before approval existed can still be withdrawn.
+        return not obj.is_applied and obj.approval_status in (None, 'draft')
+
+
 class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
     """
     HR's direct appraisal. The ``current_*`` snapshot is taken from the employee by the
     util, never from the payload. ``exclude`` adds the employee to the company's
-    auto-increment skip list (or removes them on update when false).
+    auto-increment skip list (or removes them when false) once the appraisal is approved.
     ``final_salary`` may be sent instead of ``change_by``: the util keeps it exactly and
     derives ``change_by`` and ``appraisal_type`` from it against the current salary.
     ``action_type`` says what is applied: a promotion or demotion (the designation must
@@ -209,6 +258,8 @@ class SalaryAppraisalUpdateSerializer(SalaryAppraisalWriteSerializer):
             raise serializers.ValidationError("Cannot update an appraisal that has already been applied.")
         if self.instance is not None and self.instance.auto_created:
             raise serializers.ValidationError("Auto-created appraisals are approved or rejected, not edited.")
+        if self.instance is not None and self.instance.approval_status != 'draft':
+            raise serializers.ValidationError("Only a draft appraisal can be updated.")
         return super().validate(attrs)
 
 

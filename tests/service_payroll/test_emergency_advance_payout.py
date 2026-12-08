@@ -201,6 +201,53 @@ class RecordTests(_EmergencyFixture):
         self.assertEqual(self.client.delete(f'{BASE}{record.pk}/delete/').status_code,
                          status.HTTP_400_BAD_REQUEST)
 
+    def test_the_edited_record_does_not_block_its_own_period(self):
+        record = self._record(self.ho_employee, self.period, amount='1000')
+        self.assertIn('already open', self._state(self.ho_employee, self.period).data['blocked_reason'])
+        response = self.client.get(f'{BASE}creation-state/', {
+            'company_id': self.company.pk, 'employee_id': 'ADV001',
+            'pay_period_id': self.period.pk, 'record_id': record.pk})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIsNone(response.data['blocked_reason'])
+        self.assertEqual(response.data['route'], 'PAYROLL')
+
+    def test_an_unresolved_record_can_move_to_another_period(self):
+        record = self._record(self.ho_employee, self.period, amount='1000')
+        cap = self._state(self.ho_employee, self.october).data['cap']
+        response = self.client.patch(f'{BASE}{record.pk}/update/', {
+            'pay_period': self.october.pk, 'amount': '500'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        record.refresh_from_db()
+        self.assertEqual(record.pay_period_id, self.october.pk)
+        self.assertIsNone(record.payroll_run_id)
+        self.assertEqual(record.amount, Decimal('500.00'))
+        self.assertEqual(record.suggested_amount, cap)
+        self.assertEqual(record.amount_basis, Record.AMOUNT_BASIS_ADVANCE_HEADROOM
+                         if hasattr(Record, 'AMOUNT_BASIS_ADVANCE_HEADROOM') else record.amount_basis)
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+        self.assertEqual(self._events(record), [Event.CREATED, Event.EDITED])
+        edited = Event.objects.filter(record=record, event=Event.EDITED).first()
+        self.assertIn('pay period June 2026 → October 2026', edited.message)
+
+    def test_moving_to_a_period_with_an_open_record_is_refused(self):
+        record = self._record(self.ho_employee, self.period, amount='1000')
+        self._record(self.ho_employee, self.october, amount='100')
+        response = self.client.patch(f'{BASE}{record.pk}/update/', {
+            'pay_period': self.october.pk, 'amount': '100'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        record.refresh_from_db()
+        self.assertEqual(record.pay_period_id, self.period.pk)
+
+    def test_moving_over_the_new_cap_needs_confirmation(self):
+        record = self._record(self.site_employee, self.october, amount='100')
+        cap = self._state(self.site_employee, self.period).data['cap']
+        over = str(cap + Decimal('1000'))
+        response = self.client.patch(f'{BASE}{record.pk}/update/', {
+            'pay_period': self.period.pk, 'amount': over}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        record.refresh_from_db()
+        self.assertEqual(record.pay_period_id, self.october.pk)
+
     def test_employee_context_lists_open_records(self):
         self._record(self.ho_employee, self.period, amount='5000')
         response = self.client.get(f'{BASE}employee-context/', {

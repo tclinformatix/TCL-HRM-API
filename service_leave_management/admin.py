@@ -67,7 +67,7 @@ class CRUDLogAdminMixin:
 
 @admin.register(CompanyLeavePolicy)
 class CompanyLeavePolicyAdmin(admin.ModelAdmin):
-    list_display = ('id','company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_days', 'is_paid','include_holidays','is_active',
+    list_display = ('id','company', 'leave_type', 'leave_days_per_year', 'max_carry_forward_percentage', 'is_paid','include_holidays','is_active',
                     'encashment_requests_per_year')
     search_fields = ('company__name', 'leave_type')
     list_filter = ('company', 'is_paid')

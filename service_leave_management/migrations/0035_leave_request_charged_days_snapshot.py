@@ -12,6 +12,14 @@ from django.db import migrations, models
 
 
 def backfill_snapshot(apps, schema_editor):
+    # Ask the migration state first: the real model selects columns later migrations add
+    # (e.g. 0038's max_carry_forward_percentage on the joined policy), which a fresh
+    # database does not have yet. A fresh database has nothing to backfill anyway.
+    if not apps.get_model('service_leave_management', 'LeaveRequest').objects.filter(
+        status='Approved', charged_days_by_year__isnull=True,
+    ).exists():
+        return
+
     # The real model: working out the days needs the holiday rules, which a migration
     # state model does not carry. Written with .update() so no save() logic runs.
     from service_leave_management.models import LeaveRequest

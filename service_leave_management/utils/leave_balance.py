@@ -227,7 +227,7 @@ class LeaveBalanceUtils(AuditLogMixin):
         # very people with the most unused days. Give them the row so they carry over.
         carrying_policies = CompanyLeavePolicy.objects.filter(
             company_id=company_id, is_active=True, include_earned_leave=False,
-            is_special_leave=False, max_carry_forward_days__gt=0,
+            is_special_leave=False, max_carry_forward_percentage__gt=0,
         )
         employees = EmployeeBasicInformation.objects.filter(
             employee_company_id=company_id, employee_status='Active',

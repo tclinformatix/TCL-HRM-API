@@ -559,6 +559,14 @@ SALARY_BASIS_EARNED = 'EARNED'
 #: Description of the employment-window proration in ``unpaid_attendance``.
 NOT_EMPLOYED_STATUS = 'not_employed'
 
+#: ``{description: status}`` of the unpaid amounts an operator may type over on the record
+#: sheet. Every other unpaid amount is always priced from the day counts.
+OPERATOR_UNPAID_STATUSES = {
+    UNPAID_DAYS_DESCRIPTION: NOT_EMPLOYED_STATUS,
+    ATTENDANCE_DEDUCTION_DESCRIPTIONS[AttendanceStatus.ABSENT]: AttendanceStatus.ABSENT,
+    ATTENDANCE_DEDUCTION_DESCRIPTIONS[STATUS_UNRECORDED]: STATUS_UNRECORDED,
+}
+
 #: Key in ``pay_rates`` holding the paid-day equivalent the record sheet cannot edit -
 #: weekly and special holidays, paid leave and unpaid leave at their rule. The sheet edits
 #: present, late, half day and absent (and derives unrecorded), so it recomputes earned pay

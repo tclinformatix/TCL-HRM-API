@@ -4151,7 +4151,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             if payroll_run_id:
                 # If payroll_run_id is provided, filter by specific run
                 try:
-                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company,status__in=['FINALIZED','PAID'])
+                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company,status__in=['APPROVED', 'PAID'])
                     query = Q(payroll_run=payroll_run)
                 except PayrollRun.DoesNotExist:
                     return Response(
@@ -4164,7 +4164,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     payroll_run__company=company,
                     payroll_run__pay_period__start_date__year=year,
                     payroll_run__pay_period__start_date__month=month,
-                    payroll_run__status='PAID'
+                    payroll_run__status__in=['APPROVED', 'PAID']
                 )
             
             # Filter by location if provided

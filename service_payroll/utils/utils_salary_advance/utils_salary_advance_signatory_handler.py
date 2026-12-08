@@ -39,12 +39,21 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         return queryset.filter(id=hrm_object_id).first()
 
     def approval_refusal(self, hrm_object_id):
+        from ..utils_emergency_advance_payout.rules import reapproval_refusal
         from .utils_advance_salary_paid import salary_paid_reason
 
         salary_advance = self._get_salary_advance(hrm_object_id)
         if not salary_advance or salary_advance.status in self.MONEY_MOVED_STATUSES:
             return None
-        return salary_paid_reason(salary_advance) or self._headroom_refusal(salary_advance)
+        return (salary_paid_reason(salary_advance) or reapproval_refusal(salary_advance)
+                or self._headroom_refusal(salary_advance))
+
+    def rejection_refusal(self, hrm_object_id):
+        salary_advance = self._get_salary_advance(hrm_object_id)
+        if salary_advance and salary_advance.status in self.MONEY_MOVED_STATUSES:
+            return (f'This advance is {salary_advance.get_status_display().lower()}. Void its '
+                    'disbursement before rejecting it.')
+        return None
 
     @staticmethod
     def _headroom_refusal(salary_advance):
@@ -56,9 +65,10 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
         must not wedge the approval chain — the same stance ERP's own precheck takes when
         HRM cannot be reached.
         """
+        from ..utils_emergency_advance_payout.rules import uncapped
         from .utils_advance_headroom import AdvanceHeadroom, is_capped_advance
 
-        if not is_capped_advance(salary_advance):
+        if not is_capped_advance(salary_advance) or uncapped(salary_advance):
             return None
         try:
             evaluation = AdvanceHeadroom(
@@ -108,6 +118,8 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
             self.notify_safely(f'{TASK_TYPE}:{hrm_object_id} approver', send)
 
     def on_approved(self, hrm_object_id, payload):
+        from ..utils_emergency_advance_payout.rules import reapproval_refusal
+
         with transaction.atomic():
             salary_advance = self._get_salary_advance(hrm_object_id, lock=True)
             if not salary_advance:
@@ -115,6 +127,11 @@ class SalaryAdvanceSignatoryHandler(SignatoryTaskHandler):
             if salary_advance.status not in self.APPROVABLE_STATUSES:
                 if salary_advance.status != 'APPROVED':
                     self.refuse(TASK_TYPE, hrm_object_id, 'approval', salary_advance.status)
+                return
+            # Asked again here: ERP's precheck goes ahead when it cannot reach HRM.
+            reason = reapproval_refusal(salary_advance)
+            if reason:
+                self.refuse(TASK_TYPE, hrm_object_id, 'approval', salary_advance.status, reason)
                 return
 
             # One write, not two: the status used to be saved on its own first, so a failure

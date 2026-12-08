@@ -1374,10 +1374,22 @@ class DocumentGenerationViewSet(viewsets.ModelViewSet):
         if not text:
             return text
         try:
+            import asyncio
+            from concurrent.futures import ThreadPoolExecutor
             from googletrans import Translator
-            translator=Translator()
-            translated=translator.translate(str(text),src='en',dest='bn')
-            return translated.text
+
+            async def _translate():
+                # googletrans 4.x is async-only.
+                async with Translator() as translator:
+                    return (await translator.translate(str(text), src='en', dest='bn')).text
+
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return asyncio.run(_translate())
+            # Called from inside a running event loop: run on a fresh loop elsewhere.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(asyncio.run, _translate()).result()
         except Exception as e:
             print(f"Error {str(e)}")
             return text

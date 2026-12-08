@@ -1,0 +1,4 @@
+# Built into the web app: change one, then deploy again.
+NEXT_PUBLIC_BACKEND_API_URL=https://staging-hrm-api.tclinformatix.com
+NEXT_PUBLIC_BACKEND_ERP_API_URL=https://staging-erp-api.tclinformatix.com
+NEXT_PUBLIC_NEXORA_AI_API_URL=https://staging-ai.tclinformatix.com

@@ -1,0 +1,38 @@
+name: Reset staging
+
+# Every night: empties staging's databases and seeds them again, then has the
+# app's repository test against it. Skipped until STAGING_READY is `true`.
+on:
+  schedule:
+    - cron: '0 18 * * *' # midnight in Dhaka, two hours before the app's nightly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+
+jobs:
+  reset:
+    if: vars.STAGING_READY == 'true'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT }}
+          script_stop: true
+          command_timeout: 45m
+          script: |
+            set -eo pipefail
+            bash /root/app/nexora/staging/hrm-api/deploy/staging/reset.sh
+      - name: Tell the app's repository, which then tests against staging
+        if: vars.APP_DISPATCH_READY == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.APP_DISPATCH_TOKEN }}
+        run: gh api repos/tclinformatix/TCL-NEXORA-MOBILE-APP/dispatches -f event_type=staging-deployed

@@ -14,7 +14,11 @@ def send_push_notification_task(user_notification_id):
 
 @shared_task(ignore_result=True)
 def purge_inactive_fcm_devices(days=30):
-    """Drop device tokens that have been switched off for `days` days."""
+    """
+    Drop device tokens not seen for `days` days: switched off, or still on but
+    stale (FCM treats an install that hasn't connected for a month as
+    inactive, and an Android one expires after 270 days).
+    """
     cutoff = timezone.now() - timedelta(days=days)
-    deleted, _ = FCMDevice.objects.filter(is_active=False, updated_at__lt=cutoff).delete()
+    deleted, _ = FCMDevice.objects.filter(updated_at__lt=cutoff).delete()
     return deleted

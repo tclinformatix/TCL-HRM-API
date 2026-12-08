@@ -14,5 +14,5 @@ class UserNotificationAdmin(admin.ModelAdmin):
 class FCMDeviceAdmin(admin.ModelAdmin):
     list_display = ('user', 'device_type', 'device_name', 'is_active', 'updated_at')
     list_filter = ('device_type', 'is_active')
-    search_fields = ('user__username', 'device_name', 'device_id')
+    search_fields = ('user__username', 'device_name', 'device_id', 'fid')
     raw_id_fields = ('user',)

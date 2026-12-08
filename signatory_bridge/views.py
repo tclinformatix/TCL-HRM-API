@@ -91,8 +91,18 @@ class SignatoryApprovalPrecheckView(APIView):
             )
 
         handler = get_task_handler(task_type)
-        reason = handler.approval_refusal(hrm_object_id) if handler else None
+        reason = self.refusal(handler, hrm_object_id) if handler else None
         return Response({'allowed': not reason, 'reason': reason or ''}, status=status.HTTP_200_OK)
+
+    def refusal(self, handler, hrm_object_id):
+        return handler.approval_refusal(hrm_object_id)
+
+
+class SignatoryRejectionPrecheckView(SignatoryApprovalPrecheckView):
+    """The same question before a rejection, answered by the handler's ``rejection_refusal``."""
+
+    def refusal(self, handler, hrm_object_id):
+        return handler.rejection_refusal(hrm_object_id)
 
 
 class _SignatoryActionBaseView(APIView):

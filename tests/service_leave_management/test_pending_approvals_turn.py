@@ -76,7 +76,7 @@ class PendingApprovalsTurnTests(APITestCase):
 
         self.policy = CompanyLeavePolicy.objects.create(
             company=self.company, leave_type='Annual Leave',
-            leave_days_per_year=20, max_carry_forward_days=5,
+            leave_days_per_year=20, max_carry_forward_percentage=50,
             is_paid=True, include_holidays=True,
             is_line_manager_first_signatory=True,
             is_department_lead_first_signatory=True,

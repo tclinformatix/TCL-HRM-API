@@ -15,14 +15,15 @@ class FCMDevice(models.Model):
     )
     
     user = models.ForeignKey(HRMUser, on_delete=models.CASCADE, related_name='fcm_devices')
-    token = models.TextField(unique=True)
+    # The Firebase Installation ID FCM sends to, as delivered by the client's
+    # register()/onRegistered(). Registration tokens are no longer accepted.
+    fid = models.CharField(max_length=255, unique=True)
     device_type = models.CharField(max_length=10, choices=DEVICE_TYPES)
     device_name = models.CharField(max_length=255, blank=True, null=True)
-    # Stable per-install id sent by the app, so a rotated token replaces its
-    # predecessor instead of leaving a stale row behind.
+    # Optional client-supplied install id, for display and search only.
     device_id = models.CharField(max_length=255, blank=True, null=True, db_index=True)
-    # The login session (JWT `sid`) this token was registered under. Ending
-    # that session switches the token off.
+    # The login session (JWT `sid`) this FID was registered under. Ending
+    # that session switches it off.
     sid = models.CharField(max_length=64, blank=True, null=True, db_index=True)
     app_version = models.CharField(max_length=50, blank=True, null=True)
     is_active = models.BooleanField(default=True)

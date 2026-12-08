@@ -1,0 +1,16 @@
+[Unit]
+Description=Nexora staging: web app
+After=network.target
+
+[Service]
+WorkingDirectory=/root/app/nexora/staging/frontend
+# npm comes from nvm, as on production.
+ExecStart=/bin/bash -c '. /root/.nvm/nvm.sh && exec npx next start -H 127.0.0.1 -p 3900'
+Restart=always
+RestartSec=5
+Slice=nexora-staging.slice
+MemoryMax=700M
+OOMScoreAdjust=800
+
+[Install]
+WantedBy=multi-user.target

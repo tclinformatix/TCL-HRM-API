@@ -103,8 +103,6 @@ class CompanySalaryAppraisalSettingsUtils(AuditLogMixin):
     def delete(self, pk):
         try:
             settings = self._get_settings(pk, lock=True)
-            if settings.salaryincrementrequest_set.exists():
-                raise ValidationError("Cannot delete settings that salary increment requests belong to.")
             data = CompanySalaryAppraisalSettingsDetailSerializer(settings).data
             settings.delete()
             self.log_action(request=self.request, action='DELETE', model_name=MODEL_NAME, record_id=pk, changes=data)
