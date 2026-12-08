@@ -765,6 +765,7 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
                   f'for the emergency by {approver.employee_full_name() if approver else "nobody"} '
                   f'and recovered from {recovery.period_name}. Disburse it to finish.',
                   actor, advance_id=advance.pk)
+        rules.schedule_emergency_chain(advance)
         refresh(instance, actor)
         return advance
 

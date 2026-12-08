@@ -21,8 +21,10 @@ Fixture (_EmergencyFixture): June 2026 run APPROVED, ADV001 owed 48,500, ADV002 
 October 2026 has no run, basic salary 50,000.
 """
 from decimal import Decimal
+from io import StringIO
 from unittest import mock
 
+from django.core.management import call_command
 from rest_framework import status
 
 from service_payroll.models import (
@@ -31,6 +33,9 @@ from service_payroll.models import (
 )
 from service_payroll.utils.utils_emergency_advance_payout import rules
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+from service_payroll.utils.utils_salary_advance.utils_salary_advance_signatory_handler import (
+    SalaryAdvanceSignatoryHandler,
+)
 
 from .test_advance_partial_disbursement import CLIENT, _single_answer
 from employee.models import EmployeeBasicInformation
@@ -557,9 +562,7 @@ class NeedsAdvanceCountTests(_Fixture):
         self.assertEqual([row['id'] for row in listed['results']], [record.pk])
 
 
-class FinalSignatoryApprovalTests(_Fixture):
-    """The approval an emergency makes stands on the managing director's authority: it is
-    recorded against the last layer of the salary advance chain, not the person raising it."""
+class _FinalSignatoryFixture(_Fixture):
 
     def setUp(self):
         super().setUp()
@@ -574,6 +577,11 @@ class FinalSignatoryApprovalTests(_Fixture):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         record.refresh_from_db()
         return record
+
+
+class FinalSignatoryApprovalTests(_FinalSignatoryFixture):
+    """The approval an emergency makes stands on the managing director's authority: it is
+    recorded against the last layer of the salary advance chain, not the person raising it."""
 
     def test_a_raised_advance_is_approved_by_the_final_signatory(self):
         self.final_signatories.return_value = ['MD001']
@@ -629,3 +637,113 @@ class FinalSignatoryApprovalTests(_Fixture):
         self.assertEqual(record.excess_advance.approved_by, self.md)
         excess = Event.objects.get(record=record, event=Event.EXCESS_ADVANCE)
         self.assertIn('Managing Director', excess.message)
+
+
+IMPORT = 'signatory_bridge.client.ERPSignatoryClient.import_approvals'
+
+
+class EmergencyChainTests(_FinalSignatoryFixture):
+    """ERP holds an approved layer for an emergency advance, so the final signatory can reject
+    it; the record can then be corrected and raise another."""
+
+    def setUp(self):
+        super().setUp()
+        self.final_signatories.return_value = ['MD001']
+        self.handler = SalaryAdvanceSignatoryHandler()
+        notify = mock.patch.object(SalaryAdvanceSignatoryHandler, '_notify_decision')
+        notify.start()
+        self.addCleanup(notify.stop)
+
+    def _assert_imported(self, imported, advance):
+        imported.assert_called_once()
+        self.assertEqual(imported.call_args.args, ('salary_advance', advance.pk, self.company.pk))
+        self.assertEqual(imported.call_args.kwargs['status'], 'approved')
+        layer, = imported.call_args.kwargs['layers']
+        self.assertEqual((layer['sequence'], layer['status'], layer['approver_employee_ids']),
+                         (1, 'Approved', ['MD001']))
+        self.assertNotIn('action_at', layer)
+        self.assertNotIn('action_by_employee_id', layer)
+
+    def test_raising_records_the_approval_in_erp(self):
+        with mock.patch(IMPORT) as imported, self.captureOnCommitCallbacks(execute=True):
+            record = self._record_and_raise()
+        self._assert_imported(imported, record.salary_advance)
+
+    def test_adopting_records_the_approval_in_erp(self):
+        advance = self._advance('DRAFT')
+        with mock.patch(IMPORT) as imported, self.captureOnCommitCallbacks(execute=True):
+            self._record(self.ho_employee, self.october, amount='10000')
+        self._assert_imported(imported, advance)
+
+    def test_the_excess_advance_records_the_approval_in_erp(self):
+        record = self._record(self.ho_employee, self.period, amount='60000', acknowledge_over_cap=True)
+        with mock.patch(IMPORT) as imported, \
+                mock.patch('django.db.transaction.on_commit', side_effect=lambda fn, **kw: None) as hook:
+            response, _ = self._resolve_payroll(record, amount='60000')
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            for call in hook.call_args_list:
+                if 'schedule_emergency_chain' in call.args[0].__qualname__:
+                    call.args[0]()
+        record.refresh_from_db()
+        self._assert_imported(imported, record.excess_advance)
+
+    def test_erp_failing_leaves_the_advance_approved(self):
+        with mock.patch(IMPORT, side_effect=ERPSignatoryError('ERP down')), \
+                self.captureOnCommitCallbacks(execute=True):
+            record = self._record_and_raise()
+        self.assertEqual(record.salary_advance.status, 'APPROVED')
+
+    def test_an_existing_chain_is_left_alone(self):
+        record = self._record_and_raise()
+        with mock.patch(IMPORT, side_effect=ERPSignatoryError('Approvals already exist for this task')):
+            self.assertTrue(rules.push_emergency_chain(record.salary_advance))
+
+    def test_a_voided_advance_can_be_rejected_corrected_and_raised_again(self):
+        record = self._record_and_raise()
+        first = record.salary_advance
+        response = self._disburse_advance(first)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertIn('Void', self.handler.rejection_refusal(first.pk))
+        with mock.patch(f'{CLIENT}.reverse_voucher', return_value={'outcome': 'reversed'}):
+            response = self.client.post(
+                f'/api/service_payroll/salary-advances/{response.data["disbursement_id"]}'
+                '/void-disbursement/', {'reason': 'Wrong amount'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        self.assertIsNone(self.handler.rejection_refusal(first.pk))
+        self.handler.on_rejected(first.pk, {'actor': 'MD001'})
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_UNRESOLVED)
+        self.assertTrue(self.client.get(f'{BASE}{record.pk}/fetch/').data['can_edit'])
+        self.assertIsNone(rules.reapproval_refusal(SalaryAdvance.objects.get(pk=first.pk)))
+
+        response = self.client.patch(f'{BASE}{record.pk}/update/', {'amount': '800'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIn('edited', self.handler.approval_refusal(first.pk))
+
+        response, _ = self._start_advance(record)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        record.refresh_from_db()
+        second = record.salary_advance
+        self.assertNotEqual(second.pk, first.pk)
+        self.assertEqual((second.status, second.advance_amount), ('APPROVED', Decimal('800.00')))
+
+        self.assertIn('another advance', self.handler.approval_refusal(first.pk))
+        self.handler.on_approved(first.pk, {'actor': 'MD001'})
+        first.refresh_from_db()
+        self.assertEqual(first.status, 'REJECTED')
+
+        self.assertEqual(self._disburse_advance(second).status_code, status.HTTP_201_CREATED)
+        record.refresh_from_db()
+        self.assertEqual(record.status, Record.STATUS_RESOLVED)
+        # Still refused once nothing is open for the period any more.
+        self.assertIn('another advance', self.handler.approval_refusal(first.pk))
+
+    def test_the_backfill_writes_only_with_apply(self):
+        record = self._record_and_raise()
+        self._advance('APPROVED', employee=self.site_employee)  # no emergency: left out
+        with mock.patch(IMPORT) as imported:
+            call_command('backfill_emergency_signatories', stdout=StringIO())
+            imported.assert_not_called()
+            call_command('backfill_emergency_signatories', '--apply', stdout=StringIO())
+        self._assert_imported(imported, record.salary_advance)
