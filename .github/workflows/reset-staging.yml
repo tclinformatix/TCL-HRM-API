@@ -29,7 +29,7 @@ jobs:
           command_timeout: 45m
           script: |
             set -eo pipefail
-            bash /root/app/nexora/staging/hrm-api/deploy/staging/reset.sh
+            bash /srv/nexora-staging/hrm-api/deploy/staging/reset.sh
       - name: Tell the app's repository, which then tests against staging
         if: vars.APP_DISPATCH_READY == 'true'
         env:

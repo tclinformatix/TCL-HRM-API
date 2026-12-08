@@ -3,9 +3,15 @@ Description=Nexora staging: web app
 After=network.target
 
 [Service]
-WorkingDirectory=/root/app/nexora/staging/frontend
-# npm comes from nvm, as on production.
-ExecStart=/bin/bash -c '. /root/.nvm/nvm.sh && exec npx next start -H 127.0.0.1 -p 3900'
+User=nexora-staging
+Group=nexora-staging
+NoNewPrivileges=yes
+ProtectSystem=full
+# Production lives in /root.
+ProtectHome=yes
+WorkingDirectory=/srv/nexora-staging/frontend
+# npm comes from nvm, installed for this user (README.md).
+ExecStart=/bin/bash -c '. /srv/nexora-staging/.nvm/nvm.sh && exec npx next start -H 127.0.0.1 -p 3900'
 Restart=always
 RestartSec=5
 Slice=nexora-staging.slice
