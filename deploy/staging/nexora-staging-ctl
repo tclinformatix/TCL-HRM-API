@@ -19,8 +19,8 @@ case $1 in
   # The host also runs production and has run out of memory before.
   build-web)
     systemd-run --wait --pipe --collect --uid=nexora-staging --gid=nexora-staging \
-      -p MemoryMax=3G -p OOMScoreAdjust=800 -p NoNewPrivileges=yes -p ProtectHome=yes -p ProtectSystem=full \
-      --setenv=HOME=/srv/nexora-staging --working-directory=/srv/nexora-staging/frontend \
+      -p MemoryMax=4G -p OOMScoreAdjust=800 -p NoNewPrivileges=yes -p ProtectHome=yes -p ProtectSystem=full \
+      --setenv=HOME=/srv/nexora-staging --setenv=NODE_OPTIONS=--max-old-space-size=3072 --working-directory=/srv/nexora-staging/frontend \
       /bin/bash -c '. /srv/nexora-staging/.nvm/nvm.sh && npm run build' ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac
