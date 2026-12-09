@@ -35,7 +35,7 @@ if [ "${1:-}" = --nginx ]; then
   # A file nginx rejects would stop production's next reload too: take it out again.
   nginx -t || { rm /etc/nginx/sites-enabled/nexora-staging; echo "nginx rejected it; removed."; exit 1; }
   systemctl reload nginx
-  certbot --nginx -d staging-hrm-api.$DOMAIN -d staging-erp-api.$DOMAIN -d staging-hrm.$DOMAIN -d staging-ai.$DOMAIN
+  certbot --nginx --non-interactive --redirect -d staging-hrm-api.$DOMAIN -d staging-erp-api.$DOMAIN -d staging-hrm.$DOMAIN -d staging-ai.$DOMAIN
   exit
 fi
 
