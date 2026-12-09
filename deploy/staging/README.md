@@ -56,12 +56,14 @@ memory and 15 GB of disk are free (`free -h`, `df -h`).
    bash /root/nexora-staging-setup/deploy/staging/setup.sh --user
 
    sudo -iu nexora-staging          # until the `exit` below
-   git config --global credential.helper store
-   # Asked once for a password: a fine-grained token, Contents: read-only, these four repositories.
-   git clone -b staging https://github.com/tclinformatix/TCL-HRM-API.git hrm-api
-   git clone -b staging https://github.com/tclinformatix/TCL-NEXORA-ERP-API.git erp-api
-   git clone -b staging https://github.com/tclinformatix/TCL-AGENTIC-AI.git ai
-   git clone -b staging https://github.com/tclinformatix/TCL-HRM-SITE.git frontend
+   # One read-only deploy key per repository (GitHub allows a key on one repository only):
+   for r in hrm-api erp-api ai frontend; do ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/repo-$r; done
+   # ~/.ssh/config: a `Host github-<r>` block per key (HostName github.com, IdentityFile
+   # ~/.ssh/repo-<r>, IdentitiesOnly yes). Add each .pub as a deploy key, write access off.
+   git clone -b staging git@github-hrm-api:tclinformatix/TCL-HRM-API.git hrm-api
+   git clone -b staging git@github-erp-api:tclinformatix/TCL-NEXORA-ERP-API.git erp-api
+   git clone -b staging git@github-ai:tclinformatix/TCL-AGENTIC-AI.git ai
+   git clone -b staging git@github-frontend:tclinformatix/TCL-HRM-SITE.git frontend
    ```
 
    Still as that user, install [nvm](https://github.com/nvm-sh/nvm#install--update-script) and
