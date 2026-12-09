@@ -1,5 +1,9 @@
 # Staging
 
+The developer guide (commands before pushing, deploying, releasing, the setup record) is the
+Developer Book chapter *Part V — Delivery & Operations → CI/CD and staging*
+(`Nexora Developer Documentations/NEXORA DELIVERY/ci-cd-and-staging/`).
+
 A copy of Nexora on the production server, for testing: its own databases, Redis indices,
 services and host names, filled with a fictional company.
 
@@ -112,7 +116,7 @@ memory and 15 GB of disk are free (`free -h`, `df -h`).
   `redis-cli -a ... INFO keyspace` for indices 0 to 5 (counts drift a little with traffic;
   none may drop to nothing) and a few row counts in production's databases.
 - <https://staging-hrm.tclinformatix.com> signs in as MTX1001 and lists 51 employees.
-- The app's Nightly workflow, started by hand, passes "App against staging API".
+- The app's *Staging checks* workflow (`nightly.yml`), started by hand, passes "App against staging API".
 
 ## When something is wrong
 
