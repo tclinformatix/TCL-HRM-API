@@ -87,7 +87,7 @@ systemctl restart nexora-staging-redis
 
 for app in hrm-api erp-api ai; do
   staging bash -ec "cd $app
-    [ -x venv/bin/python ] || python3.11 -m venv venv
+    [ -x venv/bin/python ] || python3 -m venv venv   # 3.12, as production
     venv/bin/pip install --quiet -r requirements.txt gunicorn
     mkdir -p static staticfiles Media_Files logs
     if [ $app = erp-api ]; then mkdir -p nexora_erp/static nexora_erp/logs; fi

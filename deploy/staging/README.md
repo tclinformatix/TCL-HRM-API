@@ -52,7 +52,7 @@ memory and 15 GB of disk are free (`free -h`, `df -h`).
    change ever runs as root.
 
    ```bash
-   git clone -b staging https://github.com/tclinformatix/TCL-HRM-API.git /root/nexora-staging-setup
+   git clone -b staging git@github.com:tclinformatix/TCL-HRM-API.git /root/nexora-staging-setup  # root's key
    bash /root/nexora-staging-setup/deploy/staging/setup.sh --user
 
    sudo -iu nexora-staging          # until the `exit` below
