@@ -41,19 +41,44 @@ ADVANCE_IN_FLIGHT = ('DRAFT', 'PENDING', 'APPROVED', 'PARTIALLY_DISBURSED')
 ADVANCE_PAID_OUT = ('DISBURSED', 'PAID', 'RECOVERED')
 ADVANCE_DEAD = ('REJECTED', 'CANCELLED')
 
-#: The record a payroll payment is being made *from*, so the payment hook can tell a
-#: payment made on the record's page from one made anywhere else.
-_resolving = ContextVar('emergency_record_resolving', default=None)
+#: The records a payroll payment is being made *from* (a frozenset of ids), so the payment
+#: hook can tell a payment made from a record — on its page, or several ticked on the list —
+#: from one made anywhere else.
+_resolving = ContextVar('emergency_record_resolving', default=frozenset())
 
 
-def resolving_record_id():
-    """The record whose page is making a payroll payment right now, or ``None``."""
+def resolving_ids():
+    """Ids of the records making a payroll payment right now (empty when none)."""
     return _resolving.get()
 
 
+def resolving_record_id(employee_id=None):
+    """The record making a payroll payment right now, or ``None``.
+
+    With several records resolving at once (a bulk payment), ``employee_id`` - the payment's
+    employee FK value - says which of them is this employee's.
+    """
+    ids = _resolving.get()
+    if not ids:
+        return None
+    if len(ids) == 1:
+        return next(iter(ids))
+    if employee_id is None:
+        return None
+    return (Record.objects.filter(pk__in=ids, employee_id=employee_id)
+            .values_list('pk', flat=True).first())
+
+
 @contextmanager
-def resolving(record_id):
-    token = _resolving.set(record_id)
+def resolving(records):
+    """Mark ``records`` - one id, or several - as the ones a payroll payment is made from."""
+    if records is None:
+        ids = frozenset()
+    elif isinstance(records, (list, tuple, set, frozenset)):
+        ids = frozenset(r for r in records if r is not None)
+    else:
+        ids = frozenset([records])
+    token = _resolving.set(ids)
     try:
         yield
     finally:
@@ -148,7 +173,7 @@ def _target(record):
         from service_payroll.utils.utils_payroll_payment_collection.resolution import (
             paying_request_id,
         )
-        if _resolving.get() == record.pk:
+        if record.pk in _resolving.get():
             source = Record.SOURCE_RECORD
         elif paying_request_id() is not None or _paid_by_early_payout_request(payroll):
             # An early payout request paying through its own mark-as-paid is only marked PAID
@@ -244,9 +269,9 @@ def on_payment_recorded(payment):
     )
 
     period_id = payment.payroll_run.pay_period_id
-    resolving_id = _resolving.get()
+    resolving_now = _resolving.get()
     for record in open_records_for(payment.employee_id, period_id):
-        if record.pk == resolving_id:
+        if record.pk in resolving_now:
             record.payroll_payment = payment
             record.payroll_record = payment.payroll_record
             record.resolution_source = Record.SOURCE_RECORD

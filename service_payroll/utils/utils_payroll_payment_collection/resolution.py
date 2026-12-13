@@ -93,7 +93,7 @@ def on_payment_recorded(payment):
     from service_payroll.utils.utils_emergency_advance_payout.resolution import (
         resolving_record_id,
     )
-    emergency_id = resolving_record_id()
+    emergency_id = resolving_record_id(payment.employee_id)
 
     now = timezone.now()
     for collection in collections:
