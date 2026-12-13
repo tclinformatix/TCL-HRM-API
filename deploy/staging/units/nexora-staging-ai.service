@@ -1,11 +1,18 @@
 [Unit]
 Description=Nexora staging: AI
-After=network.target postgresql.service redis-server.service
+After=network.target postgresql.service nexora-staging-redis.service
 
 [Service]
-WorkingDirectory=/root/app/nexora/staging/ai
+User=nexora-staging
+Group=nexora-staging
+NoNewPrivileges=yes
+ProtectSystem=full
+# Production lives in /root.
+ProtectHome=yes
+RuntimeDirectory=nexora-staging-ai
+WorkingDirectory=/srv/nexora-staging/ai
 Environment=DJANGO_SETTINGS_MODULE=nexora_ai.settings.staging PROJECT_ENVIRONMENT=staging
-ExecStart=/root/app/nexora/staging/ai/venv/bin/uvicorn nexora_ai.asgi:application --uds /run/nexora-staging-ai.sock
+ExecStart=/srv/nexora-staging/ai/venv/bin/uvicorn nexora_ai.asgi:application --uds /run/nexora-staging-ai/app.sock
 Restart=always
 RestartSec=5
 # The host also runs production and has run out of memory before: staging is

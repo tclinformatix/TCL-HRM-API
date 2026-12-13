@@ -34,7 +34,7 @@ jobs:
           command_timeout: 45m
           script: |
             set -eo pipefail
-            cd /root/app/nexora/staging/hrm-api
+            cd /srv/nexora-staging/hrm-api
             git fetch origin staging
             git reset --hard origin/staging
             venv/bin/pip install -r requirements.txt --quiet
@@ -42,7 +42,7 @@ jobs:
             venv/bin/python manage.py migrate --noinput
             venv/bin/python manage.py register_sync_schedules
             venv/bin/python manage.py register_attendance_schedules
-            systemctl restart nexora-staging-hrm nexora-staging-hrm-worker nexora-staging-hrm-beat
+            sudo /usr/local/sbin/nexora-staging-ctl hrm
             # Once the web and ERP are up this finds every permission; before that,
             # what it can. The seeder then grants the demo user all there are.
             venv/bin/python manage.py reconcile_permissions --apply || true
