@@ -10,9 +10,10 @@ PROD_DATABASE_PASSWORD='CHANGE_ME'
 PROD_DATABASE_HOST='127.0.0.1'
 PROD_DATABASE_PORT='5432'
 
-# The shared Redis; the index is fixed in settings/staging.py.
+# Staging's own Redis, which setup.sh starts with this password. The same random value in
+# all three, not production's. The index is fixed in settings/staging.py.
 VPS_SERVER_IP='127.0.0.1'
-REDIS_SERVER_PORT='6379'
+REDIS_SERVER_PORT='6390'
 REDIS_SERVER_PASSWORD='CHANGE_ME'
 
 # The same random value in hrm-api, erp-api and ai; not production's.

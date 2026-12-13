@@ -1,11 +1,17 @@
 [Unit]
 Description=Nexora staging: HRM Celery worker
-After=network.target postgresql.service redis-server.service
+After=network.target postgresql.service nexora-staging-redis.service
 
 [Service]
-WorkingDirectory=/root/app/nexora/staging/hrm-api
+User=nexora-staging
+Group=nexora-staging
+NoNewPrivileges=yes
+ProtectSystem=full
+# Production lives in /root.
+ProtectHome=yes
+WorkingDirectory=/srv/nexora-staging/hrm-api
 Environment=DJANGO_SETTINGS_MODULE=tcl_hrm_api.settings.staging PROJECT_ENVIRONMENT=staging
-ExecStart=/root/app/nexora/staging/hrm-api/venv/bin/celery -A tcl_hrm_api worker -Q staging_hrm_queue -c 1 -n staging-hrm@%%h -l info
+ExecStart=/srv/nexora-staging/hrm-api/venv/bin/celery -A tcl_hrm_api worker -Q staging_hrm_queue -c 1 -n staging-hrm@%%h -l info
 Restart=always
 RestartSec=5
 # The host also runs production and has run out of memory before: staging is

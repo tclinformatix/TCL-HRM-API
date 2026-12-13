@@ -187,6 +187,7 @@ class EmployeeLoanViewSetTestCase(BaseLoanAPITestCase):
             'loan_date': date.today().isoformat(),
             'repayment_start_date': (date.today() + timedelta(days=30)).isoformat(),
             'total_installments': 18,
+            'reason': 'Home repair',
             'remarks': 'New loan application'
         }
 
@@ -430,6 +431,7 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
             'loan_date': date.today().isoformat(),
             'repayment_start_date': (date.today() + timedelta(days=30)).isoformat(),
             'total_installments': 12,
+            'reason': 'Medical expenses',
             'status': 'PENDING'
         }
 
@@ -452,6 +454,7 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
             'loan_date': date.today().isoformat(),
             'repayment_start_date': (date.today() - timedelta(days=1)).isoformat(),  # Before loan date
             'total_installments': 12,
+            'reason': 'Medical expenses',
             'status': 'PENDING'
         }
 
@@ -460,6 +463,56 @@ class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         # Field errors are flattened into one 'error' string by the view layer.
         self.assertEqual(response.data['error'], 'Repayment start date cannot be before loan date.')
+
+    def _reason_payload(self, **overrides):
+        data = {
+            'employee': self.employee.employee_id,
+            'loan_type': self.loan_type.id,
+            'loan_amount': '10000.00',
+            'interest_rate': '10.00',
+            'loan_date': date.today().isoformat(),
+            'repayment_start_date': (date.today() + timedelta(days=30)).isoformat(),
+            'total_installments': 12,
+            'reason': 'Medical expenses',
+        }
+        data.update(overrides)
+        return data
+
+    def test_loan_create_requires_reason(self):
+        """A loan cannot be created without a reason; whitespace does not count."""
+        url = '/api/service_payroll/loan/create/'
+        for bad in (None, '', '   '):
+            data = self._reason_payload()
+            if bad is None:
+                data.pop('reason')
+            else:
+                data['reason'] = bad
+            response = self.client.post(url, data, format='json')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, bad)
+            self.assertIn('Reason is required', response.data['error'])
+
+    def test_loan_create_stores_trimmed_reason(self):
+        url = '/api/service_payroll/loan/create/'
+        response = self.client.post(url, self._reason_payload(reason='  School fees  '), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(EmployeeLoan.objects.get(pk=response.data['id']).reason, 'School fees')
+
+    def test_loan_update_cannot_blank_reason(self):
+        """An edit may not clear the reason, but an edit that omits it is accepted."""
+        from service_payroll.serializers import EmployeeLoanSerializer
+        loan = EmployeeLoan.objects.create(
+            employee=self.employee, loan_type=self.loan_type,
+            loan_amount=Decimal('10000.00'), interest_rate=Decimal('10.00'),
+            loan_date=date.today(), total_installments=12,
+            installment_amount=Decimal('916.67'), remaining_balance=Decimal('10000.00'),
+            status='DRAFT', reason='Medical expenses',
+        )
+        blanked = EmployeeLoanSerializer(instance=loan, data={'reason': '  '}, partial=True)
+        self.assertFalse(blanked.is_valid())
+        self.assertIn('reason', blanked.errors)
+
+        omitted = EmployeeLoanSerializer(instance=loan, data={'remarks': 'note'}, partial=True)
+        self.assertTrue(omitted.is_valid(), omitted.errors)
 
     def test_unauthenticated_access(self):
         """Test unauthenticated access to endpoints"""
@@ -535,6 +588,7 @@ class LoanIntegrationTestCase(BaseLoanAPITestCase):
             'loan_date': date.today().isoformat(),
             'repayment_start_date': (date.today() + timedelta(days=30)).isoformat(),
             'total_installments': 10,
+            'reason': 'Integration test reason',
             'remarks': 'Integration test loan'
         }
 

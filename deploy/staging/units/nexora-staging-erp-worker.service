@@ -1,11 +1,17 @@
 [Unit]
 Description=Nexora staging: ERP Celery worker
-After=network.target postgresql.service redis-server.service
+After=network.target postgresql.service nexora-staging-redis.service
 
 [Service]
-WorkingDirectory=/root/app/nexora/staging/erp-api
+User=nexora-staging
+Group=nexora-staging
+NoNewPrivileges=yes
+ProtectSystem=full
+# Production lives in /root.
+ProtectHome=yes
+WorkingDirectory=/srv/nexora-staging/erp-api
 Environment=DJANGO_SETTINGS_MODULE=nexora_erp.settings.staging PROJECT_ENVIRONMENT=staging
-ExecStart=/root/app/nexora/staging/erp-api/venv/bin/celery -A nexora_erp worker -Q staging_erp_queue -c 1 -n staging-erp@%%h -l info
+ExecStart=/srv/nexora-staging/erp-api/venv/bin/celery -A nexora_erp worker -Q staging_erp_queue -c 1 -n staging-erp@%%h -l info
 Restart=always
 RestartSec=5
 # The host also runs production and has run out of memory before: staging is

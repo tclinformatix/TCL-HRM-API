@@ -3163,6 +3163,15 @@ class EmployeeLoanSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
 
     def validate(self, data):
         """Cross-field validation"""
+        # The reason is mandatory on every create, and an edit may not blank it. An edit
+        # that leaves `reason` out of the payload is let through so partial updates from
+        # elsewhere — and loans that predate the rule — are not rejected for it.
+        if not self.instance or 'reason' in data:
+            reason = (data.get('reason') or '').strip()
+            if not reason:
+                raise serializers.ValidationError({'reason': ['Reason is required.']})
+            data['reason'] = reason
+
         loan_date = data.get('loan_date')
         repayment_start_date = data.get('repayment_start_date')
 

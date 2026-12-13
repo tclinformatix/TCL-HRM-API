@@ -1,0 +1,20 @@
+[Unit]
+Description=Nexora staging: Redis
+After=network.target
+
+[Service]
+User=nexora-staging
+Group=nexora-staging
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+# Written by setup.sh. Staging's own, so that it needs no password to production's.
+ExecStart=/usr/bin/redis-server /srv/nexora-staging/redis/redis.conf
+Restart=always
+RestartSec=5
+Slice=nexora-staging.slice
+MemoryMax=300M
+OOMScoreAdjust=800
+
+[Install]
+WantedBy=multi-user.target

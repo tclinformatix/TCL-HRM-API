@@ -171,3 +171,6 @@ logs/
 *.dump
 *.dump.gz
 *.bak
+
+# Pre-True-Test .env originals, restored when the campaign ends
+.env.pre-truetest
