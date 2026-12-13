@@ -15,3 +15,6 @@ sudo /usr/local/sbin/nexora-staging-ctl hrm
 venv/bin/python manage.py reconcile_permissions --apply || true
 set -a; . ../demo.env; set +a
 venv/bin/python manage.py seed_demo_company
+# The default employee role, held by every employee: without it the
+# Default Permissions page has nothing to show. Idempotent.
+venv/bin/python manage.py seed_default_permissions --apply
