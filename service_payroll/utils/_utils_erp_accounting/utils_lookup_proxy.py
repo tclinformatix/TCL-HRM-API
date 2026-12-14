@@ -161,6 +161,11 @@ class ERPDisbursementLookupMixin(ERPLookupProxyBase):
         return self._cheque_books(request)
 
     @require_permission(DISBURSING_FEATURES, ['disburse'])
+    @action(detail=False, methods=['get'], url_path='erp-cheque-leaves')
+    def erp_cheque_leaves(self, request):
+        return self._cheque_leaves(request)
+
+    @require_permission(DISBURSING_FEATURES, ['disburse'])
     @action(detail=False, methods=['get'], url_path='erp-cost-centers')
     def erp_cost_centers(self, request):
         return self._cost_centers(request)

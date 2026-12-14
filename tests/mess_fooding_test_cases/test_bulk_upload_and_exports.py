@@ -9,6 +9,7 @@ to round-trip -- download it, fill it in, upload it back.
 """
 import datetime as dt
 import io
+import re
 import shutil
 import tempfile
 from decimal import Decimal
@@ -21,6 +22,7 @@ from bulk_operations.constants import BulkJobStatus
 from bulk_operations.models import BulkUploadJob, BulkUploadJobRow
 from bulk_operations.templates_engine.xlsx_builder import DATA_START_ROW, HEADER_ROW
 from mess_fooding.models import MessFoodingDebited
+from service_payroll.models import PayrollRecord, PayrollRun
 from mess_fooding.util.mess_fooding_debited_excel_util import (
     _COL_AMOUNT, _COL_EMP, _ROW_CREDITED, _ROW_DATA_START, _ROW_DEBITED, _ROW_NET_BALANCE,
 )
@@ -327,3 +329,167 @@ class PdfExportTest(MessFoodingTestBase):
                                mess_fooding_header_id=self.annex_header.pk)
 
         self.assertGreaterEqual(response.status_code, 400)
+
+
+def _page_count(pdf_bytes):
+    """ReportLab writes page objects uncompressed; count them without a PDF reader."""
+    return len(re.findall(rb'/Type /Page\b(?!s)', pdf_bytes))
+
+
+class SummaryPdfExportTest(MessFoodingTestBase):
+    """The pay-period summary: a disbursement summary page, then each location's report."""
+
+    def export(self, user=None, **params):
+        return self.api(user or self.root).get(f'{HEADERS}export-summary-pdf/', params)
+
+    def util_for(self, user):
+        request = RequestFactory().get('/')
+        request.user = user
+        return MessFoodingHeaderUtil(request)
+
+    def test_requires_a_pay_period(self):
+        self.assertEqual(self.export().status_code, 400)
+
+    def test_rejects_ids_that_are_not_numbers(self):
+        response = self.export(pay_period_id=self.period.pk, mess_fooding_header_ids='1,abc')
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_exports_a_summary_page_then_a_report_per_location(self):
+        self.credit(self.header, '1000', day=1)
+        self.credit(self.header, '500', day=2)
+        self.debit(self.header, self.cook, '300')
+        self.credit(self.annex_header, '700')
+
+        response = self.export(
+            pay_period_id=self.period.pk,
+            mess_fooding_header_ids=f'{self.header.pk},{self.annex_header.pk}',
+        )
+
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertTrue(response.content.startswith(b'%PDF'))
+        self.assertEqual(_page_count(response.content), 3)
+        # The matrix page is landscape; the two location reports keep portrait.
+        boxes = re.findall(rb'/MediaBox \[ 0 0 ([\d.]+) ([\d.]+) \]', response.content)
+        self.assertEqual(sum(1 for w, h in boxes if float(w) > float(h)), 1)
+        self.assertEqual(sum(1 for w, h in boxes if float(w) < float(h)), 2)
+
+    def test_without_ids_every_header_of_the_period_is_included(self):
+        self.credit(self.header, '1000')
+        self.credit(self.annex_header, '700')
+
+        response = self.export(pay_period_id=self.period.pk)
+
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        self.assertEqual(_page_count(response.content), 3)
+
+    def test_only_the_chosen_locations_are_exported(self):
+        self.credit(self.header, '1000')
+        self.credit(self.annex_header, '700')
+
+        response = self.export(pay_period_id=self.period.pk, mess_fooding_header_ids=str(self.header.pk))
+
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        self.assertEqual(_page_count(response.content), 2)
+
+    def test_headers_outside_the_callers_scope_are_left_out(self):
+        """Alice is granted Alpha HQ only; naming the Annex header exports nothing."""
+        self.credit(self.annex_header, '700')
+
+        buffer = self.util_for(self.alice).export_summary_pdf(
+            self.period.pk, header_pks=[self.annex_header.pk],
+        )
+
+        self.assertIsNone(buffer)
+
+    def test_a_period_with_no_headers_is_a_404(self):
+        empty = self.pay_period(self.alpha, 'September 2026', dt.date(2026, 9, 1), dt.date(2026, 9, 30))
+
+        response = self.export(pay_period_id=empty.pk)
+
+        self.assertEqual(response.status_code, 404, getattr(response, 'data', None))
+
+    def test_location_matrix(self):
+        """Rows are mess locations, columns employees' working locations."""
+        annex_cook = self.employee(self.alpha, self.alpha_annex)
+        self.debit(self.header, self.cook, '300')
+        self.debit(self.header, annex_cook, '200')
+        self.debit(self.annex_header, self.clerk, '100')
+        self.debit(self.annex_header, annex_cook, '50.50')
+
+        util = self.util_for(self.root)
+        headers = list(util._export_headers(self.period.pk).order_by('mess_fooding__location__name'))
+        contexts = [util._build_context([header], {}) for header in headers]
+        matrix = util._location_matrix(contexts)
+
+        self.assertEqual(matrix['rows'], ['Alpha Annex', 'Alpha HQ'])
+        self.assertEqual(matrix['columns'], ['Alpha Annex', 'Alpha HQ'])
+        self.assertEqual(matrix['cells'], {
+            ('Alpha HQ', 'Alpha HQ'): Decimal('300'),
+            ('Alpha HQ', 'Alpha Annex'): Decimal('200'),
+            ('Alpha Annex', 'Alpha HQ'): Decimal('100'),
+            ('Alpha Annex', 'Alpha Annex'): Decimal('50.50'),
+        })
+        self.assertEqual(matrix['row_totals'], {'Alpha Annex': Decimal('150.50'), 'Alpha HQ': Decimal('500')})
+        self.assertEqual(matrix['col_totals'], {'Alpha Annex': Decimal('250.50'), 'Alpha HQ': Decimal('400')})
+        self.assertEqual(matrix['grand_total'], Decimal('650.50'))
+
+
+class PeriodSalaryLocationTest(MessFoodingTestBase):
+    """
+    The export groups employees by their salary location for the pay period: the location
+    frozen on that period's payroll record, else (payroll not run yet) the employee's current
+    salary location, else working location.
+    """
+
+    def context(self):
+        request = RequestFactory().get('/')
+        request.user = self.root
+        return MessFoodingHeaderUtil(request).export_context(self.period.pk, self.header.pk)
+
+    def locations(self):
+        return [e['location'] for e in self.context()['table_data']['Alpha HQ']['debited_entries']]
+
+    def record(self, employee, location, status='APPROVED'):
+        run = PayrollRun.objects.create(
+            company=self.alpha, pay_period=self.period, run_name=f'July {status}', status=status,
+        )
+        record = PayrollRecord.objects.create(payroll_run=run, employee=employee, base_salary=30000)
+        # The snapshot is taken on insert; set it as a recalculation or admin correction would.
+        PayrollRecord.objects.filter(pk=record.pk).update(payroll_location=location)
+        return record
+
+    def test_uses_the_location_on_the_periods_payroll_record(self):
+        """Cook works at HQ but was paid against the Annex that period."""
+        self.debit(self.header, self.cook, '300')
+        self.record(self.cook, self.alpha_annex)
+
+        self.assertEqual(self.locations(), ['Alpha Annex'])
+        self.assertEqual(self.context()['summary'], {'Alpha Annex': {'total_debited': Decimal('300')}})
+
+    def test_a_later_transfer_does_not_move_a_past_period(self):
+        self.debit(self.header, self.cook, '300')
+        self.record(self.cook, self.alpha_annex)
+        self.cook.employee_salary_location = self.alpha_hq
+        self.cook.save(update_fields=['employee_salary_location'])
+
+        self.assertEqual(self.locations(), ['Alpha Annex'])
+
+    def test_cancelled_runs_are_ignored(self):
+        self.debit(self.header, self.cook, '300')
+        self.record(self.cook, self.alpha_annex, status='CANCELLED')
+
+        self.assertEqual(self.locations(), ['Alpha HQ'])
+
+    def test_before_payroll_runs_the_current_salary_location_is_used(self):
+        self.debit(self.header, self.cook, '300')
+        self.cook.employee_salary_location = self.alpha_annex
+        self.cook.save(update_fields=['employee_salary_location'])
+
+        self.assertEqual(self.locations(), ['Alpha Annex'])
+
+    def test_with_no_salary_location_the_working_location_is_used(self):
+        self.debit(self.header, self.cook, '300')
+
+        self.assertEqual(self.locations(), ['Alpha HQ'])
