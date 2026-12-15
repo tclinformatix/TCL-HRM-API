@@ -26,7 +26,7 @@ from .pdf_base import BasePDFExportUtil
 from .text_safety import UNICODE_FONT
 from .sections import (
     FMT_INT, FMT_MONEY, FMT_NUMBER, FMT_PERCENT, FMT_DATE, NUMERIC_FORMATS,
-    is_marker, is_group_row, is_subtotal_row,
+    is_marker, is_group_row, is_subtotal_row, resolve_totals,
 )
 
 GRID_COLOR = colors.HexColor('#9aa0a6')
@@ -148,22 +148,6 @@ class SectionReportPDFExportUtil(BasePDFExportUtil):
         # ``.title()`` — entity-escaping them would corrupt that. Values are
         # live data and get the full escape inside the parent.
         return super()._build_info_table_element(info_data, header_name)
-
-    @staticmethod
-    def _resolve_totals(totals, rows):
-        """
-        ``'sum'`` is a live-formula sentinel for Excel; the PDF has to print a
-        number, so add the column up here. Group/subtotal marker rows are never
-        part of that sum — they already carry a subtotal of their own.
-        """
-        resolved = {}
-        plain_rows = [row for row in rows if not is_marker(row)]
-        for key, spec in (totals or {}).items():
-            if spec == 'sum':
-                resolved[key] = sum((to_decimal(row.get(key)) for row in plain_rows), to_decimal(0))
-            else:
-                resolved[key] = spec
-        return resolved
 
     def _col_widths(self, columns, available=None):
         """Scale each column's relative ``width`` share onto the printable width."""
@@ -299,7 +283,7 @@ class SectionReportPDFExportUtil(BasePDFExportUtil):
 
         has_total = bool(totals)
         if has_total:
-            resolved = self._resolve_totals(totals, rows)
+            resolved = resolve_totals(totals, rows)
             line = []
             for position, col in enumerate(display_columns):
                 if position == 0:
