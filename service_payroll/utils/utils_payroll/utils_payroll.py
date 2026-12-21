@@ -39,7 +39,7 @@ from business_company.models import Company,CompanyLocation
 import io
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, A4,A3,legal
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak, KeepInFrame
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from django.http import HttpResponse
@@ -6942,7 +6942,27 @@ class PayrollRunExportUtils:
                         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
                     ]))
 
-                    elements.append(signatory_table)
+                    # The signatories always close page one, at its foot. Page one's
+                    # content (header and summary tables) is shrunk only when it does
+                    # not fit above them; the gap left over pushes them to the bottom.
+                    frame_width = doc.width - 12    # the frame's default 6pt side padding
+                    frame_height = doc.height - 12  # and its 6pt top/bottom padding
+                    _, signatory_height = signatory_table.wrap(frame_width, frame_height)
+                    content_height = frame_height - signatory_height - 2
+                    page_one = KeepInFrame(
+                        frame_width, content_height, content=list(elements),
+                        mode='shrink', hAlign='CENTER', vAlign='TOP',
+                    )
+                    # KeepInFrame measures its content against a canvas, so lend it one.
+                    from reportlab.pdfgen.canvas import Canvas
+                    _, page_one_height = page_one.wrapOn(
+                        Canvas(io.BytesIO(), pagesize=page_size), frame_width, content_height
+                    )
+                    elements[:] = [
+                        page_one,
+                        Spacer(1, max(0, content_height - page_one_height)),
+                        signatory_table,
+                    ]
 
             except Exception as e:
                 import traceback
