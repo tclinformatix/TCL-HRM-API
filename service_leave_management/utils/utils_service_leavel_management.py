@@ -971,9 +971,17 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         )
 
         for policy in policies:
+            balance = balance_map.get(policy.id)
+            # Days this year a new request could still draw on (pending requests
+            # already deducted). Special leave has no balance row, so it reports None.
+            available_leave_days = (
+                ServiceLeaveManagementUtils.usable_leave_days(employee, balance, current_year)
+                if balance else None
+            )
             policy_detail = {
                 'id':policy.id,
-                'leave_type':policy.leave_type
+                'leave_type':policy.leave_type,
+                'available_leave_days': available_leave_days,
             }
             if include_details:
                 policy_detail['terms_and_conditions'] = policy.terms_and_conditions
@@ -993,13 +1001,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
                 eligible_policies.append(policy_detail)
                 continue
-            balance = balance_map.get(policy.id)
-
             # Offer a policy only when it has days a request could actually draw on;
             # callers that want the full list regardless pass allow_finished_leave_balance.
-            if balance and (allow_finished_leave_balance
-                            or ServiceLeaveManagementUtils.usable_leave_days(
-                                employee, balance, current_year) > 0):
+            if balance and (allow_finished_leave_balance or available_leave_days > 0):
                 eligible_policies.append(policy_detail)
 
         return eligible_policies
