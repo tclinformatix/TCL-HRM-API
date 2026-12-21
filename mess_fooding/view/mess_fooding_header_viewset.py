@@ -5,7 +5,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from ..util.mess_fooding_header_util import MessFoodingHeaderUtil
+from ..util.mess_fooding_header_util import BULK_ACTION_LIMIT, MessFoodingHeaderUtil
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import (
     HistoryNotFound,
@@ -183,6 +183,59 @@ class MessFoodingHeaderViewSet(viewsets.ViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"Error exporting mess fooding header PDF: {flatten_error(e)}", exc_info=True)
+            return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission([permission_name], ['export'])
+    @action(detail=False, methods=["GET"], url_path="export-summary-pdf", permission_classes=[IsAuthenticated])
+    def export_summary_pdf(self, request):
+        """
+        A pay period's summary PDF: a disbursement summary of the chosen locations, then each
+        location's own report. ``mess_fooding_header_ids`` (comma-separated) picks the
+        headers; left out, every header of the period the caller can see is included.
+        """
+        try:
+            pay_period_id = request.query_params.get('pay_period_id')
+            company_id = request.query_params.get('company_id') or None
+            raw_ids = (request.query_params.get('mess_fooding_header_ids') or '').strip()
+
+            if not pay_period_id:
+                return Response({"error": "Pay Period ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+            header_ids = None
+            if raw_ids:
+                try:
+                    header_ids = sorted({int(part) for part in raw_ids.split(',') if part.strip()})
+                except ValueError:
+                    return Response(
+                        {"error": "mess_fooding_header_ids must be a comma-separated list of IDs."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if len(header_ids) > BULK_ACTION_LIMIT:
+                    return Response(
+                        {"error": f"At most {BULK_ACTION_LIMIT} locations can be exported at once."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            buffer = self._util(request).export_summary_pdf(
+                pay_period_pk=pay_period_id,
+                header_pks=header_ids,
+                company_id=company_id,
+            )
+
+            if buffer is None:
+                return Response({"error": "No mess fooding records found for the given filters."}, status=status.HTTP_404_NOT_FOUND)
+
+            filename = f"Mess_Fooding_Summary_{now().strftime('%Y%m%d_%H%M%S')}.pdf"
+            response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            return response
+
+        except VALIDATION_ERRORS as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except ObjectDoesNotExist as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            logger.error(f"Error exporting mess fooding summary PDF: {flatten_error(e)}", exc_info=True)
             return Response({"error": flatten_error(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission([permission_name],['audit-view'])

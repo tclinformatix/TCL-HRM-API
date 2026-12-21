@@ -13,29 +13,29 @@ try:
     import firebase_admin
     from firebase_admin import credentials, messaging, exceptions as firebase_exceptions
     FIREBASE_AVAILABLE = True
-    # FCM's answer for a token that will never work again.
-    DEAD_TOKEN_ERRORS = (
+    # FCM's answer for an FID that will never work again.
+    DEAD_FID_ERRORS = (
         messaging.UnregisteredError,
         messaging.SenderIdMismatchError,
     )
 except ImportError:
     FIREBASE_AVAILABLE = False
-    DEAD_TOKEN_ERRORS = ()
+    DEAD_FID_ERRORS = ()
 
-def _is_dead_token_error(error):
+def _is_dead_fid_error(error):
     """
-    FCM's answer for a token that will never work again. INVALID_ARGUMENT also
-    covers a malformed message, which says nothing about the token, so it only
-    counts when FCM blames the token itself.
+    FCM's answer for an FID that will never work again. INVALID_ARGUMENT also
+    covers a malformed message, which says nothing about the FID, so it only
+    counts when FCM blames the FID itself.
     """
-    if isinstance(error, DEAD_TOKEN_ERRORS):
+    if isinstance(error, DEAD_FID_ERRORS):
         return True
     if FIREBASE_AVAILABLE and isinstance(error, firebase_exceptions.InvalidArgumentError):
-        return 'registration token' in str(error).lower()
+        return 'installation id' in str(error).lower()
     return False
 
 
-# Tokens per send_each_for_multicast call.
+# FIDs per send_each_for_multicast call.
 FCM_MULTICAST_LIMIT = 500
 
 logger = logging.getLogger(__name__)
@@ -436,7 +436,7 @@ class NotificationService:
         """
         Push one user notification to every active device of its recipient.
 
-        Returns the number of devices it reached. Tokens FCM reports as gone
+        Returns the number of devices it reached. FIDs FCM reports as gone
         are switched off; transient failures leave them alone.
         """
         if not FIREBASE_AVAILABLE or not firebase_admin._apps:
@@ -451,10 +451,10 @@ class NotificationService:
         user = user_notification.notification_to
         notification = user_notification.notification
         from .devices import live_device_cutoff
-        tokens = list(FCMDevice.objects
-                      .filter(user=user, is_active=True, updated_at__gte=live_device_cutoff())
-                      .values_list('token', flat=True))
-        if not tokens:
+        fids = list(FCMDevice.objects
+                    .filter(user=user, is_active=True, updated_at__gte=live_device_cutoff())
+                    .values_list('fid', flat=True))
+        if not fids:
             return 0
 
         description = notification.description or ''
@@ -468,11 +468,11 @@ class NotificationService:
         }
 
         delivered = 0
-        dead_tokens = []
-        for start in range(0, len(tokens), FCM_MULTICAST_LIMIT):
-            batch = tokens[start:start + FCM_MULTICAST_LIMIT]
+        dead_fids = []
+        for start in range(0, len(fids), FCM_MULTICAST_LIMIT):
+            batch = fids[start:start + FCM_MULTICAST_LIMIT]
             message = messaging.MulticastMessage(
-                tokens=batch,
+                fids=batch,
                 notification=messaging.Notification(title=notification.title, body=body),
                 data=data,
                 android=messaging.AndroidConfig(
@@ -497,15 +497,15 @@ class NotificationService:
                 continue
 
             delivered += response.success_count
-            for token, result in zip(batch, response.responses):
+            for fid, result in zip(batch, response.responses):
                 if not result.success:
-                    if _is_dead_token_error(result.exception):
-                        dead_tokens.append(token)
+                    if _is_dead_fid_error(result.exception):
+                        dead_fids.append(fid)
                     else:
-                        logger.warning("FCM delivery failed (token kept): %s", result.exception)
+                        logger.warning("FCM delivery failed (FID kept): %s", result.exception)
 
-        if dead_tokens:
-            FCMDevice.objects.filter(token__in=dead_tokens).update(is_active=False)
+        if dead_fids:
+            FCMDevice.objects.filter(fid__in=dead_fids).update(is_active=False)
 
         if delivered:
             user_notification.push_sent = True

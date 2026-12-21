@@ -122,9 +122,10 @@ def creation_state(employee, pay_period, exclude_record_id=None):
     acknowledged by the user), and payroll recovers the excess, carrying forward what does
     not fit.
 
-    Nothing can be recorded (``blocked_reason``) only when the period has already been paid -
-    the salary disbursed in full, or an advance for it paid out - or another record is open
-    for it.
+    Nothing can be recorded (``blocked_reason``) only when the salary for the period has
+    already been disbursed in full, or another record is open for it. An advance for the
+    period that is already paid out does not block: the rest of the limit can still be asked
+    for, as a further advance.
     """
     from service_payroll.utils.utils_salary_advance.utils_advance_headroom import (
         AdvanceHeadroom, headroom_for,
@@ -168,8 +169,12 @@ def creation_state(employee, pay_period, exclude_record_id=None):
                      'Work from that one instead.')
     paid_out = rules.disbursed_advance(employee, pay_period)
     if paid_out:
-        return block(f'Salary advance #{paid_out.pk} for {pay_period.period_name} has already been '
-                     'disbursed. Raise the record against the next pay period instead.')
+        # Not a block: what is left of the limit can still be asked for. The headroom (and,
+        # on the payroll route, the salary still owed) already counts this advance.
+        state['warnings'].append(
+            f'Salary advance #{paid_out.pk} ({money(paid_out.advance_amount):,.2f}) for '
+            f'{pay_period.period_name} is already disbursed. This record is for what is left; '
+            'the limit shown already counts that advance.')
     adopt = rules.adoptable_advance(employee, pay_period, exclude_record_id)
 
     if run and payroll and run.status == 'APPROVED':
@@ -187,7 +192,8 @@ def creation_state(employee, pay_period, exclude_record_id=None):
             request = snapshot['early_payout_request']
             state['warnings'].append(f'An early payout request (#{request["id"]}, '
                                      f'{request["status_display"].lower()}) is already open for this '
-                                     'salary. Paying it there will resolve this record too.')
+                                     'salary. Pay from either one: paying it there resolves this '
+                                     'record, and paying the full salary from this record closes it.')
         if adopt:
             state['warnings'].append(
                 f'Salary advance #{adopt.pk} ({adopt.get_status_display().lower()}) is open for '
@@ -387,15 +393,16 @@ def resolution_state(record):
         elif snapshot['outstanding'] is not None and snapshot['outstanding'] <= ZERO:
             act(BLOCKED)
             blocked_reason = 'Nothing is left to pay on this salary.'
-        elif snapshot['early_payout_request']:
-            req = snapshot['early_payout_request']
-            act(BLOCKED)
-            blocked_reason = (f'Early payout request #{req["id"]} ({req["status_display"].lower()}) is '
-                              'open for this salary. Pay or reject it there; paying it resolves this '
-                              'record.')
         else:
             act(PAY_FROM_PAYROLL, f'{run.run_name} is approved. Pay the employee from it now '
                                   'through payroll disbursement.')
+            if snapshot['early_payout_request']:
+                # Either side may pay: there is one salary and one voucher. Paying it in full
+                # here closes the request; paying the request resolves this record.
+                req = snapshot['early_payout_request']
+                action['hint'] += (f' Early payout request #{req["id"]} '
+                                   f'({req["status_display"].lower()}) is open for the same salary; '
+                                   'paying it in full here closes that request too.')
             excess = money(record.amount) - money(snapshot['outstanding'] or ZERO)
             if snapshot['outstanding'] is not None and excess > ZERO:
                 from .rules import recovery_period_from

@@ -65,6 +65,10 @@ class WorkShiftUtils(AuditLogMixin):
                     Q(department__name__icontains=search)
                 )
 
+            # location/department are M2M: the joins above yield one row per
+            # matching related row, so the same shift repeats without distinct().
+            queryset = queryset.distinct()
+
             paginator = Pagination()
             page = paginator.paginate_queryset(queryset, self.request)
             serializer = WorkShiftListSerializer(page, many=True)

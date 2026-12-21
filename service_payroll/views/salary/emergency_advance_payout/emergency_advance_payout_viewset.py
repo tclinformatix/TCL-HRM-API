@@ -107,6 +107,36 @@ class EmergencyAdvancePayoutViewSet(AuditLogMixin, viewsets.ViewSet):
     def start_advance(self, request, pk=None):
         return self._run(lambda: EmergencyAdvancePayoutUtils(request).start_advance(pk), ok=status.HTTP_201_CREATED)
 
+    @require_permission([permission], ['view'])
+    @action(detail=False, methods=['GET'])
+    def bulk_resolution(self, request):
+        """Where each of ``ids`` stands now - what a bulk action on the list acts on."""
+        return self._run(lambda: EmergencyAdvancePayoutUtils(request).bulk_resolution())
+
+    @require_permission([permission], ['resolve'])
+    @require_permission(DISBURSEMENT_FEATURES, ['mark-as-pay'])
+    @action(detail=False, methods=['POST'])
+    def bulk_resolve_via_payroll(self, request):
+        """Pay several records of one payroll run on one voucher; all or nothing."""
+        try:
+            return Response(EmergencyAdvancePayoutUtils(request).bulk_resolve_via_payroll(),
+                            status=status.HTTP_200_OK)
+        except (ERPAccountingError, DjangoValidationError, DRFValidationError) as e:
+            body = {'error': flatten_error(e)}
+            if getattr(e, 'rows', None) is not None:
+                body['rows'] = e.rows
+            return Response(body, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({'error': f'Failed to pay from payroll: {flatten_error(e)}'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @require_permission([permission], ['resolve'])
+    @require_permission(['salary-advance-management'], ['create'])
+    @action(detail=False, methods=['POST'])
+    def bulk_start_advance(self, request):
+        """Raise the advances of several records; each is raised or reported on its own."""
+        return self._run(lambda: EmergencyAdvancePayoutUtils(request).bulk_start_advance())
+
     @require_permission([permission], ['create'])
     @action(detail=False, methods=['POST'])
     def create_record(self, request):

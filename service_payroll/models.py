@@ -4376,6 +4376,11 @@ class PayrollPaymentCollection(models.Model):
     # utils_payroll_payment_collection.resolution.
     auto_closed_from = models.CharField(max_length=20, null=True, blank=True)
     auto_closed_at = models.DateTimeField(null=True, blank=True)
+    # The emergency record whose payment closed it, when that is what paid the salary.
+    # Cleared with ``auto_closed_from`` when the payment is reversed.
+    closed_by_emergency_record = models.ForeignKey(
+        'EmergencyAdvancePayout', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='closed_early_payout_requests')
 
     class Meta:
         verbose_name = 'Payroll Payment Collection Request'

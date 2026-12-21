@@ -26,6 +26,8 @@ from ..serializers.salary_increment_request_serializer import (
     SalaryIncrementRequestListSerializer,
     SalaryIncrementRequestUpdateSerializer,
 )
+from .utils_approvers import approver_ids, requesting_employee_id
+from .utils_notifications import notify_hr_of_request
 
 MODEL_NAME = 'SalaryIncrementRequest'
 
@@ -194,6 +196,10 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
                 record_id=salary_increment_request.id,
                 changes={'action': 'submit', **_audit_snapshot(salary_increment_request)}
             )
+            submitter = self.request.user.username
+            transaction.on_commit(
+                lambda: notify_hr_of_request(salary_increment_request, 'submitted', actor=submitter)
+            )
             return self._detail(salary_increment_request)
         except Exception:
             raise
@@ -217,15 +223,12 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
         salary_increment_request.status = 'pending'
         salary_increment_request.save(update_fields=['status', 'current_salary'])
 
-        line_managers = salary_increment_request._get_line_managers(employee) or []
-        department_heads = salary_increment_request._get_department_heads(employee) or []
         ERPSignatoryClient().create_approvals(
             task_type=SIGNATORY_TASK_TYPE,
             hrm_object_id=salary_increment_request.pk,
             company_id=company.id,
             submitter_employee_id=self._submitter_employee_id(salary_increment_request),
-            line_manager_employee_ids=[m.employee_id for m in line_managers if m.pk != employee.pk],
-            department_head_employee_ids=[h.employee_id for h in department_heads if h.pk != employee.pk],
+            **approver_ids(employee),
             status='pending',
             # Display-only in ERP's Approval Center. HR may be the submitter, so the
             # employee getting the increment is named in the payload.
@@ -417,9 +420,5 @@ class SalaryIncrementManagementUtils(_SalaryIncrementRequestUtils):
             raise
 
     def _submitter_employee_id(self, salary_increment_request):
-        # HR files the request, so HR is the submitter. ERP rejects a submitter it has no
-        # employee snapshot for, so a non-employee HR account submits without one.
-        submitter_employee_id = self.request.user.username
-        if not EmployeeBasicInformation.objects.filter(employee_id=submitter_employee_id).exists():
-            return None
-        return submitter_employee_id
+        # HR files the request, so HR is the submitter.
+        return requesting_employee_id(self.request)

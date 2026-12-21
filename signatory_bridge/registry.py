@@ -54,6 +54,16 @@ class SignatoryTaskHandler:
         """
         return None
 
+    def rejection_refusal(self, hrm_object_id):
+        """
+        Why the task may not be rejected right now, or None.
+
+        The same question for a rejection or an override-reject
+        (``SignatoryRejectionPrecheckView``): a record whose effects cannot be undone
+        refuses here, so ERP does not record a rejection HRM would ignore. Read-only.
+        """
+        return None
+
     # ------------------------------------------------------------------ helpers
 
     @staticmethod

@@ -143,10 +143,13 @@ class SelfServiceFlowTest(SalaryAppraisalTestBase):
         response = self.client_for(self.subject_user).post(f'{REQUESTS}create/', self.draft_payload(), format='json')
         self.assertEqual(response.status_code, 400)
 
-    def test_requires_company_settings(self):
+    def test_works_without_company_settings(self):
         self.settings.delete()
-        response = self.client_for(self.subject_user).post(f'{REQUESTS}create/', self.draft_payload(), format='json')
-        self.assertEqual(response.status_code, 400)
+        salary_increment_request = self.create_own(effective_from=str(self.today))
+        self.submit(salary_increment_request)
+        with mock.patch('salary_appraisal.tasks.apply_salary_increment.delay'):
+            get_task_handler(TASK_TYPE).on_approved(salary_increment_request.pk, {})
+        self.assertTrue(apply_salary_increment.run(salary_increment_request.pk)['success'])
 
     def test_draft_is_editable_and_recalculates(self):
         salary_increment_request = self.create_own()
@@ -375,16 +378,17 @@ class HRSalaryAppraisalTest(SalaryAppraisalTestBase):
         payload.update(overrides)
         return payload
 
-    def test_create_snapshots_current_state_and_schedules(self):
+    def test_create_snapshots_current_state_and_waits_for_approval(self):
         response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', self.payload(), format='json')
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data['schedule'], 'scheduled')
         appraisal = SalaryAppraisal.objects.get(pk=response.data['id'])
+        self.assertEqual(appraisal.approval_status, 'draft')
+        self.assertIsNone(response.data['workflow_status'])
         self.assertEqual(appraisal.current_salary, Decimal('10000.00'))
         self.assertEqual(appraisal.final_salary, Decimal('10500.00'))
         self.assertEqual(appraisal.current_salary_structure, self.structure)
         self.assertEqual(appraisal.final_salary_structure, self.structure)
-        self.assertTrue(PeriodicTask.objects.filter(name=f'apply_salary_appraisal_{appraisal.pk}').exists())
+        self.assertFalse(PeriodicTask.objects.filter(name=f'apply_salary_appraisal_{appraisal.pk}').exists())
 
     def test_create_with_final_salary_keeps_it_exactly(self):
         payload = self.payload(final_salary='17391.30')
@@ -414,9 +418,13 @@ class HRSalaryAppraisalTest(SalaryAppraisalTestBase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(Decimal(response.data['final_salary']), Decimal('17391.30'))
 
-    def test_exclude_adds_the_employee_to_the_skip_list(self):
+    def test_exclude_reaches_the_skip_list_only_on_approval(self):
         response = self.client_for(self.hr_user).post(f'{HR_APPRAISALS}create/', self.payload(exclude=True), format='json')
         self.assertEqual(response.status_code, 201, response.data)
+        self.assertTrue(response.data['is_skipped_from_policy'])
+        self.assertFalse(self.settings.skip_employees.filter(pk=self.subject.pk).exists())
+        SalaryAppraisal.objects.update(approval_status='pending')
+        get_task_handler('salary_appraisal').on_approved(response.data['id'], {})
         self.assertTrue(self.settings.skip_employees.filter(pk=self.subject.pk).exists())
 
     def test_validation(self):
@@ -432,17 +440,16 @@ class HRSalaryAppraisalTest(SalaryAppraisalTestBase):
         }.items():
             self.assertEqual(client.post(f'{HR_APPRAISALS}create/', payload, format='json').status_code, 400, label)
 
-    def test_update_reschedules_and_delete_cancels(self):
+    def test_a_draft_can_be_updated_and_deleted(self):
         client = self.client_for(self.hr_user)
         appraisal_id = client.post(f'{HR_APPRAISALS}create/', self.payload(), format='json').data['id']
         new_date = self.today + dt.timedelta(days=20)
         response = client.patch(f'{HR_APPRAISALS}{appraisal_id}/update/', {'change_by': '10', 'effective_from': str(new_date)}, format='json')
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(Decimal(response.data['final_salary']), Decimal('11000.00'))
-        self.assertEqual(PeriodicTask.objects.filter(name=f'apply_salary_appraisal_{appraisal_id}').count(), 1)
 
         self.assertEqual(client.delete(f'{HR_APPRAISALS}{appraisal_id}/delete/').status_code, 200)
-        self.assertFalse(PeriodicTask.objects.filter(name=f'apply_salary_appraisal_{appraisal_id}').exists())
+        self.assertFalse(SalaryAppraisal.objects.filter(pk=appraisal_id).exists())
 
     def test_an_applied_appraisal_is_locked(self):
         client = self.client_for(self.hr_user)
@@ -480,6 +487,7 @@ class HRSalaryAppraisalTest(SalaryAppraisalTestBase):
         self.assertEqual(appraisal.change_by, Decimal('0'))
         self.assertEqual(appraisal.final_salary, Decimal('10000.00'))
 
+        appraisal.approval_status = 'approved'
         if not appraisal.is_applied:
             self.assertTrue(apply_appraisal(appraisal)['success'])
         self.subject.refresh_from_db()
@@ -633,7 +641,9 @@ class CompanySettingsTest(SalaryAppraisalTestBase):
         task = PeriodicTask.objects.get(name=f'salary_appraisal_policy_{self.alpha.id}')
         self.assertEqual(task.task, 'salary_appraisal.tasks.apply_company_salary_increment_policy')
 
-    def test_settings_with_requests_cannot_be_deleted(self):
-        self.create_own()
+    def test_deleting_settings_keeps_the_requests(self):
+        request = self.create_own()
+        SalaryIncrementRequest.objects.update(salary_increment_settings=self.settings)  # as older requests are
         response = self.client_for(self.hr_user).delete(f'{SETTINGS}{self.settings.pk}/delete/')
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(SalaryIncrementRequest.objects.filter(pk=request.pk).exists())

@@ -12,6 +12,9 @@ from business_company.models import Designation,Company
 from notification.utils.service import notification_service
 from manage_permissions.models import Permission
 from manage_permissions.utils.util_manage_permission import ManagePermission
+from .utils.utils_notifications import (
+    EMPLOYEE_PAGE, notify_employee, notify_hr_of_appraisal, notify_hr_of_request, page_link,
+)
 from .utils.utils_schedule import appraisal_task_name, cancel as cancel_schedule, increment_task_name
 
 @shared_task(bind=True,max_retries=3)
@@ -227,32 +230,20 @@ def apply_salary_increment(self, salary_increment_request_id):
 
 def _notify_employee_increment_applied(salary_request, employee):
     """
-    Helper function to notify employee that their salary increment has been applied
+    Helper function to notify the employee and HR that a salary increment has been applied
     """
-    try:
-        import os
-        
-        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = '?'
-        else:
-            link = '?'
-        
-        title = "Salary Increment Applied"
-        description = f"Your salary increment has been applied. New salary: {salary_request.final_salary}"
-        
-        if salary_request.final_designation:
-            description += f". New designation: {salary_request.final_designation.title}"
-        
-        notification = notification_service.create_notification(
-            title=title,
-            link=link,
-            description=description,
-            company=employee.employee_company
+    description = f"Your salary increment has been applied. New salary: {salary_request.final_salary}"
+    if salary_request.final_designation:
+        description += f". New designation: {salary_request.final_designation.title}"
+
+    def send():
+        notify_employee(
+            employee, "Salary Increment Applied", description,
+            page_link(EMPLOYEE_PAGE, employee.employee_company_id, salary_request.pk),
         )
-        notification_service.send_to_user(notification, employee.employee_id)
-        
-    except Exception as e:
-        print(f"Notification error: {str(e)}")
+        notify_hr_of_request(salary_request, 'applied')
+    transaction.on_commit(send)
+
 
 def apply_appraisal(salary_appraisal):
     """
@@ -264,6 +255,11 @@ def apply_appraisal(salary_appraisal):
         return {
             'success': False,
             'error': 'Salary appraisal has already been applied'
+        }
+    if not salary_appraisal.may_be_applied:
+        return {
+            'success': False,
+            'error': f'Salary appraisal is not approved. Status: {salary_appraisal.approval_status}'
         }
 
     employee = salary_appraisal.employee
@@ -345,8 +341,11 @@ def apply_appraisal(salary_appraisal):
     salary_appraisal.applied_at = timezone.now()
     salary_appraisal.save(update_fields=['is_applied', 'applied_at', 'updated_at'])
 
-    # 5. Send notification to employee
-    _notify_employee_appraisal_applied(salary_appraisal, employee)
+    # 5. Notify: the employee for an automated appraisal, HR for one HR raised
+    if salary_appraisal.auto_created:
+        _notify_employee_appraisal_applied(salary_appraisal, employee)
+    else:
+        transaction.on_commit(lambda: notify_hr_of_appraisal(salary_appraisal, 'applied'))
 
     return {
         'success': True,
@@ -397,38 +396,23 @@ def apply_salary_appraisal(self, salary_appraisal_id):
 
 def _notify_employee_appraisal_applied(salary_appraisal, employee):
     """
-    Helper function to notify employee that their salary appraisal has been applied
+    Helper function to notify the employee that their automated appraisal has been applied
     """
-    try:
-        if os.environ.get('PROJECT_ENVIRONMENT') == 'development':
-            link = '?'
-        else:
-            link = '?'
-        
-        salary_text = {
-            'increment': 'Salary Increment',
-            'decrement': 'Salary Adjustment',
-        }.get(salary_appraisal.appraisal_type)
-        if salary_appraisal.action_type in ('promotion', 'demotion'):
-            action_text = salary_appraisal.get_action_type_display()
-            title = f"{action_text} & {salary_text} Applied" if salary_text else f"{action_text} Applied"
-            description = f"Your {action_text.lower()} has been applied."
-        else:
-            title = f"{salary_text or 'Salary Change'} Applied"
-            description = f"Your {(salary_text or 'salary change').lower()} has been applied."
+    salary_text = {
+        'increment': 'Salary Increment',
+        'decrement': 'Salary Adjustment',
+    }.get(salary_appraisal.appraisal_type)
+    if salary_appraisal.action_type in ('promotion', 'demotion'):
+        action_text = salary_appraisal.get_action_type_display()
+        title = f"{action_text} & {salary_text} Applied" if salary_text else f"{action_text} Applied"
+        description = f"Your {action_text.lower()} has been applied."
+    else:
+        title = f"{salary_text or 'Salary Change'} Applied"
+        description = f"Your {(salary_text or 'salary change').lower()} has been applied."
 
-        if salary_appraisal.final_designation:
-            description += f" Designation: {salary_appraisal.final_designation.title}."
-        if salary_text:
-            description += f" New salary: {salary_appraisal.final_salary}."
-        
-        notification = notification_service.create_notification(
-            title=title,
-            link=link,
-            description=description,
-            company=employee.employee_company
-        )
-        notification_service.send_to_user(notification, employee.employee_id)
-        
-    except Exception as e:
-        print(f"Notification error: {str(e)}")
+    if salary_appraisal.final_designation:
+        description += f" Designation: {salary_appraisal.final_designation.title}."
+    if salary_text:
+        description += f" New salary: {salary_appraisal.final_salary}."
+
+    transaction.on_commit(lambda: notify_employee(employee, title, description, '?'))

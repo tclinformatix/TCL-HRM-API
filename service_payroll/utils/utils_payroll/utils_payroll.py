@@ -39,7 +39,7 @@ from business_company.models import Company,CompanyLocation
 import io
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, A4,A3,legal
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak, KeepInFrame
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from django.http import HttpResponse
@@ -2280,6 +2280,55 @@ class PayrollUtils(AuditLogMixin):
         'advance_deductions', 'outstanding_deductions',
     )
 
+    #: Ends the formula of an unpaid line item whose amount an operator typed.
+    MANUAL_FORMULA_SUFFIX = '(manual)'
+
+    @staticmethod
+    def _apply_manual_unpaid(earned, base_salary, pay_period, requested, stored, kept):
+        """``earned`` with the operator's unpaid amounts in place of the computed ones.
+
+        ``requested`` is the ``unpaid_attendance`` posted by the sheet, of which only the
+        figures differing from ``stored`` are edits; ``kept`` is ``{description: amount}``
+        typed in an earlier save that still applies. A typed zero keeps its line item, so
+        it is remembered like any other typed figure.
+        """
+        statuses = attendance_rules.OPERATOR_UNPAID_STATUSES
+        manual = {key: value for key, value in kept.items() if key in statuses}
+        manual.update(PayrollUtils._operator_edits_only(
+            {key: value for key, value in (requested or {}).items()
+             if key in statuses and value not in (None, '')},
+            stored,
+        ))
+        if not manual:
+            return earned
+
+        computed = {item['description'] for item in earned['unpaid_items']}
+        unpaid_items = [i for i in earned['unpaid_items'] if i['description'] not in manual]
+        for description, value in manual.items():
+            amount = max(Decimal('0'), Decimal(str(round_taka(value))))
+            if not amount and description not in computed:
+                continue
+            unpaid_items.append({
+                'line_item_type': attendance_rules.line_item_type(statuses[description], pay_period),
+                'description': description,
+                'amount': amount,
+                'explanation': 'Set manually. Not paid - shown for information, not deducted.',
+                'formula': f'{amount:.2f} {PayrollUtils.MANUAL_FORMULA_SUFFIX}',
+            })
+
+        salary = Decimal(str(base_salary))
+        total_unpaid = sum((Decimal(str(i['amount'])) for i in unpaid_items), Decimal('0'))
+        earned_base = max(Decimal('0'), (salary - total_unpaid).quantize(
+            Decimal('1'), rounding=ROUND_HALF_UP))
+        return {
+            **earned,
+            'unpaid_items': unpaid_items,
+            'earned_base': earned_base,
+            'explanation': 'Monthly salary less the unpaid days.',
+            'formula': (f'{salary:.2f} (monthly salary) - {total_unpaid:.2f} (unpaid days) '
+                        f'= {earned_base:.2f}'),
+        }
+
     @staticmethod
     def _earned_fields(earned):
         """The record fields that describe earned pay, or FULL basis when there is none."""
@@ -2398,8 +2447,14 @@ class PayrollUtils(AuditLogMixin):
                 original_overtime_references = {}
                 original_bonus_references = {}
                 
+                # Unpaid amounts an operator typed in an earlier save: {description: amount}.
+                manual_unpaid = {}
+
                 existing_line_items = PayrollLineItem.objects.filter(payroll_record=payroll_record)
                 for item in existing_line_items:
+                    if (item.line_item_type.startswith('MONTHLY-UNPAID-')
+                            and (item.formula or '').endswith(PayrollUtils.MANUAL_FORMULA_SUFFIX)):
+                        manual_unpaid[item.description] = item.amount
                     if item.loan:
                         original_loan_references[item.description] = item.loan
                     if item.advance:
@@ -2603,33 +2658,21 @@ class PayrollUtils(AuditLogMixin):
                         key: value for key, value in user_absent_late_deductions.items()
                         if key in overridable
                     }
-                    # The Absent Deduction is the one unpaid amount an operator may set by
-                    # hand: it replaces the computed figure and the earned base follows it
+                    # Absent, Unrecorded and Unpaid Days (Not Employed) may be set by hand: the
+                    # typed figure replaces the computed one and the earned base follows it
                     # (monthly salary - unpaid days).
-                    absent_edit = PayrollUtils._operator_edits_only(
-                        {'Absent Deduction': (record_data.get('unpaid_attendance') or {}).get('Absent Deduction')}
-                        if (record_data.get('unpaid_attendance') or {}).get('Absent Deduction') not in (None, '')
-                        else {},
-                        payroll_record.unpaid_attendance or {},
+                    unpaid_inputs_changed = base_salary != payroll_record.base_salary or any(
+                        int(getattr(payroll_record, field) or 0) != int(working_data[field] or 0)
+                        for field in ('days_present', 'days_absent', 'days_late', 'days_half_day',
+                                      'days_on_leave', 'days_unrecorded', 'unpaid_days')
                     )
-                    if 'Absent Deduction' in absent_edit:
-                        absent_amount = max(Decimal('0'), Decimal(str(absent_edit['Absent Deduction'])))
-                        unpaid_items = [i for i in earned['unpaid_items'] if i['description'] != 'Absent Deduction']
-                        if absent_amount > 0:
-                            unpaid_items.append({
-                                'line_item_type': attendance_rules.line_item_type(
-                                    attendance_rules.AttendanceStatus.ABSENT, payroll_run.pay_period),
-                                'description': 'Absent Deduction',
-                                'amount': absent_amount,
-                                'explanation': 'Set manually. Not paid - shown for information, not deducted.',
-                                'formula': f'{absent_amount:.2f} (manual)',
-                            })
-                        earned = dict(earned)
-                        earned['unpaid_items'] = unpaid_items
-                        earned['earned_base'] = max(Decimal('0'), (
-                            Decimal(str(base_salary))
-                            - sum((Decimal(str(i['amount'])) for i in unpaid_items), Decimal('0'))
-                        ).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+                    earned = PayrollUtils._apply_manual_unpaid(
+                        earned, base_salary, payroll_run.pay_period,
+                        requested=record_data.get('unpaid_attendance'),
+                        stored=payroll_record.unpaid_attendance,
+                        # An earlier typed figure stands until what it was priced from changes.
+                        kept={} if unpaid_inputs_changed else manual_unpaid,
+                    )
 
                 overtime_hours = Decimal(str(record_data.get('overtime_hours', '0.00')))
 
@@ -4436,13 +4479,14 @@ class PayrollUtils(AuditLogMixin):
                 'created_at':timezone.now()
             })
         else:
-            investments = False
-            employee_investments = EmployeeInvestments.objects.filter(employee=employee)
-            for _ in employee_investments:
-                if int(_.fiscal_year) <= int(fiscal_start_year) and _.declaration_status == 'Approved':
-                    investments = True
-                    break
-        
+            # A declaration earns the rebate only in its own fiscal year, named by the year it
+            # starts in. From the settings, like the rest of the tax: for somebody who joined
+            # during the year, fiscal_start_year is the month they joined.
+            investments = EmployeeInvestments.objects.filter(
+                employee=employee, declaration_status='Approved',
+                fiscal_year=str(payroll_settings.fiscal_start.year),
+            ).exists()
+
             rebate_amount = Decimal('0.00')
             if investments:
                 rebate_amount = Decimal((payroll_settings.rebate_percentage * annual_net_salary)/100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
@@ -6898,7 +6942,27 @@ class PayrollRunExportUtils:
                         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
                     ]))
 
-                    elements.append(signatory_table)
+                    # The signatories always close page one, at its foot. Page one's
+                    # content (header and summary tables) is shrunk only when it does
+                    # not fit above them; the gap left over pushes them to the bottom.
+                    frame_width = doc.width - 12    # the frame's default 6pt side padding
+                    frame_height = doc.height - 12  # and its 6pt top/bottom padding
+                    _, signatory_height = signatory_table.wrap(frame_width, frame_height)
+                    content_height = frame_height - signatory_height - 2
+                    page_one = KeepInFrame(
+                        frame_width, content_height, content=list(elements),
+                        mode='shrink', hAlign='CENTER', vAlign='TOP',
+                    )
+                    # KeepInFrame measures its content against a canvas, so lend it one.
+                    from reportlab.pdfgen.canvas import Canvas
+                    _, page_one_height = page_one.wrapOn(
+                        Canvas(io.BytesIO(), pagesize=page_size), frame_width, content_height
+                    )
+                    elements[:] = [
+                        page_one,
+                        Spacer(1, max(0, content_height - page_one_height)),
+                        signatory_table,
+                    ]
 
             except Exception as e:
                 import traceback

@@ -1,0 +1,7 @@
+[Unit]
+Description=Everything Nexora runs for staging
+
+[Slice]
+MemoryMax=3G
+CPUWeight=20
+IOWeight=20

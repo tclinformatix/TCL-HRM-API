@@ -1,0 +1,22 @@
+[Unit]
+Description=Nexora staging: web app
+After=network.target
+
+[Service]
+User=nexora-staging
+Group=nexora-staging
+NoNewPrivileges=yes
+ProtectSystem=full
+# Production lives in /root.
+ProtectHome=yes
+WorkingDirectory=/srv/nexora-staging/frontend
+# npm comes from nvm, installed for this user (README.md).
+ExecStart=/bin/bash -c '. /srv/nexora-staging/.nvm/nvm.sh && exec npx next start -H 127.0.0.1 -p 3900'
+Restart=always
+RestartSec=5
+Slice=nexora-staging.slice
+MemoryMax=700M
+OOMScoreAdjust=800
+
+[Install]
+WantedBy=multi-user.target

@@ -80,9 +80,12 @@ class PaymentCollectionAutoCloseTests(_EmergencyFixture):
         request.refresh_from_db()
         self.assertEqual((request.status, request.auto_closed_from), ('PAID', None))
 
-        PayrollDisbursementUtils.reverse_payments(self.run)
+        # Its own payment reversed: approved and unpaid again, payable once more.
+        with mock.patch(PUSH) as push:
+            PayrollDisbursementUtils.reverse_payments(self.run)
         request.refresh_from_db()
-        self.assertEqual(request.status, 'PAID')
+        self.assertEqual((request.status, request.auto_closed_from), ('APPROVED', None))
+        self.assertIn('approved', self._pushed(push))
 
     def test_a_reversal_restores_what_payroll_closed(self):
         request = self._request('PENDING')

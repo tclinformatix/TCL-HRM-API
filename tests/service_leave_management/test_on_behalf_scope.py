@@ -52,7 +52,7 @@ class OnBehalfScopeTests(TestCase):
         )
         self.policy = CompanyLeavePolicy.objects.create(
             company=self.company, leave_type='Annual Leave',
-            leave_days_per_year=20, max_carry_forward_days=5, is_paid=True,
+            leave_days_per_year=20, max_carry_forward_percentage=50, is_paid=True,
         )
 
     def _management(self, company_ids, location_ids):

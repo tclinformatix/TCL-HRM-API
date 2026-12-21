@@ -66,7 +66,7 @@ class ManualAttendanceLeaveSplitTest(TestCase):
         # the balance arithmetic rather than about the holiday calendar.
         self.policy = CompanyLeavePolicy.objects.create(
             company=self.company, leave_type='Casual Leave',
-            leave_days_per_year=10, max_carry_forward_days=0,
+            leave_days_per_year=10, max_carry_forward_percentage=0,
             is_paid=True, include_holidays=True,
         )
 

@@ -15,6 +15,7 @@ _SETTINGS_BY_ENVIRONMENT = {
     'production': 'tcl_hrm_api.settings.prod',
     'test': 'tcl_hrm_api.settings.test',
     'true_test': 'tcl_hrm_api.settings.true_test',
+    'staging': 'tcl_hrm_api.settings.staging',
 }
 
 DEFAULT_SETTINGS_MODULE = 'tcl_hrm_api.settings.dev'
