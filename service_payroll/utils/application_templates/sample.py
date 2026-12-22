@@ -92,7 +92,6 @@ def _payment_collection_sample_context(company):
     provident_fund = Decimal('2500.00')
     personal_loan = Decimal('1000.00')
     total_other = income_tax + provident_fund + personal_loan
-    non_tax_other = provident_fund + personal_loan
 
     net = total_income - total_other
     deductions = total_attendance + total_other
@@ -114,6 +113,9 @@ def _payment_collection_sample_context(company):
         'status': 'Approved',
         'payroll_run': 'August 2026 Payroll',
         'pay_period': 'August 2026',
+        'pay_period_month': 'August',
+        'pay_period_year': 2026,
+        'bank_details': 'Trust Bank Ltd, 1234567890123',
         'gross_salary': fmt_number(gross),
         'total_deductions': fmt_number(deductions),
         'monthly_gross': fmt_number(gross),
@@ -123,45 +125,28 @@ def _payment_collection_sample_context(company):
     request_values = {
         'payroll_run': ('Payroll Run', 'August 2026 Payroll'),
         'pay_period': ('Pay Period', 'August 2026'),
-        'amount': ('Net Wage to Collect', fmt_number(net)),
+        'amount': ('Net Salary to Collect', fmt_number(net)),
         'bank_account': ('Bank A/C & Bank', '1234567890123'),
         'reason': ('Reason', 'Salary not received in bank account'),
         'remarks': ('Remarks', '—'),
         'status': ('Status', 'Approved'),
     }
-    payroll_breakdown = {
-        'summary': [
-            {'label': 'Gross Salary', 'value': fmt_number(base)},
-            {'label': 'Total Allowance', 'value': fmt_number(total_allowance)},
-            {'label': 'Gross Pay', 'value': fmt_number(gross)},
-            {'label': 'Total Attendance Deduction', 'value': fmt_number(total_attendance)},
-            {'label': 'Total Income', 'value': fmt_number(total_income)},
-            {'label': 'Total Deduction', 'value': fmt_number(total_other)},
-            {'label': 'Net Wage', 'value': fmt_number(net)},
-        ],
-        'allowances': [
-            {'label': 'House Rent', 'value': fmt_number(house_rent)},
-            {'label': 'Medical', 'value': fmt_number(medical)},
-            {'label': 'Total Allowance', 'value': fmt_number(total_allowance)},
-        ],
-        # Attendance first, then the other deductions — tax excluded, since the
-        # letter gives it its own group below.
-        'deductions': [
-            {'label': 'Late Deduction', 'value': fmt_number(late_deduction)},
-            {'label': 'Total Attendance Deduction', 'value': fmt_number(total_attendance)},
-            {'label': 'Provident Fund', 'value': fmt_number(provident_fund)},
-            {'label': 'Personal Loan', 'value': fmt_number(personal_loan)},
-            {'label': 'Total Other Deduction (excl. Tax)',
-             'value': fmt_number(non_tax_other)},
-        ],
-        'taxes': [
-            {'label': 'Income Tax', 'value': fmt_number(income_tax)},
-            {'label': 'Total Tax', 'value': fmt_number(income_tax)},
-        ],
-        'outstanding': [
-            {'label': 'Total Outstanding This Month', 'value': fmt_number(Decimal('0.00'))},
-        ],
-    }
+    def _row(label, amount, is_total=False):
+        return {'label': label, 'value': fmt_number(amount),
+                'amount': amount, 'is_total': is_total}
+
+    # Provident fund is a recurring deduction, so it lands on the Other
+    # Deduction line that keeps the table adding up.
+    payroll_breakdown = [
+        _row('Monthly Salary', gross),
+        _row('Attendance Deduction', total_attendance),
+        _row('Gross Salary', total_income, is_total=True),
+        _row('Loan Adjustment', personal_loan),
+        _row('Advance Adjustment', Decimal('0.00')),
+        _row('Tax Deduction', income_tax),
+        _row('Other Deduction', provident_fund),
+        _row('Net Salary', net, is_total=True),
+    ]
     return {
         'module': 'PAYROLL_PAYMENT_COLLECTION',
         'record': _SampleRecord(),
