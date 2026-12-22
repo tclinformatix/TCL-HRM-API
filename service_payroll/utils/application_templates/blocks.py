@@ -34,8 +34,9 @@ BLOCK_SCHEMA = {
     'body': {'text': (str, '')},
     # A key/value grid of the request's own figures.
     'request_details': {'fields': (list, [])},
-    # Payroll payment collection: the employee's payroll breakdown for the run —
-    # allowances, deductions, taxes, outstanding balances and the net wage.
+    # Payroll payment collection: the employee's salary breakdown for the run —
+    # monthly salary down to net salary. The show_* keys are kept so saved
+    # templates still validate; the two-column breakdown no longer reads them.
     'payroll_breakdown': {
         'show_allowances': (bool, True),
         'show_deductions': (bool, True),
@@ -111,7 +112,7 @@ REQUEST_DETAIL_FIELDS = {
     'PAYROLL_PAYMENT_COLLECTION': [
         ('payroll_run', 'Payroll Run'),
         ('pay_period', 'Pay Period'),
-        ('amount', 'Net Wage to Collect'),
+        ('amount', 'Net Salary to Collect'),
         ('bank_account', 'Bank A/C & Bank'),
         ('reason', 'Reason'),
         ('remarks', 'Remarks'),
@@ -160,13 +161,14 @@ def _payroll_collection_default_blocks(module_name):
     """Starting template for a payroll payment collection application.
 
     No installment / recovery / prior-borrowing concepts here — the request is a
-    one-off "pay me the net wage you already owe me for this run", so the letter
-    leans on the payroll breakdown block instead of a repayment schedule.
+    one-off "pay me the net salary you already owe me for this run", so the letter
+    leans on the salary breakdown block instead of a repayment schedule.
     """
     body_text = (
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
-        '{{department}} department, request the collection of my net wage of '
-        '{{amount}} for **{{payroll_run}}** ({{pay_period}}).\n\n'
+        '{{department}} department, request the collection of my net salary of '
+        '**{{amount}}** for **{{payroll_run}}**. '
+        'Bank A/C & Bank: {{bank_details}}\n\n'
         'Reason: {{reason}}\n\n'
         'I confirm the amount above matches my approved payroll record for this run.'
     )
@@ -175,11 +177,12 @@ def _payroll_collection_default_blocks(module_name):
         {'type': 'ref_date', 'ref_format': '{{module_short}}/{{record_id}}/{{year}}',
          'show_date': True},
         {'type': 'recipient', 'text': 'The Managing Director\n{{company_name}}'},
-        {'type': 'subject', 'text': f'Application for {module_name}'},
+        {'type': 'subject', 'text': (
+            f'Application for {module_name} - {{{{pay_period_month}}}} {{{{pay_period_year}}}}')},
         {'type': 'salutation', 'text': 'Dear Sir/Madam,'},
         {'type': 'body', 'text': body_text},
-        {'type': 'request_details',
-         'fields': [key for key, _ in REQUEST_DETAIL_FIELDS['PAYROLL_PAYMENT_COLLECTION']]},
+        # No request_details block: the body already names the amount, period
+        # and bank account, and the Salary Breakdown carries the figures.
         {'type': 'payroll_breakdown', 'show_allowances': True, 'show_deductions': True,
          'show_taxes': True, 'show_outstanding': True},
         {'type': 'declaration', 'text': (

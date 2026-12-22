@@ -106,6 +106,14 @@ class ApplicationRenderer:
             month = placeholders.get('advance_month') or ''
             year = placeholders.get('advance_year') or ''
             rendered = f'Application for Salary Advance for {month} - {year}'
+        elif (self.module == 'PAYROLL_PAYMENT_COLLECTION'
+                and rendered.strip() == 'Application for Payroll Payment Collection'):
+            placeholders = self.context['placeholders']
+            period = ' '.join(str(part) for part in (
+                placeholders.get('pay_period_month'),
+                placeholders.get('pay_period_year')) if part)
+            if period:
+                rendered = f'{rendered.strip()} - {period}'
         return {**block, 'rendered': rendered}
 
     def _resolve_body(self, block):
@@ -180,19 +188,8 @@ class ApplicationRenderer:
                          for key in chosen if key in available]}
 
     def _resolve_payroll_breakdown(self, block):
-        data = self.context.get('payroll_breakdown') or {}
-        groups = []
-        if data.get('summary'):
-            groups.append(('Summary', data['summary']))
-        if block['show_allowances'] and data.get('allowances'):
-            groups.append(('Allowances', data['allowances']))
-        if block['show_deductions'] and data.get('deductions'):
-            groups.append(('Deductions', data['deductions']))
-        if block['show_taxes'] and data.get('taxes'):
-            groups.append(('Taxes', data['taxes']))
-        if block['show_outstanding'] and data.get('outstanding'):
-            groups.append(('Outstanding Balances', data['outstanding']))
-        return {**block, 'title': 'Payroll Breakdown', 'groups': groups}
+        rows = self.context.get('payroll_breakdown') or []
+        return {**block, 'title': 'Salary Breakdown', 'rows': rows}
 
     def _resolve_history(self, block):
         rows = self.context['history'][:max(block['limit'], 0) or None]
@@ -322,6 +319,21 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
             'BlockHeading', parent=self.styles['Normal'], fontName='Helvetica-Bold',
             fontSize=size - 0.5, alignment=TA_LEFT, leading=size * 1.3,
             textColor=accent, spaceAfter=3)
+        # The Salary Breakdown is the letter's only table of figures, so it reads
+        # at near body size rather than the dense size the wider tables need.
+        breakdown_size = 9
+        self.breakdown_cell_left = ParagraphStyle(
+            'BreakdownLeft', parent=self.dense_cell_left,
+            fontSize=breakdown_size, leading=breakdown_size + 3)
+        self.breakdown_cell_right = ParagraphStyle(
+            'BreakdownRight', parent=self.dense_cell_right,
+            fontSize=breakdown_size, leading=breakdown_size + 3)
+        self.breakdown_total_left = ParagraphStyle(
+            'BreakdownTotalLeft', parent=self.breakdown_cell_left,
+            fontName='Helvetica-Bold')
+        self.breakdown_total_right = ParagraphStyle(
+            'BreakdownTotalRight', parent=self.breakdown_cell_right,
+            fontName='Helvetica-Bold')
         self.accent = accent
 
     @staticmethod
@@ -335,7 +347,7 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
         """The shared section band, with an application's padding.
 
         A report prints a handful of these down a page it owns. An application
-        stacks Request Details, Payroll Breakdown and Approvals into what has to
+        stacks Request Details, Salary Breakdown and Approvals into what has to
         remain one sheet, so the band keeps its colour and weight but gives back
         the padding it does not need.
         """
@@ -515,7 +527,34 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
                 Spacer(1, 0.04 * inch), table, Spacer(1, 0.08 * inch)]
 
     def _draw_payroll_breakdown(self, block):
-        return self._compact_pairs_element(block['title'], block.get('groups', []))
+        """Salary Breakdown: one ``label | amount`` pair per row, totals in bold."""
+        rows = block.get('rows') or []
+        if not rows:
+            return []
+        width = self._get_available_width()
+        table_data = []
+        for row in rows:
+            is_total = row.get('is_total')
+            table_data.append([
+                Paragraph(self._escape(row['label']),
+                          self.breakdown_total_left if is_total
+                          else self.breakdown_cell_left),
+                Paragraph(self._escape(row['value']),
+                          self.breakdown_total_right if is_total
+                          else self.breakdown_cell_right),
+            ])
+        table = Table(table_data, colWidths=[width * 0.65, width * 0.35])
+        table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), 0.25, GRID_COLOR),
+            ('BOX', (0, 0), (-1, -1), 0.6, BOX_COLOR),
+            ('TOPPADDING', (0, 0), (-1, -1), 2),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        return [self._build_section_header_table(block['title']),
+                Spacer(1, 0.04 * inch), table, Spacer(1, 0.08 * inch)]
 
     def _draw_history(self, block):
         rows = block['rows']
