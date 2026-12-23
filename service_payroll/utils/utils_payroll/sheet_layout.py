@@ -505,7 +505,8 @@ def _sheet(row):
     return row.get('_sheet') or {}
 
 
-def sheet_columns(rows, compact=False, short_leave=False, tax_carried_in_tds=False):
+def sheet_columns(rows, compact=False, short_leave=False, tax_carried_in_tds=False,
+                  include_location=False):
     """Every column of the employee table for ``rows`` (export row dicts), in sheet order.
 
     ``compact`` gives the layout the PDF and Excel exports print: "Emp.ID", Benefits'
@@ -513,6 +514,8 @@ def sheet_columns(rows, compact=False, short_leave=False, tax_carried_in_tds=Fal
     deduction family (:func:`compact_deduction_columns`).
     ``short_leave`` abbreviates the leave types ("C.L"), which only the PDF does.
     ``tax_carried_in_tds`` is :func:`compact_deduction_columns`'.
+    ``include_location`` adds a Location column after Name, for a table that holds
+    several locations' employees (the per-location tables leave it out).
     """
     sheets = [_sheet(row) for row in rows]
     benefit_labels = benefit_columns(s.get('benefits') or {} for s in sheets)
@@ -525,6 +528,8 @@ def sheet_columns(rows, compact=False, short_leave=False, tax_carried_in_tds=Fal
         Column('emp_id', 'Emp.ID' if compact else 'EMP.ID', lambda r: r.get('EMP.ID', ''),
                GROUP_GENERAL, kind=TEXT, width=(30, 35)),
         Column('name', 'Name', lambda r: r.get('Name', ''), GROUP_GENERAL, kind=TEXT, width=(40, 55)),
+        *([Column('location', 'Location', lambda r: r.get('Location', ''), GROUP_GENERAL,
+                  kind=TEXT, width=(40, 55))] if include_location else []),
         Column('designation', 'Designation', lambda r: r.get('Designation', ''), GROUP_GENERAL,
                kind=TEXT, width=(35, 45)),
         Column('jdate', 'J.Date', lambda r: str(r.get('J.Date', '') or '')[:10], GROUP_GENERAL,
