@@ -77,6 +77,11 @@ class BengaliTextHandler:
         'the', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with'
     }
     
+    # Two-character Bijoy sequences that end an English run.
+    ENGLISH_BREAK_PAIRS = {
+        'Av', 'ev', 'bv', 'cv', 'dv', 'gv', 'hv', 'iv', 'jv', 'kv', 'lv', 'mv', 'nv'
+    }
+
     @classmethod
     def segment_mixed_text(cls, text):
         """
@@ -96,7 +101,7 @@ class BengaliTextHandler:
         i = 0
         
         while i < len(text):
-            print("in loop")
+            loop_start = i
             # Check for Unicode Bengali characters
             if re.match(r'[\u0980-\u09FF]', text[i]):
                 start = i
@@ -110,14 +115,13 @@ class BengaliTextHandler:
                 })
             
             # Check for clear English patterns (letters, numbers, common punctuation)
-            elif re.match(r'[a-zA-Z0-9]', text[i]):
+            elif re.match(r'[a-zA-Z0-9]', text[i]) and text[i:i+2] not in cls.ENGLISH_BREAK_PAIRS:
                 start = i
                 # Continue collecting English characters and spaces
                 while i < len(text) and re.match(r'[a-zA-Z0-9\s\.,;:!?\'"()_-]', text[i]):
                     # Stop if we hit a clear Bijoy pattern
                     if i + 1 < len(text):
-                        next_chars = text[i:i+2]
-                        if any(pattern in next_chars for pattern in ['Av', 'ev', 'bv', 'cv', 'dv', 'gv', 'hv', 'iv', 'jv', 'kv', 'lv', 'mv', 'nv']):
+                        if text[i:i+2] in cls.ENGLISH_BREAK_PAIRS:
                             break
                     i += 1
                 
@@ -161,6 +165,9 @@ class BengaliTextHandler:
                             'end': i
                         })
         
+            if i <= loop_start:
+                i = loop_start + 1
+
         # Clean up segments - merge adjacent segments of same type
         cleaned_segments = []
         for segment in segments:
@@ -331,10 +338,8 @@ class BengaliTextHandler:
         # Check for English text
         english_pattern = re.compile(r'[a-zA-Z]')
         has_english = bool(english_pattern.search(text))
-        print("here")
         # Segment the text for detailed analysis
         segments = cls.segment_mixed_text(text)
-        print(f"Segments:{segments}")
 
         # Determine primary encoding
         bijoy_chars = sum(1 for seg in segments if seg['encoding'] == 'bijoy') * len([seg['text'] for seg in segments if seg['encoding'] == 'bijoy'])

@@ -7,7 +7,6 @@ from core_hr.views.document_file_viewset import DocumentFileViewSet
 from core_hr.views.document_tag_viewset import DocumentTagViewSet
 from core_hr.views.notice_viewset_creator_side import NoticeViewSet
 from core_hr.views.document_generation_viewset import DocumentGenerationViewSet,DocumentTemplateViewSet,EmployeeDocumentTypeViewSet
-from core_hr.views.test_views import Test
 
 app_name = 'core_hr'
 
@@ -51,8 +50,6 @@ notice_routes=[
     # User notice
     path('my-notices/', NoticeViewSet.as_view({'get': 'my_notices'}), name='notice-my-notices'),
 
-    # Test
-    path('test/',Test.as_view({'get':'test'}),name='test')
 ]
 
 
