@@ -1179,6 +1179,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         - employee_ids: Comma-separated employee IDs to include (optional)
         - exclude_employee_ids: Comma-separated employee IDs to leave out (optional).
           The export modal sends whichever of the two lists is shorter, to keep the URL short.
+        - group_by: 'location' (default) prints one employee table per location; 'none' prints
+          every employee in one table, titled with the company name, with a Location column (PDF/Excel)
         - start_date: Start date for filtering (YYYY-MM-DD)
         - end_date: End date for filtering (YYYY-MM-DD)
         """
@@ -1195,6 +1197,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             start_date = request.query_params.get('start_date')
             end_date = request.query_params.get('end_date')
             system_generated = request.query_params.get('system_generated',False)
+            single_table = str(request.query_params.get('group_by', 'location')).strip().lower() == 'none'
 
             # Only an explicit "true" selects the untouched "as calculated" mirror. A missing
             # parameter used to fall through to True, so any caller that left it out was handed
@@ -1219,6 +1222,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     'payroll_run_id': payroll_run_id,
                     'start_date': start_date,
                     'end_date': end_date,
+                    'group_by': 'none' if single_table else 'location',
                 }
             )
             
@@ -1669,9 +1673,11 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             
             # Export based on format
             if export_format == 'excel':
-                return PayrollRunExportUtils._export_excel(excel_export_data,export_data, filename_base,totals_data,location_wise_summary=True)
+                return PayrollRunExportUtils._export_excel(excel_export_data,export_data, filename_base,totals_data,location_wise_summary=True,
+                                                           single_table=single_table)
             elif export_format == 'pdf':
-                return PayrollRunExportUtils._export_pdf(request,pdf_export_data, filename_base,totals_data)
+                return PayrollRunExportUtils._export_pdf(request,pdf_export_data, filename_base,totals_data,
+                                                         single_table=single_table)
             
         except Exception as e:
             # Log export failure
