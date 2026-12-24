@@ -372,6 +372,14 @@ def recompute_days(company, pairs: Iterable[tuple], *, mark_absent: bool = True,
     # buys "what did that run do, and can we undo it".
     _write_revisions(run, created_records, safe, pending_deltas)
 
+    # A calculated payroll run covering these days is now stale. Only rows whose pay
+    # fields moved: a confidence or location change alone does not alter pay.
+    from service_payroll.payroll_sync.tracking import ATTENDANCE_PAY_FIELDS, flag_attendance
+    flag_attendance(created_records, 'CREATED')
+    flag_attendance([
+        r for r in safe if ATTENDANCE_PAY_FIELDS.intersection(pending_deltas.get(r.pk) or ())
+    ])
+
     if overtime_rows:
         _sync_overtime(company, overtime_rows)
     if no_overtime_pairs:
