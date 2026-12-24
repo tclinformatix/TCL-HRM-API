@@ -116,8 +116,17 @@ class ApplicationRenderer:
                 rendered = f'{rendered.strip()} - {period}'
         return {**block, 'rendered': rendered}
 
+    #: The inline bank line older payroll-collection templates carry. The
+    #: account now prints as its own Bank Details table, so saved templates
+    #: drop the line rather than show the account twice.
+    _INLINE_BANK_LINE = re.compile(
+        r'[ \t]*Bank A/C & Bank:[ \t]*\{\{\s*bank_details\s*\}\}[ \t]*')
+
     def _resolve_body(self, block):
-        rendered = self._text(block['text'])
+        text = block['text']
+        if self.module == 'PAYROLL_PAYMENT_COLLECTION':
+            text = self._INLINE_BANK_LINE.sub('', text or '')
+        rendered = self._text(text)
         if self.module != 'LOAN':
             return {**block, 'rendered': rendered}
 
@@ -189,7 +198,9 @@ class ApplicationRenderer:
 
     def _resolve_payroll_breakdown(self, block):
         rows = self.context.get('payroll_breakdown') or []
-        return {**block, 'title': 'Salary Breakdown', 'rows': rows}
+        return {**block, 'title': 'Salary Breakdown', 'rows': rows,
+                'bank_title': 'Bank Details',
+                'bank_rows': self.context.get('bank_details') or []}
 
     def _resolve_history(self, block):
         rows = self.context['history'][:max(block['limit'], 0) or None]
@@ -527,10 +538,11 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
                 Spacer(1, 0.04 * inch), table, Spacer(1, 0.08 * inch)]
 
     def _draw_payroll_breakdown(self, block):
-        """Salary Breakdown: one ``label | amount`` pair per row, totals in bold."""
+        """Salary Breakdown: one ``label | amount`` pair per row, totals in bold,
+        followed by the Bank Details table."""
         rows = block.get('rows') or []
         if not rows:
-            return []
+            return self._bank_details_elements(block)
         width = self._get_available_width()
         table_data = []
         for row in rows:
@@ -548,12 +560,36 @@ class ApplicationPDFRenderer(DocumentPDFExportUtil):
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('GRID', (0, 0), (-1, -1), 0.25, GRID_COLOR),
             ('BOX', (0, 0), (-1, -1), 0.6, BOX_COLOR),
-            ('TOPPADDING', (0, 0), (-1, -1), 2),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+            ('TOPPADDING', (0, 0), (-1, -1), 1),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
             ('LEFTPADDING', (0, 0), (-1, -1), 4),
             ('RIGHTPADDING', (0, 0), (-1, -1), 4),
         ]))
         return [self._build_section_header_table(block['title']),
+                Spacer(1, 0.04 * inch), table, Spacer(1, 0.06 * inch),
+                *self._bank_details_elements(block)]
+
+    def _bank_details_elements(self, block):
+        """Bank Details: one ``label | value`` pair per row, in plain text."""
+        rows = block.get('bank_rows') or []
+        if not rows:
+            return []
+        width = self._get_available_width()
+        table = Table(
+            [[Paragraph(self._escape(row['label']), self.breakdown_cell_left),
+              Paragraph(self._escape(row['value']), self.breakdown_cell_left)]
+             for row in rows],
+            colWidths=[width * 0.35, width * 0.65])
+        table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), 0.25, GRID_COLOR),
+            ('BOX', (0, 0), (-1, -1), 0.6, BOX_COLOR),
+            ('TOPPADDING', (0, 0), (-1, -1), 1),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        return [self._build_section_header_table(block['bank_title']),
                 Spacer(1, 0.04 * inch), table, Spacer(1, 0.08 * inch)]
 
     def _draw_history(self, block):

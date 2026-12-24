@@ -155,6 +155,11 @@ def _payment_collection_sample_context(company):
         'placeholders': placeholders,
         'request_details': request_values,
         'payroll_breakdown': payroll_breakdown,
+        'bank_details': [
+            {'label': 'Bank Name', 'value': 'Trust Bank Ltd'},
+            {'label': 'Bank A/C Name', 'value': SAMPLE_EMPLOYEE.get('employee_name') or 'N/A'},
+            {'label': 'Bank A/C No.', 'value': '1234567890123'},
+        ],
         'salary': {},
         'salary_rows': {},
         'history': [],

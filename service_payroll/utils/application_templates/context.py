@@ -108,6 +108,7 @@ class ApplicationContextBuilder:
             'request_details': self.request_details(),
             'advance_deductions': None,
             'payroll_breakdown': self.payroll_breakdown(),
+            'bank_details': placeholder_lib.bank_detail_rows(self.employee),
             'salary': {},
             'salary_rows': {},
             'history': [],
