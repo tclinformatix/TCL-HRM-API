@@ -167,8 +167,7 @@ def _payroll_collection_default_blocks(module_name):
     body_text = (
         'I, {{employee_name}} ({{employee_id}}), working as {{designation}} in the '
         '{{department}} department, request the collection of my net salary of '
-        '**{{amount}}** for **{{payroll_run}}**. '
-        'Bank A/C & Bank: {{bank_details}}\n\n'
+        '**{{amount}}** for **{{payroll_run}}**.\n\n'
         'Reason: {{reason}}\n\n'
         'I confirm the amount above matches my approved payroll record for this run.'
     )
@@ -181,8 +180,8 @@ def _payroll_collection_default_blocks(module_name):
             f'Application for {module_name} - {{{{pay_period_month}}}} {{{{pay_period_year}}}}')},
         {'type': 'salutation', 'text': 'Dear Sir/Madam,'},
         {'type': 'body', 'text': body_text},
-        # No request_details block: the body already names the amount, period
-        # and bank account, and the Salary Breakdown carries the figures.
+        # No request_details block: the body names the amount and period, and
+        # the Salary Breakdown carries the figures, followed by Bank Details.
         {'type': 'payroll_breakdown', 'show_allowances': True, 'show_deductions': True,
          'show_taxes': True, 'show_outstanding': True},
         {'type': 'declaration', 'text': (

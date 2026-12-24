@@ -139,6 +139,23 @@ def _bank_details(employee):
     return ', '.join(part for part in (name, account) if part) or 'N/A'
 
 
+def bank_detail_rows(employee):
+    """``[{label, value}]`` for the Bank Details table under the Salary Breakdown."""
+    try:
+        bank = employee.employeebankinformation
+    except Exception:
+        bank = None
+
+    def value(field):
+        return (getattr(bank, field, None) or '').strip() or 'N/A'
+
+    return [
+        {'label': 'Bank Name', 'value': value('bank_name')},
+        {'label': 'Bank A/C Name', 'value': value('account_holder_name')},
+        {'label': 'Bank A/C No.', 'value': value('account_number')},
+    ]
+
+
 def _payroll_collection_context(record, *, employee, company, salary):
     """Placeholder values for a payroll payment collection application."""
     from django.utils.timezone import localtime, now
