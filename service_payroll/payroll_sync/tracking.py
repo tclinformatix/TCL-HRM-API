@@ -200,6 +200,42 @@ def flag_objects(objects, change_type='UPDATED'):
             _flag(source, obj, change_type, _safe_impacts(source, obj))
 
 
+#: The ``AttendanceRecord`` fields payroll prices, besides employee and date. Bulk writers
+#: that know which fields they moved pass only rows where one of these did.
+ATTENDANCE_PAY_FIELDS = frozenset({'status', 'workhours', 'overtime_hours'})
+
+
+def flag_attendance(records, change_type='UPDATED'):
+    """For the attendance sync and sweeps, which write ``AttendanceRecord`` in bulk.
+
+    Those run every day over every employee, and nearly always touch days no calculated
+    run covers. One query answers whether any of these employees has a record in a tracked
+    run overlapping these dates; only then is each row flagged. Never raises: attendance
+    must be written whatever happens here.
+    """
+    if _suppress_depth():
+        return 0
+    records = [r for r in records if getattr(r, 'pk', None) and getattr(r, 'date', None)]
+    if not records:
+        return 0
+    try:
+        from service_payroll.models import PayrollRecord
+
+        dates = [r.date for r in records]
+        if not PayrollRecord.objects.filter(
+            employee_id__in={r.employee_id for r in records},
+            payroll_run__status__in=TRACKED_RUN_STATUSES,
+            payroll_run__pay_period__start_date__lte=max(dates),
+            payroll_run__pay_period__end_date__gte=min(dates),
+        ).exists():
+            return 0
+        flag_objects(records, change_type)
+        return len(records)
+    except Exception:
+        logger.exception('payroll_sync: could not flag %d attendance record(s)', len(records))
+        return 0
+
+
 # --- signal handlers ---------------------------------------------------------------------
 
 def _snapshot(source, instance):

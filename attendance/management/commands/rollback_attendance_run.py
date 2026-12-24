@@ -219,4 +219,10 @@ class Command(BaseCommand):
                 unprotected = [r.pk for r in plan['created'] if not r.is_protected]
                 deleted, _ = AttendanceRecord.objects.filter(pk__in=unprotected).delete()
 
+        # Deletes fire signals; bulk_update does not. Restoring pay fields makes any
+        # calculated run over these days stale.
+        from service_payroll.payroll_sync.tracking import ATTENDANCE_PAY_FIELDS, flag_attendance
+        if ATTENDANCE_PAY_FIELDS & touched_fields:
+            flag_attendance(records)
+
         return len(records), deleted

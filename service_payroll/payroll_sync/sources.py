@@ -10,6 +10,12 @@ for one bonus would bury the warnings that matter.
 Disbursements are not registered separately: posting one flips its advance or loan to
 DISBURSED and voiding it flips it back, which those sources already see through ``is_live``.
 A part-payment on an advance moves its ``disbursed_amount``, which is tracked.
+
+Attendance is flagged per day: one issue per changed ``AttendanceRecord``. Approving or
+cancelling leave reaches payroll through the attendance rows it writes, and unpaid leave a
+second time through ``LeaveRequest`` itself, which the unpaid-leave count reads directly.
+The attendance sync and the late/absent sweeps write in bulk, which fires no signals; they
+call :func:`~service_payroll.payroll_sync.tracking.flag_attendance` themselves.
 """
 
 from service_payroll.utils.utils_payroll.deductions.mess_fooding import CHARGEABLE_HEADER_STATUSES
@@ -25,7 +31,9 @@ def _money(value):
 
 
 def register_all():
+    from attendance.models import AttendanceRecord
     from mess_fooding.models import MessFoodingDebited, MessFoodingHeader
+    from service_leave_management.models import LeaveRequest
     from service_payroll.models import (
         BonusRecord, EmployeeAllowance, EmployeeDeduction,
         EmployeeLoan, EmployeeSalaryStructure, EmployeeTax, OvertimeRecord, SalaryAdvance,
@@ -89,6 +97,24 @@ def register_all():
         tracked_fields=('employee_id', 'amount'),
         impacts=lambda t: [Impact(t.employee_id)],
         describe=lambda t: f'Fixed tax {_money(t.amount)}',
+    ))
+
+    # --- attendance and leave ---------------------------------------------------------
+    # The fields the calculation reads (``utils_payroll`` day counts): a lock, a note or a
+    # punch-confidence change does not move pay.
+    register_source(PayrollSource(
+        key='attendance_record', label='Attendance', model=AttendanceRecord,
+        tracked_fields=('employee_id', 'date', 'status', 'workhours', 'overtime_hours'),
+        impacts=lambda r: [Impact(r.employee_id, start=r.date, end=r.date)],
+        describe=lambda r: f'Attendance on {r.date}: {r.get_status_display()}',
+    ))
+    # Mirrors the unpaid-leave count: approved requests under an unpaid policy.
+    register_source(PayrollSource(
+        key='leave_request', label='Unpaid Leave', model=LeaveRequest,
+        is_live=lambda l: l.status == 'Approved' and not l.leave_policy.is_paid,
+        tracked_fields=('employee_id', 'leave_start_date', 'leave_end_date', 'leave_policy_id'),
+        impacts=lambda l: [Impact(l.employee_id, start=l.leave_start_date, end=l.leave_end_date)],
+        describe=lambda l: f'Unpaid leave {l.leave_start_date} to {l.leave_end_date}',
     ))
 
     # --- mess fooding ------------------------------------------------------------------
