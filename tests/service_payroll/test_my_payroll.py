@@ -148,5 +148,5 @@ class MyPayrollTests(APITestCase):
         admin = self._login('no-profile')
         self.grant(admin, 'my-payroll', 'view', 'export')
         self.client.force_authenticate(admin)
-        self.get('mine/', 400)
+        self.get('mine/', 404)
         self.get(f'{HISTORY}/preview/', 400)

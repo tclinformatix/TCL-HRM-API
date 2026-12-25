@@ -20,13 +20,14 @@ from .payroll_record_browser import BrowserResponses, NotFound, payslip_of, reco
 
 FEATURE = 'my-payroll'
 FILTERS = ('date_from', 'date_to', 'payment_status')
+NO_EMPLOYEE = 'Your login is not linked to an employee, so it has no payroll.'
 
 
-def own_profile(request):
+def own_records(request):
     employee = getattr(request.user, 'employee_profile', None)
     if employee is None:
-        raise ValidationError('Your login is not linked to an employee, so it has no payroll.')
-    return employee
+        raise NotFound(NO_EMPLOYEE)
+    return browser.employee_records(employee)
 
 
 def own_filters(params):
@@ -43,8 +44,7 @@ class MyPayrollViewSet(BrowserResponses, viewsets.ViewSet):
     def _list(self, request):
         params = own_filters(request.query_params)
         order = ('-payroll_run__pay_period__start_date', '-pk')
-        records = (browser.filter_records(
-            browser.employee_records(own_profile(request)), params, request)
+        records = (browser.filter_records(own_records(request), params, request)
             .select_related(*pr.SELECT_RELATED).prefetch_related('line_items').order_by(*order))
         page, paginator = PayrollSearch.paginate(
             request, records, PayrollSearch.record(), '', tiebreak=order)
@@ -56,7 +56,7 @@ class MyPayrollViewSet(BrowserResponses, viewsets.ViewSet):
         return self._respond('your payslip', lambda: self._retrieve(request, pk))
 
     def _retrieve(self, request, pk):
-        record = (browser.employee_records(own_profile(request))
+        record = (own_records(request)
                   .select_related(*pr.SELECT_RELATED).prefetch_related('line_items')
                   .filter(pk=pk).first())
         if record is None:
@@ -79,7 +79,9 @@ class MyPayrollHistoryReport(PayrollEmployeeHistoryReport):
         return super().build(own_filters(params))
 
     def _resolve(self, params, company):
-        employee = own_profile(self.ctx.request)
+        employee = getattr(self.ctx.request.user, 'employee_profile', None)
+        if employee is None:
+            raise ValidationError(NO_EMPLOYEE)
         return employee, browser.employee_records(employee)
 
     @staticmethod
