@@ -60,7 +60,7 @@ from ...utils.utils_payroll.utils_payroll_search import PayrollSearch
 from ...utils.utils_payroll.utils_payroll_reversal_workflow import PayrollReversalUtils
 from ...utils.utils_payroll.utils_payroll_status_guard import unwind_if_regressing
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
-from ...utils.utils_payroll import summary
+from ...utils.utils_payroll import record_browser, summary
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
@@ -137,6 +137,19 @@ def requested_employee_ids(query_params, key):
     for val in query_params.getlist(key):
         employee_ids += [part.strip() for part in str(val or '').split(',') if part.strip()]
     return employee_ids
+
+
+def _records_menu_scope(request):
+    """``Q`` for the exports Payroll Records shares with Payroll Run Management.
+
+    Whoever may export runs gets the whole run, as before. Someone who got here on the Payroll
+    Records permission alone gets the records that menu shows them: their own locations.
+    """
+    if record_browser.holds_permission(
+            request.user, record_browser.RUN_FEATURE,
+            ['export', 'export-system-generated', 'excel_export']):
+        return Q()
+    return record_browser.location_scope_q(request)
 
 
 class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
@@ -1280,6 +1293,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
+            query &= _records_menu_scope(request)
+
             # Filter by specific payroll run if provided
             if payroll_run_id:
                 try:
@@ -1761,6 +1776,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 )
 
             record_model = PayrollRecordSystemGenerated if system_generated else PayrollRecord
+            record_scope = _records_menu_scope(request)
             CASH_KEY = 'Cash Payment'
 
             loc_gross = defaultdict(lambda: Decimal('0.00'))
@@ -1786,7 +1802,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             sheet_summary = sheet_layout.SummaryAccumulator()
 
             for payroll_run in payroll_runs:
-                records = record_model.objects.filter(payroll_run=payroll_run).select_related(
+                records = record_model.objects.filter(
+                    record_scope, payroll_run=payroll_run,
+                ).select_related(
                     'employee', 'employee__employee_working_location', *RECORD_SNAPSHOT_SELECT,
                 )
                 if not records.exists():
@@ -5991,8 +6009,13 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Build query for payroll records
-            query = Q(payroll_run=payroll_run)
+            # Build query for payroll records, never beyond the locations this user was given
+            query = Q(payroll_run=payroll_run) & record_browser.location_scope_q(request)
+
+            # One employee's payslip
+            employee_id = request.query_params.get('employee_id')
+            if employee_id:
+                query &= Q(employee__employee_id=employee_id)
             
             # Filter by location if provided
             if location_id:

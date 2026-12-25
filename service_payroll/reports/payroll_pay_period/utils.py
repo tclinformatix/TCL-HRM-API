@@ -54,8 +54,13 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
                     .prefetch_related('location')
                     .order_by('created_at'))
 
-        records, labels = pr.records_for(period=period, params=params)
+        records, labels = pr.records_for(
+            period=period, params=params, scope=self.ctx.record_scope)
         records = list(records)
+        if self.ctx.record_scope is not None:
+            # A run with nothing this reader may see is not theirs to know about either.
+            readable = {record.payroll_run_id for record in records}
+            runs = [run for run in runs if run.pk in readable]
         sheets = pr.sheets_for(records)
 
         rows = [self._run_row(run, records, sheets) for run in runs]

@@ -13,6 +13,7 @@ from bulk_operations.templates_engine.xlsx_builder import DATA_END_ROW, DATA_STA
 from bulk_operations.viewsets import BulkJobActionsMixin
 from service_payroll.bulk_upload.specs.payroll_record import payroll_record_bulk_spec
 from service_payroll.utils.utils_payroll.utils_payroll import PayrollUtils
+from service_payroll.utils.utils_payroll import record_browser
 from service_payroll.utils.utils_payroll.payroll_location import RECORD_SNAPSHOT_SELECT
 from service_payroll.utils.utils_payroll.utils_payroll_search import PayrollSearch
 from service_payroll.utils.utils_payroll.salary_edit_permission import (
@@ -135,7 +136,9 @@ class PayrollRecordViewSet(BulkJobActionsMixin, AuditLogMixin, viewsets.ViewSet)
     def fetch_payroll_record(self, request, pk=None):
         """Fetch a single payroll record with full details"""
         try:
-            payroll_record = get_object_or_404(PayrollRecord, pk=pk)
+            # Outside the reader's locations reads as missing, like any id that is not theirs.
+            payroll_record = get_object_or_404(
+                PayrollRecord.objects.filter(record_browser.location_scope_q(request)), pk=pk)
             PrivateUserData.can_action(self.request,payroll_record.payroll_run.company.pk)
             serializer = PayrollRecordDetailSerializer(payroll_record)
 

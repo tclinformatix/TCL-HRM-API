@@ -58,7 +58,7 @@ class PayrollRegisterReport(BasePayrollRunReport):
 
     def build(self, params):
         run = self.ctx.resolve_payroll_run(params, required=True)
-        records, labels = pr.records_for(run=run, params=params)
+        records, labels = pr.records_for(run=run, params=params, scope=self.ctx.record_scope)
         records = list(records)
 
         sheets = pr.sheets_for(records)

@@ -1,0 +1,389 @@
+"""
+The Payroll Records menu: calculated payroll by pay period, by run, or for one employee.
+
+Read-only. Every query starts from ``record_browser.visible_records``, which holds the one
+rule about who may see which record.
+"""
+
+import logging
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Case, IntegerField, Value, When
+from django.utils import timezone
+from rest_framework import status, viewsets
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from employee.models import EmployeeBasicInformation
+from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.audit_log import AuditLogMixin
+from system_manager.utils.error_handler import flatten_error
+from system_manager.utils.metadata_builder import MetadataBuilder
+
+from ...models import PayPeriod, PayrollRecordHold, PayrollRecordPayment, PayrollRun
+from ...reports.base import payroll_records as pr
+from ...reports.base.context import PayrollReportContext
+from ...utils.utils_payroll import net_pay_projection, record_browser as browser
+from ...utils.utils_payroll.utils_payroll_search import PayrollSearch
+
+logger = logging.getLogger(__name__)
+
+
+class NotFound(Exception):
+    """Missing, or not the caller's to see - deliberately the same answer."""
+
+
+def _int_param(params, key):
+    value = (params.get(key) or '').strip()
+    if not value:
+        return None
+    if not value.isdigit():
+        raise ValidationError(f"'{key}' must be a whole number.")
+    return int(value)
+
+
+def _flag(params, key):
+    return (params.get(key) or '').strip().lower() == 'true'
+
+
+def _run_brief(run):
+    return {
+        'id': run.pk,
+        'run_name': run.run_name,
+        'status': run.status,
+        'status_display': run.get_status_display(),
+        'is_final': run.status not in browser.NOT_FINAL_RUN_STATUSES,
+        'company_id': run.company_id,
+        'pay_period': _period_brief(run.pay_period),
+    }
+
+
+def _period_brief(period):
+    return {
+        'id': period.pk, 'period_name': period.period_name,
+        'start_date': period.start_date, 'end_date': period.end_date,
+        'payment_date': period.payment_date,
+    }
+
+
+def _employee_brief(employee):
+    return {
+        'employee_id': employee.employee_id,
+        'name': employee.employee_full_name(),
+        'status': employee.employee_status,
+        'department': getattr(employee.employee_department, 'name', None),
+        'designation': getattr(employee.employee_designation, 'title', None),
+    }
+
+
+def record_rows(records):
+    """The list row for each record, with the payroll sheet's own figures."""
+    records = list(records)
+    sheets = pr.sheets_for(records)
+    held = set(PayrollRecordHold.objects.filter(
+        payroll_run__in={record.payroll_run_id for record in records},
+        employee__in={record.employee_id for record in records},
+        status=PayrollRecordHold.STATUS_ACTIVE,
+    ).values_list('payroll_run_id', 'employee_id'))
+
+    rows = []
+    for record in records:
+        sheet, run = sheets[record.pk], record.payroll_run
+        rows.append({
+            'id': record.pk,
+            'employee_id': record.employee_id,
+            'employee_name': record.employee.employee_full_name(),
+            'department': pr.record_department_name(record, None),
+            'designation': pr.record_designation_title(record, None),
+            'location': pr.record_location_name(record, None),
+            'run': _run_brief(run),
+            'monthly_total': pr.money(pr.monthly_total(sheet)),
+            'deductions_total': pr.money(pr.deductions_total(sheet)),
+            'net_payable': pr.money(pr.net_payable(sheet)),
+            'paid': pr.money(record.paid_to_date),
+            'outstanding': pr.money(record.outstanding),
+            'payment_status': record.payment_status,
+            'payment_date': record.payment_date,
+            'payment_method': record.payment_method,
+            'on_hold': (record.payroll_run_id, record.employee_id) in held,
+        })
+    return rows
+
+
+class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
+    permission_classes = [IsAuthenticated]
+
+    def _respond(self, label, handler):
+        try:
+            return Response(handler(), status=status.HTTP_200_OK)
+        except NotFound as e:
+            return Response({'error': str(e)}, status=status.HTTP_404_NOT_FOUND)
+        except (ValidationError, DjangoValidationError) as e:
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.exception('Failed to load %s', label)
+            return Response({'error': f'Failed to load {label}: {flatten_error(e)}'},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    @staticmethod
+    def _company_records(request):
+        company_id = _int_param(request.query_params, 'company_id')
+        if company_id is None:
+            raise ValidationError("'company_id' is required.")
+        return company_id, browser.visible_records(request, company_id)
+
+    # ── dropdowns ───────────────────────────────────────────────────────────
+
+    @require_permission([browser.FEATURE], ['view'])
+    def utils(self, request):
+        return self._respond('payroll record filters', lambda: self._utils(request))
+
+    def _utils(self, request):
+        """Each list only offers what leads to a record the user may open."""
+        params = request.query_params
+        builder = MetadataBuilder(request)
+        if _flag(params, 'company'):
+            # A plain, complete list: the page's company picker does not page. The oldest first,
+            # because the page opens on the first one.
+            builder.data['companies'] = [
+                {'id': company.pk, 'name': company.name, 'short_name': company.short_name}
+                for company in sorted(builder.user_companies, key=lambda company: company.pk)]
+        if _flag(params, 'location'):
+            builder.add_location()
+        if _flag(params, 'department'):
+            builder.add_department()
+
+        wanted = [key for key in ('pay_period', 'payroll_run', 'employee') if _flag(params, key)]
+        if not wanted:
+            return builder.build()
+
+        _company_id, records = self._company_records(request)
+        if 'pay_period' in wanted:
+            builder.add_queryset(
+                'payperiods',
+                PayPeriod.objects.filter(pk__in=records.values('payroll_run__pay_period'))
+                .order_by('-start_date', '-pk'),
+                ['id', 'period_name', 'start_date', 'end_date'],
+                search=params.get('pay_period_search'), search_fields=['period_name'])
+        if 'payroll_run' in wanted:
+            runs = PayrollRun.objects.filter(pk__in=records.values('payroll_run'))
+            period_id = _int_param(params, 'pay_period_id')
+            if period_id:
+                runs = runs.filter(pay_period_id=period_id)
+            builder.add_queryset(
+                'payroll_run', runs.order_by('-pay_period__start_date', '-pk'),
+                ['id', 'pay_period__period_name', 'run_name'],
+                search=params.get('payroll_run_search'),
+                search_fields=['run_name', 'pay_period__period_name'])
+        if 'employee' in wanted:
+            # Everyone with a record, not everyone employed: a leaver's history is looked up too.
+            employees = EmployeeBasicInformation.objects.filter(
+                pk__in=records.values('employee'))
+            selected = (params.get('selected_employee') or '').strip()
+            if selected and not params.get('employee_search'):
+                # A shared link names someone who may be far down the list; put them on page one
+                # so the picker can show who is selected.
+                employees = employees.annotate(_selected=Case(
+                    When(pk=selected, then=Value(0)), default=Value(1),
+                    output_field=IntegerField())).order_by('_selected', 'employee_id')
+            else:
+                employees = employees.order_by('employee_id')
+            builder.add_queryset(
+                'employees', employees,
+                ['employee_id', 'employee_first_name', 'employee_middle_name',
+                 'employee_last_name', 'employee_department__name',
+                 'employee_designation__title', 'employee_status'],
+                search=params.get('employee_search'),
+                search_fields=['employee_id', 'employee_first_name', 'employee_middle_name',
+                               'employee_last_name'])
+        return builder.build()
+
+    # ── runs ────────────────────────────────────────────────────────────────
+
+    @require_permission([browser.FEATURE], ['view'])
+    def runs(self, request):
+        return self._respond('payroll runs', lambda: self._runs(request))
+
+    def _runs(self, request):
+        """Runs holding a visible record, totalled over the visible records only."""
+        params = request.query_params
+        _company_id, records = self._company_records(request)
+        queryset = (PayrollRun.objects
+                    .filter(pk__in=records.values('payroll_run'))
+                    .select_related('pay_period')
+                    .order_by('-pay_period__start_date', '-pk'))
+        period_id = _int_param(params, 'pay_period_id')
+        if period_id:
+            queryset = queryset.filter(pay_period_id=period_id)
+        run_status = self._run_status(params)
+        if run_status:
+            queryset = queryset.filter(status=run_status)
+
+        page, paginator = PayrollSearch.paginate(
+            request, queryset, PayrollSearch.run(), params.get('search', ''),
+            tiebreak=('-pay_period__start_date', '-pk'))
+        page = list(page)
+        totals = {
+            row['payroll_run']: row
+            for row in records.filter(payroll_run__in=page).order_by()
+            .values('payroll_run').annotate(**browser.TOTALS)
+        }
+        sites = {}
+        for run_id, name in (records.filter(payroll_run__in=page).order_by('payroll_location__name')
+                             .values_list('payroll_run', 'payroll_location__name').distinct()):
+            sites.setdefault(run_id, []).append(name or 'Unassigned')
+        return paginator.get_paginated_response([
+            {**_run_brief(run), 'locations': sites.get(run.pk, []),
+             'totals': {key: totals[run.pk][key] for key in browser.TOTALS}}
+            for run in page
+        ])
+
+    # ── records ─────────────────────────────────────────────────────────────
+
+    @require_permission([browser.FEATURE], ['view'])
+    def browse(self, request):
+        return self._respond('payroll records', lambda: self._browse(request))
+
+    @staticmethod
+    def _run_status(params):
+        value = (params.get('run_status') or '').strip().upper()
+        if value and value not in browser.VISIBLE_RUN_STATUSES:
+            raise ValidationError(
+                f"'run_status' must be one of: {', '.join(browser.VISIBLE_RUN_STATUSES)}.")
+        return value
+
+    def _browse(self, request):
+        params = request.query_params
+        _company_id, records = self._company_records(request)
+        period_id = _int_param(params, 'pay_period_id')
+        run_id = _int_param(params, 'payroll_run_id')
+        employee_id = (params.get('employee_id') or '').strip()
+        if not (period_id or run_id or employee_id):
+            raise ValidationError('Choose a pay period, a payroll run or an employee.')
+
+        subject = {}
+        if period_id:
+            records = records.filter(payroll_run__pay_period_id=period_id)
+        if run_id:
+            records = records.filter(payroll_run_id=run_id)
+            run = (PayrollRun.objects.select_related('pay_period')
+                   .filter(pk__in=records.values('payroll_run')).first())
+            if run is None:
+                raise NotFound('Payroll run not found.')
+            subject['run'] = _run_brief(run)
+        if employee_id:
+            records = records.filter(employee_id=employee_id)
+            employee = (EmployeeBasicInformation.objects
+                        .select_related('employee_department', 'employee_designation')
+                        .filter(pk__in=records.values('employee')).first())
+            if employee is None:
+                raise NotFound('No payroll records found for this employee.')
+            subject['employee'] = _employee_brief(employee)
+
+        location_id = _int_param(params, 'location_id')
+        if location_id:
+            records = records.filter(payroll_location_id=location_id)
+        department_id = _int_param(params, 'department_id')
+        if department_id:
+            records = records.filter(department_id=department_id)
+        run_status = self._run_status(params)
+        if run_status:
+            records = records.filter(payroll_run__status=run_status)
+        payment_status = (params.get('payment_status') or '').strip().upper()
+        if payment_status:
+            if payment_status not in browser.PAYMENT_STATUS_Q:
+                raise ValidationError(
+                    f"'payment_status' must be one of: {', '.join(browser.PAYMENT_STATUS_Q)}.")
+            records = records.filter(browser.PAYMENT_STATUS_Q[payment_status])
+        date_from, date_to = PayrollReportContext.resolve_period(params)
+        records = pr.in_date_range(records, date_from, date_to)
+
+        order = (('-payroll_run__pay_period__start_date', '-pk') if employee_id
+                 else ('employee__employee_id', '-pk'))
+        queryset = (records.select_related(*pr.SELECT_RELATED)
+                    .prefetch_related('line_items').order_by(*order))
+        page, paginator = PayrollSearch.paginate(
+            request, queryset, PayrollSearch.record(), params.get('search', ''), tiebreak=order)
+        return {
+            **paginator.get_paginated_response(record_rows(page)),
+            'totals': browser.totals_of(paginator.matched),
+            'subject': subject,
+        }
+
+    # ── one payslip ─────────────────────────────────────────────────────────
+
+    @require_permission([browser.FEATURE], ['view'])
+    def payslip(self, request, pk=None):
+        return self._respond('payroll record', lambda: self._payslip(request, pk))
+
+    def _payslip(self, request, pk):
+        from service_payroll.serializers import payroll_record_breakdown
+
+        record = (browser.visible_records(request)
+                  .select_related(*pr.SELECT_RELATED).prefetch_related('line_items')
+                  .filter(pk=pk).first())
+        if record is None:
+            raise NotFound('Payroll record not found.')
+
+        # By run and employee, not by record: the ledger outlives a recalculated record.
+        payments = PayrollRecordPayment.objects.filter(
+            payroll_run=record.payroll_run_id, employee=record.employee_id,
+        ).order_by('payment_date', 'pk')
+        hold = PayrollRecordHold.objects.filter(
+            payroll_run=record.payroll_run_id, employee=record.employee_id,
+            status=PayrollRecordHold.STATUS_ACTIVE,
+        ).select_related('held_by').first()
+
+        self.log_action(request=request, action='READ', model_name='PayrollRecord',
+                        record_id=str(record.pk))
+        return {
+            'record': record_rows([record])[0],
+            'attendance': {
+                'working_days': record.total_working_days, 'present': record.days_present,
+                'late': record.days_late, 'half_day': record.days_half_day,
+                'absent': record.days_absent, 'on_leave': record.days_on_leave,
+                'unrecorded': record.days_unrecorded,
+            },
+            'remarks': record.remarks or '',
+            'breakdown': payroll_record_breakdown(record),
+            'payments': [{
+                'id': payment.pk, 'amount': payment.amount,
+                'payment_date': payment.payment_date, 'payment_method': payment.payment_method,
+                'status': payment.status, 'is_final': payment.is_final,
+            } for payment in payments],
+            'hold': None if hold is None else {
+                'category': hold.get_category_display(), 'reason': hold.reason,
+                'held_at': hold.held_at,
+                'held_by': hold.held_by.employee_full_name() if hold.held_by else None,
+            },
+        }
+
+    # ── estimate ────────────────────────────────────────────────────────────
+
+    @require_permission([browser.FEATURE], ['view'])
+    def forecast(self, request):
+        return self._respond('the estimate', lambda: self._forecast(request))
+
+    def _forecast(self, request):
+        """What the current period would pay if calculated now. Never stored, never a record."""
+        company_id, _records = self._company_records(request)
+        employee = (EmployeeBasicInformation.objects
+                    .select_related('employee_company', 'employee_salary_location',
+                                    'employee_working_location')
+                    .filter(pk=(request.query_params.get('employee_id') or '').strip(),
+                            employee_company_id=company_id).first())
+        if employee is None or not browser.can_see_employee_now(request, employee):
+            raise NotFound('No estimate is available for this employee.')
+
+        today = timezone.localdate()
+        period = (PayPeriod.objects
+                  .filter(company_id=company_id, start_date__lte=today, end_date__gte=today)
+                  .order_by('-start_date').first())
+        result = net_pay_projection.NetPayProjection(employee, period, today=today).run()
+        # Points at the employee's own self-service page, not at anything this reader can open.
+        result.pop('early_payout_link', None)
+        return {
+            **result,
+            'has_forecast': result.get('scenario') in net_pay_projection.FORECAST_SCENARIOS,
+        }

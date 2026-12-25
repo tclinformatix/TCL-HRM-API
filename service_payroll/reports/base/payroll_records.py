@@ -39,13 +39,16 @@ SELECT_RELATED = (
 )
 
 
-def records_for(run=None, period=None, params=None):
+def records_for(run=None, period=None, params=None, scope=None):
     """``(queryset, filter_labels)`` for the records one report is about.
 
     Exactly one of ``run``/``period`` is expected. Workforce filters (department,
     designation, employee search) are applied here so every report filters identically, and
     their resolved labels come back for the info section — a stale or cross-company id
     prints as "Unknown" rather than silently reading as "All".
+
+    ``scope`` is a further ``Q`` on the records, from ``ctx.record_scope``: set when a report
+    is served to someone who may only read certain locations.
     """
     # Line items feed sheet_values (carried arrears by family) without a query per record.
     queryset = (PayrollRecord.objects.select_related(*SELECT_RELATED)
@@ -57,9 +60,20 @@ def records_for(run=None, period=None, params=None):
         queryset = queryset.filter(payroll_run__pay_period=period)
 
     queryset = queryset.exclude(payroll_run__status__in=EXCLUDED_RUN_STATUSES)
+    if scope is not None:
+        queryset = queryset.filter(scope)
     queryset, labels = apply_workforce_filters(queryset, params or {}, snapshot=True)
 
     return queryset.order_by('employee__employee_id'), labels
+
+
+def in_date_range(queryset, date_from=None, date_to=None):
+    """Records whose pay period *starts* within the dates, so each falls in one range only."""
+    if date_from:
+        queryset = queryset.filter(payroll_run__pay_period__start_date__gte=date_from)
+    if date_to:
+        queryset = queryset.filter(payroll_run__pay_period__start_date__lte=date_to)
+    return queryset
 
 
 def effective_location(record):

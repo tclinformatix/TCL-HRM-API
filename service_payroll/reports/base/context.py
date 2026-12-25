@@ -9,6 +9,7 @@ rejects an out-of-scope company the same way.
 """
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 
 from business_company.models import Company
 from employee.models import EmployeeBasicInformation
@@ -23,8 +24,21 @@ from .domain import scope_to_companies
 class PayrollReportContext:
     """Resolves filters for one report request."""
 
+    #: Set by a ViewSet that serves payroll reports to people limited to some locations (the
+    #: Payroll Records menu). The Payroll Reports menu leaves it off: company-wide.
+    restrict_records = False
+
     def __init__(self, request):
         self.request = request
+
+    @property
+    def record_scope(self):
+        """``Q`` a payroll report must narrow its records by, or ``None`` for the whole company."""
+        if not self.restrict_records:
+            return None
+        from ...utils.utils_payroll import record_browser
+        return (record_browser.location_scope_q(self.request)
+                & Q(payroll_run__status__in=record_browser.VISIBLE_RUN_STATUSES))
 
     # ── company ─────────────────────────────────────────────────────────────
     @property

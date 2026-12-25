@@ -507,7 +507,15 @@ payroll_run_routes = [
 
 # PayrollRecord routes
 from service_payroll.views.payroll.payroll_record import PayrollRecordViewSet
+from service_payroll.views.payroll.payroll_record_browser import PayrollRecordBrowserViewSet
 payroll_record_routes = [
+    # The Payroll Records menu: read-only, limited to the reader's locations
+    path('browse/utils/', PayrollRecordBrowserViewSet.as_view({'get': 'utils'}), name='payroll-record-browse-utils'),
+    path('browse/runs/', PayrollRecordBrowserViewSet.as_view({'get': 'runs'}), name='payroll-record-browse-runs'),
+    path('browse/forecast/', PayrollRecordBrowserViewSet.as_view({'get': 'forecast'}), name='payroll-record-browse-forecast'),
+    path('browse/<int:pk>/', PayrollRecordBrowserViewSet.as_view({'get': 'payslip'}), name='payroll-record-browse-detail'),
+    path('browse/', PayrollRecordBrowserViewSet.as_view({'get': 'browse'}), name='payroll-record-browse'),
+
     # Basic CRUD operations
     path('utils/', PayrollRecordViewSet.as_view({'get': 'utils'}), name='utils'),
     path('fetch-all/', PayrollRecordViewSet.as_view({'get': 'fetch_all'}), name='payroll-record-fetch-all'),
@@ -626,7 +634,8 @@ loan = [
 
 from service_payroll.reports.urls import (
     advance_dashboard_routes, advance_report_routes, loan_dashboard_routes,
-    loan_report_routes, pay_period_dashboard_routes, payroll_report_routes,
+    loan_report_routes, pay_period_dashboard_routes, payroll_record_report_routes,
+    payroll_report_routes,
 )
 from service_payroll.views.application_template_viewset import (
     AdvanceApplicationDocumentViewSet, ApplicationTemplateViewSet,
@@ -844,6 +853,7 @@ urlpatterns = [
     path('salary-advances/', include(salary_advance_routes)),
 
     path('payroll-runs/', include(payroll_run_routes)),
+    path('payroll-records/reports/', include(payroll_record_report_routes)),
     path('payroll-records/', include(payroll_record_routes)),
     path('my-payroll-payment-collection/', include(my_payroll_payment_collection_routes)),
     path('payroll-payment-collection/', include(employee_payroll_payment_collection_routes)),

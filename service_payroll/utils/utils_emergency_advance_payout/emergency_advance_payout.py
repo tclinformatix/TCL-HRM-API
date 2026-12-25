@@ -1002,9 +1002,13 @@ class EmergencyAdvancePayoutUtils(AuditLogMixin):
         if run is None:
             raise ValidationError('Payroll run not found.')
         PrivateUserData.can_action(self.request, run.company_id)
+        from ..utils_payroll.record_browser import readable_run_employees
+        from ..utils_payroll.utils_payroll_disbursement import DISBURSEMENT_FEATURES
         records = (
             Record.objects.select_related('employee', 'salary_advance')
-            .filter(pay_period_id=run.pay_period_id, status__in=Record.OPEN_STATUSES,
+            .filter(readable_run_employees(
+                        self.request, run, ['emergency-advance-payout', *DISBURSEMENT_FEATURES]),
+                    pay_period_id=run.pay_period_id, status__in=Record.OPEN_STATUSES,
                     employee__in=PayrollRecord.objects.filter(payroll_run=run).values('employee'))
             .annotate(payroll_is_paid=Exists(PayrollRecord.objects.filter(
                 payroll_run=run, employee_id=OuterRef('employee_id'), is_paid=True)))
