@@ -11,7 +11,9 @@ a new report is a single small file.
 
 from .excel_export_utils import SectionReportExcelExportUtil
 from .pdf_export_utils import SectionReportPDFExportUtil
-from .formatting import build_report_filename, company_display_name
+from .formatting import (
+    MONEY_DECIMALS, QTY_DECIMALS, build_report_filename, company_display_name,
+)
 from .sections import find_detail_section, paginate_grouped_rows, resolve_totals
 
 _DEFAULT_PREVIEW_PAGE_SIZE = 25
@@ -149,6 +151,9 @@ class BaseSectionReport:
             'sub_title': prepared['sub_title'],
             'file_name': prepared['file_name'],
             'sections': sections,
+            # What the PDF prints. ERP's copy of this engine uses three, so a client that
+            # shows both services' reports has to be told.
+            'decimals': {'money': MONEY_DECIMALS, 'number': QTY_DECIMALS},
             **meta,
         }
 
