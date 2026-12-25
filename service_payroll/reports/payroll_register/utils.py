@@ -58,7 +58,7 @@ class PayrollRegisterReport(BasePayrollRunReport):
 
     def build(self, params):
         run = self.ctx.resolve_payroll_run(params, required=True)
-        records, labels = pr.records_for(run=run, params=params, scope=self.ctx.record_scope)
+        records, labels = pr.records_for(run=run, params=params, ctx=self.ctx)
         records = list(records)
 
         sheets = pr.sheets_for(records)
@@ -107,6 +107,7 @@ class PayrollRegisterReport(BasePayrollRunReport):
                 'locations': ', '.join(loc.name for loc in run.location.all()) or '—',
                 'department': labels['department'],
                 'designation': labels['designation'],
+                **self.ctx.record_filter_labels(params),
                 'generated_by': self.ctx.generated_by(),
             }),
         ]

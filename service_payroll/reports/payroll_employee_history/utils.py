@@ -50,7 +50,7 @@ class PayrollEmployeeHistoryReport(BasePayrollRunReport):
         company = company or employee.employee_company
 
         records = list(
-            pr.in_date_range(readable, date_from, date_to)
+            self.ctx.narrow_records(pr.in_date_range(readable, date_from, date_to), params)
             .select_related(*pr.SELECT_RELATED).prefetch_related('line_items')
             .order_by('-payroll_run__pay_period__start_date', '-pk'))
         sheets = pr.sheets_for(records)
@@ -90,6 +90,7 @@ class PayrollEmployeeHistoryReport(BasePayrollRunReport):
                 'dates': self.ctx.period_label(date_from, date_to),
                 # Not a card: a seventh leaves no room for the amounts on the others.
                 'pay_periods': fmt_int(len({row['period_id'] for row in rows})),
+                **self.ctx.record_filter_labels(params),
                 'generated_by': self.ctx.generated_by(),
             }),
         ]

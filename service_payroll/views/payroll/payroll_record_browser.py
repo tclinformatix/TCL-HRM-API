@@ -23,7 +23,6 @@ from system_manager.utils.metadata_builder import MetadataBuilder
 
 from ...models import PayPeriod, PayrollRecordHold, PayrollRecordPayment, PayrollRun
 from ...reports.base import payroll_records as pr
-from ...reports.base.context import PayrollReportContext
 from ...utils.utils_payroll import net_pay_projection, record_browser as browser
 from ...utils.utils_payroll.utils_payroll_search import PayrollSearch
 
@@ -32,15 +31,6 @@ logger = logging.getLogger(__name__)
 
 class NotFound(Exception):
     """Missing, or not the caller's to see - deliberately the same answer."""
-
-
-def _int_param(params, key):
-    value = (params.get(key) or '').strip()
-    if not value:
-        return None
-    if not value.isdigit():
-        raise ValidationError(f"'{key}' must be a whole number.")
-    return int(value)
 
 
 def _flag(params, key):
@@ -128,7 +118,7 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
 
     @staticmethod
     def _company_records(request):
-        company_id = _int_param(request.query_params, 'company_id')
+        company_id = browser.int_param(request.query_params, 'company_id')
         if company_id is None:
             raise ValidationError("'company_id' is required.")
         return company_id, browser.visible_records(request, company_id)
@@ -168,7 +158,7 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
                 search=params.get('pay_period_search'), search_fields=['period_name'])
         if 'payroll_run' in wanted:
             runs = PayrollRun.objects.filter(pk__in=records.values('payroll_run'))
-            period_id = _int_param(params, 'pay_period_id')
+            period_id = browser.int_param(params, 'pay_period_id')
             if period_id:
                 runs = runs.filter(pay_period_id=period_id)
             builder.add_queryset(
@@ -213,10 +203,10 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
                     .filter(pk__in=records.values('payroll_run'))
                     .select_related('pay_period')
                     .order_by('-pay_period__start_date', '-pk'))
-        period_id = _int_param(params, 'pay_period_id')
+        period_id = browser.int_param(params, 'pay_period_id')
         if period_id:
             queryset = queryset.filter(pay_period_id=period_id)
-        run_status = self._run_status(params)
+        run_status = browser.choice_param(params, 'run_status', browser.VISIBLE_RUN_STATUSES)
         if run_status:
             queryset = queryset.filter(status=run_status)
 
@@ -245,19 +235,11 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
     def browse(self, request):
         return self._respond('payroll records', lambda: self._browse(request))
 
-    @staticmethod
-    def _run_status(params):
-        value = (params.get('run_status') or '').strip().upper()
-        if value and value not in browser.VISIBLE_RUN_STATUSES:
-            raise ValidationError(
-                f"'run_status' must be one of: {', '.join(browser.VISIBLE_RUN_STATUSES)}.")
-        return value
-
     def _browse(self, request):
         params = request.query_params
         _company_id, records = self._company_records(request)
-        period_id = _int_param(params, 'pay_period_id')
-        run_id = _int_param(params, 'payroll_run_id')
+        period_id = browser.int_param(params, 'pay_period_id')
+        run_id = browser.int_param(params, 'payroll_run_id')
         employee_id = (params.get('employee_id') or '').strip()
         if not (period_id or run_id or employee_id):
             raise ValidationError('Choose a pay period, a payroll run or an employee.')
@@ -281,24 +263,7 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
                 raise NotFound('No payroll records found for this employee.')
             subject['employee'] = _employee_brief(employee)
 
-        location_id = _int_param(params, 'location_id')
-        if location_id:
-            records = records.filter(payroll_location_id=location_id)
-        department_id = _int_param(params, 'department_id')
-        if department_id:
-            records = records.filter(department_id=department_id)
-        run_status = self._run_status(params)
-        if run_status:
-            records = records.filter(payroll_run__status=run_status)
-        payment_status = (params.get('payment_status') or '').strip().upper()
-        if payment_status:
-            if payment_status not in browser.PAYMENT_STATUS_Q:
-                raise ValidationError(
-                    f"'payment_status' must be one of: {', '.join(browser.PAYMENT_STATUS_Q)}.")
-            records = records.filter(browser.PAYMENT_STATUS_Q[payment_status])
-        date_from, date_to = PayrollReportContext.resolve_period(params)
-        records = pr.in_date_range(records, date_from, date_to)
-
+        records = browser.filter_records(records, params)
         order = (('-payroll_run__pay_period__start_date', '-pk') if employee_id
                  else ('employee__employee_id', '-pk'))
         queryset = (records.select_related(*pr.SELECT_RELATED)

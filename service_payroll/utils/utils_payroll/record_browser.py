@@ -12,14 +12,17 @@ The menu, its downloads and the Employee Payroll History report all read records
   frozen carry none, and would otherwise be visible to nobody.
 """
 
+from django.core.exceptions import ValidationError
 from django.db.models import Case, Count, DecimalField, F, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, Greatest
 
+from business_company.models import CompanyDepartment, CompanyLocation
 from manage_permissions.manage_permission_decorators import check_user_permission
 from system_manager.utils.private_user_data import PrivateUserData
 
 from ...models import PayrollRecord
 from .payroll_location import payroll_location, record_location_q
+from .utils_payroll_search import PayrollSearch
 
 FEATURE = 'payroll-record-management'
 RUN_FEATURE = 'payroll-run-management'
@@ -119,8 +122,85 @@ def totals_of(queryset):
     return queryset.order_by().aggregate(**TOTALS)
 
 
+# ---------------------------------------------------------------------------
+# The page's filters
+# ---------------------------------------------------------------------------
+#
+# The list and every file downloaded from it are narrowed here, so a file always holds the
+# rows, and adds up to the totals, that were on screen.
+
 PAYMENT_STATUS_Q = {
     'PAID': Q(is_paid=True),
     'PARTIAL': Q(is_paid=False, amount_paid__gt=0),
     'UNPAID': Q(is_paid=False) & (Q(amount_paid__lte=0) | Q(amount_paid__isnull=True)),
 }
+
+PAYMENT_STATUS_LABELS = {'PAID': 'Paid', 'PARTIAL': 'Partly paid', 'UNPAID': 'Unpaid'}
+
+
+def int_param(params, key):
+    value = str(params.get(key) or '').strip()
+    if not value:
+        return None
+    if not value.isdigit():
+        raise ValidationError(f"'{key}' must be a whole number.")
+    return int(value)
+
+
+def choice_param(params, key, choices):
+    value = str(params.get(key) or '').strip().upper()
+    if value and value not in choices:
+        raise ValidationError(f"'{key}' must be one of: {', '.join(choices)}.")
+    return value
+
+
+def filter_records(records, params):
+    """``records`` narrowed to every filter of the page except its search."""
+    # Imported late: the reports package imports this module.
+    from ...reports.base import payroll_records as pr
+    from ...reports.base.context import PayrollReportContext
+
+    for key, field in (('pay_period_id', 'payroll_run__pay_period_id'),
+                       ('payroll_run_id', 'payroll_run_id'),
+                       ('location_id', 'payroll_location_id'),
+                       ('department_id', 'department_id')):
+        value = int_param(params, key)
+        if value:
+            records = records.filter(**{field: value})
+    employee_id = (params.get('employee_id') or '').strip()
+    if employee_id:
+        records = records.filter(employee_id=employee_id)
+    run_status = choice_param(params, 'run_status', VISIBLE_RUN_STATUSES)
+    if run_status:
+        records = records.filter(payroll_run__status=run_status)
+    payment_status = choice_param(params, 'payment_status', PAYMENT_STATUS_Q)
+    if payment_status:
+        records = records.filter(PAYMENT_STATUS_Q[payment_status])
+    return pr.in_date_range(records, *PayrollReportContext.resolve_period(params))
+
+
+def matching_records(records, params):
+    """:func:`filter_records` and the search too: every row the page lists, in no set order."""
+    return PayrollSearch.matches(
+        filter_records(records, params), PayrollSearch.record(), params.get('search', ''))
+
+
+def filter_labels(params):
+    """``{name: text}`` for a file to print, one entry per filter that narrows it."""
+    labels = {}
+    for key, name, model in (('location_id', 'location', CompanyLocation),
+                             ('department_id', 'department', CompanyDepartment)):
+        value = int_param(params, key)
+        if value:
+            match = model.objects.filter(pk=value).first()
+            labels[name] = match.name if match else f'Unknown ({value})'
+    run_status = choice_param(params, 'run_status', VISIBLE_RUN_STATUSES)
+    if run_status:
+        labels['only_runs'] = run_status.title()
+    payment_status = choice_param(params, 'payment_status', PAYMENT_STATUS_Q)
+    if payment_status:
+        labels['payment_status'] = PAYMENT_STATUS_LABELS[payment_status]
+    search = (params.get('search') or '').strip()
+    if search:
+        labels['search'] = search
+    return labels

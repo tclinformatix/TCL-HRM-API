@@ -39,7 +39,7 @@ SELECT_RELATED = (
 )
 
 
-def records_for(run=None, period=None, params=None, scope=None):
+def records_for(run=None, period=None, params=None, ctx=None):
     """``(queryset, filter_labels)`` for the records one report is about.
 
     Exactly one of ``run``/``period`` is expected. Workforce filters (department,
@@ -47,8 +47,9 @@ def records_for(run=None, period=None, params=None, scope=None):
     their resolved labels come back for the info section — a stale or cross-company id
     prints as "Unknown" rather than silently reading as "All".
 
-    ``scope`` is a further ``Q`` on the records, from ``ctx.record_scope``: set when a report
-    is served to someone who may only read certain locations.
+    Pass ``ctx`` from a report the Payroll Records menu also serves. There the records are the
+    ones on the reader's screen: their locations, and that page's filters and search in place
+    of the workforce ones.
     """
     # Line items feed sheet_values (carried arrears by family) without a query per record.
     queryset = (PayrollRecord.objects.select_related(*SELECT_RELATED)
@@ -60,9 +61,13 @@ def records_for(run=None, period=None, params=None, scope=None):
         queryset = queryset.filter(payroll_run__pay_period=period)
 
     queryset = queryset.exclude(payroll_run__status__in=EXCLUDED_RUN_STATUSES)
-    if scope is not None:
-        queryset = queryset.filter(scope)
-    queryset, labels = apply_workforce_filters(queryset, params or {}, snapshot=True)
+    params = params or {}
+    if ctx is not None and ctx.restrict_records:
+        queryset = ctx.narrow_records(queryset.filter(ctx.record_scope), params)
+        _all, labels = apply_workforce_filters(queryset, {})
+        labels.update(ctx.record_filter_labels(params))
+    else:
+        queryset, labels = apply_workforce_filters(queryset, params, snapshot=True)
 
     return queryset.order_by('employee__employee_id'), labels
 

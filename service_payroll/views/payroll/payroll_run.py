@@ -1306,6 +1306,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
 
+                # The Payroll Records page's filters. By employee, since the "as calculated"
+                # mirror holds the same people under different record ids.
+                query &= Q(employee__in=record_browser.matching_records(
+                    PayrollRecord.objects.filter(payroll_run=payroll_run),
+                    request.query_params).values('employee'))
+
             # Filter by employee ID if provided
             if employee_id:
                 try:
@@ -1688,6 +1694,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             elif export_format == 'pdf':
                 return PayrollRunExportUtils._export_pdf(request,pdf_export_data, filename_base,totals_data)
             
+        except DjangoValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             # Log export failure
             self.log_action(
@@ -6050,8 +6058,10 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
             
-            # Get payroll records ordered by employee ID
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
+            # Get payroll records ordered by employee ID, within the page's own filters
+            payroll_records = record_browser.matching_records(
+                PayrollRecord.objects.filter(query), request.query_params
+            ).select_related(
                 'employee',
                 'payroll_run',
                 'payroll_run__pay_period'
@@ -6448,6 +6458,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             
             return response
         
+        except DjangoValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response(
                 {"error": f"Failed to export batch payroll: {str(e)}"},

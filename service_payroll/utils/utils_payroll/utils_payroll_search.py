@@ -101,6 +101,16 @@ class PayrollSearch:
             searched = searched.order_by('-_relevance', *tiebreak)
         return searched
 
+    @staticmethod
+    def matches(queryset, fuzzy, search):
+        """Everything :meth:`paginate` would list for ``search``, without paging or ranking."""
+        if not (search or '').strip():
+            return queryset
+        found = fuzzy.apply(queryset, search)
+        if fuzzy.has_fallback and not found.order_by().exists():
+            found = fuzzy.apply_fallback(queryset, search)
+        return found
+
     @classmethod
     def paginate(cls, request, queryset, fuzzy, search, tiebreak=('pk',)):
         """

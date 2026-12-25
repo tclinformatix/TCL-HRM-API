@@ -55,9 +55,9 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
                     .order_by('created_at'))
 
         records, labels = pr.records_for(
-            period=period, params=params, scope=self.ctx.record_scope)
+            period=period, params=params, ctx=self.ctx)
         records = list(records)
-        if self.ctx.record_scope is not None:
+        if self.ctx.restrict_records:
             # A run with nothing this reader may see is not theirs to know about either.
             readable = {record.payroll_run_id for record in records}
             runs = [run for run in runs if run.pk in readable]
@@ -91,6 +91,7 @@ class PayrollPayPeriodReport(BasePayrollRunReport):
                     if period.payroll_processed_date else 'Not processed yet'),
                 'disbursed': f'{len(paid)} of {len(records)} employees',
                 'department': labels['department'],
+                **self.ctx.record_filter_labels(params),
                 'generated_by': self.ctx.generated_by(),
             }),
         ]

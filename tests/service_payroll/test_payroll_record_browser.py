@@ -5,9 +5,12 @@ Fixture: Site A and Site B each have one employee in one calculated January 2025
 reader holds only the Payroll Records permission and only Site A.
 """
 
+import re
 from datetime import date, timedelta
 from decimal import Decimal
+from io import BytesIO
 
+import openpyxl
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.utils import timezone
@@ -283,6 +286,106 @@ class PayrollRecordBrowserTests(APITestCase):
         self.assertEqual(data['totals']['records'], 1)
         self.assertEqual(self.browse(employee_id='EMP-A', date_from='2025-02-01')['count'], 0)
         self.assertEqual(self.browse(employee_id='EMP-A', date_to='2025-01-01')['count'], 1)
+
+    def _filterable_run(self):
+        """The fixture's run with something for every filter to tell apart."""
+        self.client.force_authenticate(self.admin)
+        self._pin_locations()
+        other = reports.CompanyDepartment.objects.create(company=self.company, name='Accounts')
+        PayrollRecord.objects.filter(pk=self.record_a.pk).update(department=self.department)
+        PayrollRecord.objects.filter(pk=self.record_b.pk).update(
+            department=other, amount_paid=D('1000'))
+        third = self._employee('EMP-C', self.location_b)
+        PayrollRecord.objects.create(
+            payroll_run=self.run, employee=third, base_salary=D('12000'),
+            payroll_location=self.location_b, department=self.department)
+        return other
+
+    def test_every_file_holds_the_rows_and_totals_on_screen(self):
+        accounts = self._filterable_run()
+        filters = (
+            ({}, {'EMP-A', 'EMP-B', 'EMP-C'}),
+            ({'location_id': self.location_b.pk}, {'EMP-B', 'EMP-C'}),
+            ({'department_id': self.department.pk}, {'EMP-A', 'EMP-C'}),
+            ({'payment_status': 'PAID'}, {'EMP-A'}),
+            ({'payment_status': 'PARTIAL'}, {'EMP-B'}),
+            ({'payment_status': 'UNPAID'}, {'EMP-C'}),
+            ({'search': 'EMP-B'}, {'EMP-B'}),
+            ({'search': 'Accounts'}, {'EMP-B'}),
+            # The first letter is wrong, which only the slower second pass forgives.
+            ({'search': 'Rester'}, {'EMP-A', 'EMP-B', 'EMP-C'}),
+            ({'location_id': self.location_b.pk, 'department_id': self.department.pk,
+              'payment_status': 'UNPAID', 'search': 'Tester'}, {'EMP-C'}),
+            ({'location_id': self.location_a.pk, 'department_id': accounts.pk}, set()),
+        )
+        for params, expected in filters:
+            for slug, subject in (('payroll-register', {'payroll_run_id': self.run.pk}),
+                                  ('payroll-pay-period', {'pay_period_id': self.period.pk})):
+                with self.subTest(slug=slug, **params):
+                    screen = self.browse(**subject, **params)
+                    self.assertEqual({row['employee_id'] for row in screen['results']}, expected)
+                    data = self.get(f'reports/{slug}/preview/', **subject, **params)
+                    cards = {c['label']: dec(c['value']) for c in next(
+                        s for s in data['sections'] if s['kind'] == 'cards')['items']}
+                    self.assertEqual(
+                        [cards['Total Monthly Salary'], cards['Total Deductions'],
+                         cards['Net Payable']],
+                        [dec(screen['totals'][key])
+                         for key in ('monthly_total', 'deductions_total', 'net_payable')])
+                    table = next(s for s in data['sections'] if s['kind'] == 'table')
+                    if slug == 'payroll-register':
+                        self.assertEqual({row['employee_code'] for row in table['rows']}, expected)
+                    else:
+                        self.assertEqual(sum(row['headcount'] for row in table['rows']),
+                                         len(expected))
+
+    def test_the_payroll_sheet_and_payslips_follow_the_filters(self):
+        self._filterable_run()
+        for params, expected in (
+                ({}, {'EMP-A', 'EMP-B', 'EMP-C'}),
+                ({'location_id': self.location_b.pk, 'payment_status': 'UNPAID'}, {'EMP-C'}),
+                ({'search': 'Accounts'}, {'EMP-B'})):
+            with self.subTest(**params):
+                sheet = self.client.get(f'{RUNS}/export-payroll/', {
+                    'company': self.company.pk, 'payroll_run': self.run.pk,
+                    'type': 'excel', **params})
+                self.assertEqual(sheet.status_code, 200)
+                book = openpyxl.load_workbook(BytesIO(sheet.content))
+                cells = {cell for page in book for row in page.iter_rows(values_only=True)
+                         for cell in row if isinstance(cell, str)}
+                self.assertEqual(cells & {'EMP-A', 'EMP-B', 'EMP-C'}, expected)
+
+                slips = self.client.get(f'{RUNS}/export-payroll-batch-doc/', {
+                    'company': self.company.pk, 'payroll_run_id': self.run.pk, **params})
+                self.assertEqual(slips.status_code, 200)
+                # One page each; the text itself is compressed.
+                self.assertEqual(len(re.findall(rb'/Type /Page\b', slips.content)), len(expected))
+
+        for path, run in (('export-payroll', 'payroll_run'),
+                          ('export-payroll-batch-doc', 'payroll_run_id')):
+            refused = self.client.get(f'{RUNS}/{path}/', {
+                'company': self.company.pk, run: self.run.pk, 'payment_status': 'NOPE'})
+            self.assertEqual(refused.status_code, 400, path)
+
+    def test_a_file_names_the_filters_that_narrowed_it(self):
+        self._filterable_run()
+        data = self.get('reports/payroll-register/preview/', payroll_run_id=self.run.pk,
+                        location_id=self.location_b.pk, department_id=self.department.pk,
+                        payment_status='UNPAID', search='Tester')
+        info = next(s['data'] for s in data['sections'] if s['kind'] == 'info')
+        self.assertEqual((info['location'], info['department'], info['payment_status'],
+                          info['search']), ('Site B', 'Operations', 'Unpaid', 'Tester'))
+        plain = self.get('reports/payroll-register/preview/', payroll_run_id=self.run.pk)
+        info = next(s['data'] for s in plain['sections'] if s['kind'] == 'info')
+        self.assertEqual(info['department'], 'All departments')
+        self.assertNotIn('payment_status', info)
+
+    def test_the_history_file_follows_its_filters(self):
+        self._filterable_run()
+        data = self.get('reports/payroll-employee-history/preview/', employee_id='EMP-A',
+                        payment_status='UNPAID')
+        table = next(s for s in data['sections'] if s['kind'] == 'table')
+        self.assertEqual(table['rows'], [])
 
     def test_the_payslip_carries_its_payments_and_hold(self):
         self._pin_locations()
