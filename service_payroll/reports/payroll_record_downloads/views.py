@@ -10,6 +10,7 @@ from rest_framework import viewsets
 from manage_permissions.manage_permission_decorators import require_permission
 from report_engine.views import SectionReportViewSetMixin
 
+from ..payroll_comparison.utils import PayrollComparisonReport
 from ..payroll_employee_history.utils import PayrollEmployeeHistoryReport
 from ..payroll_pay_period.utils import PayrollPayPeriodReport
 from ..payroll_register.utils import PayrollRegisterReport
@@ -50,7 +51,12 @@ class RecordEmployeeHistoryReportViewSet(PayrollRecordReportViewSet):
     report_class = PayrollEmployeeHistoryReport
 
 
+class RecordComparisonReportViewSet(PayrollRecordReportViewSet):
+    report_class = PayrollComparisonReport
+
+
 RECORD_REPORT_VIEWSETS = {
+    'payroll-comparison': RecordComparisonReportViewSet,
     'payroll-pay-period': RecordPayPeriodReportViewSet,
     'payroll-register': RecordRegisterReportViewSet,
     'payroll-employee-history': RecordEmployeeHistoryReportViewSet,

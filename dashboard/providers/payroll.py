@@ -70,6 +70,7 @@ from service_payroll.models import (
 from dashboard.providers.workforce import DEPARTED_STATUSES
 from service_payroll.reports.base import recovery
 from service_payroll.utils.utils_payroll import summary as payroll_summary
+from service_payroll.utils.utils_payroll.payroll_location import record_department_name
 from service_payroll.utils.utils_payroll.deductions.ordering import (
     DEDUCTION_FAMILY_ORDER,
 )
@@ -1195,10 +1196,7 @@ class PayrollComparisonProvider(PayrollProvider):
 
     ## `run_id`
 
-    Reported per side, and `None` unless the period holds exactly one live run. The
-    existing `payroll-comparison` REPORT takes two run ids, not two period ids, so
-    it can only be offered honestly when each period resolves to a single run.
-    Naming the ids here is what lets the client decide that rather than guess.
+    Reported per side, and `None` unless the period holds exactly one live run.
     """
 
     key = 'payroll.comparison'
@@ -1302,10 +1300,9 @@ class PayrollComparisonProvider(PayrollProvider):
                 ),
             }
 
-        base_records = list(self.records_in(baseline).select_related(
-            'employee', 'employee__employee_department'))
-        against_records = list(self.records_in(comparison).select_related(
-            'employee', 'employee__employee_department'))
+        related = ('employee', 'employee__employee_department', 'department')
+        base_records = list(self.records_in(baseline).select_related(*related))
+        against_records = list(self.records_in(comparison).select_related(*related))
 
         base_totals = self._totals(base_records)
         against_totals = self._totals(against_records)
@@ -1337,8 +1334,7 @@ class PayrollComparisonProvider(PayrollProvider):
         payload = {
             **self.period_facts(period),
             'run_count': len(runs),
-            # Only when unambiguous. See the class docstring: the comparison report
-            # takes run ids, and a period with two runs has no single one to name.
+            # Only when unambiguous: a period with two runs has no single one to name.
             'run_id': runs[0] if len(runs) == 1 else None,
         }
         if records is not None:
@@ -1360,7 +1356,8 @@ class PayrollComparisonProvider(PayrollProvider):
         deductions = payroll_summary.deduction_totals(records)
         earnings = payroll_summary.earning_totals(records)
         totals = {
-            'employees': len(records),
+            # People, not records: a calculated period can hold one person in two runs.
+            'employees': len({r.employee_id for r in records}),
             'base_salary': sum((Decimal(str(r.base_salary)) for r in records), ZERO),
             'gross': sum((Decimal(str(r.gross_salary)) for r in records), ZERO),
             'deductions': sum((Decimal(str(r.total_deductions)) for r in records), ZERO),
@@ -1511,23 +1508,30 @@ class PayrollComparisonProvider(PayrollProvider):
         `_reconciliation` relies on, and why getting this direction wrong would
         make the reconciliation balance against the wrong number.
         """
-        base_by_employee = {record.employee_id: record for record in base_records}
-        against_by_employee = {record.employee_id: record for record in against_records}
+        def by_employee(records):
+            # Summed, so somebody in two runs of a period is one person with both.
+            newest, net = {}, defaultdict(lambda: ZERO)
+            for record in records:
+                newest[record.employee_id] = record
+                net[record.employee_id] += Decimal(str(record.net_salary))
+            return newest, net
+
+        base_by_employee, base_nets = by_employee(base_records)
+        against_by_employee, against_nets = by_employee(against_records)
 
         joined, left, changed = [], [], []
         for employee_id in set(base_by_employee) | set(against_by_employee):
             base = base_by_employee.get(employee_id)
             against = against_by_employee.get(employee_id)
-            base_net = Decimal(str(base.net_salary)) if base else ZERO
-            against_net = Decimal(str(against.net_salary)) if against else ZERO
+            base_net = base_nets.get(employee_id, ZERO)
+            against_net = against_nets.get(employee_id, ZERO)
             change = base_net - against_net
 
             record = base or against
             row = {
                 'employee_id': record.employee.employee_id,
                 'name': record.employee.employee_full_name(),
-                'department': _label(
-                    getattr(record.employee.employee_department, 'name', None)),
+                'department': record_department_name(record, 'Unassigned'),
                 'value': _money(base_net),
                 'compare_value': _money(against_net),
                 'change': _money(change),
@@ -1560,7 +1564,7 @@ class PayrollComparisonProvider(PayrollProvider):
             # buries them.
             'joined': group(joined, 'Paid this period only',
                             lambda row: -Decimal(row['value'])),
-            'left': group(left, 'Paid last period only',
+            'left': group(left, 'Paid earlier period only',
                           lambda row: -Decimal(row['compare_value'])),
             'changed': group(changed, 'Pay changed',
                              lambda row: -abs(Decimal(row['change']))),
@@ -1576,7 +1580,8 @@ class PayrollComparisonProvider(PayrollProvider):
         def net_by_department(records):
             totals = defaultdict(lambda: ZERO)
             for record in records:
-                key = _label(getattr(record.employee.employee_department, 'name', None))
+                # The department that bore the cost, which a later transfer does not move.
+                key = record_department_name(record, 'Unassigned')
                 totals[key] += Decimal(str(record.net_salary))
             return totals
 
@@ -1622,7 +1627,7 @@ class PayrollComparisonProvider(PayrollProvider):
             'parts': [
                 {'key': 'joined', 'label': 'Paid this period only',
                  'amount': _money(parts['joined']), 'count': people['joined']['count']},
-                {'key': 'left', 'label': 'Paid last period only',
+                {'key': 'left', 'label': 'Paid earlier period only',
                  'amount': _money(parts['left']), 'count': people['left']['count']},
                 {'key': 'changed', 'label': 'Pay changed',
                  'amount': _money(parts['changed']), 'count': people['changed']['count']},

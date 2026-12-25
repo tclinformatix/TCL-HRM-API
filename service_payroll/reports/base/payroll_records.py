@@ -39,10 +39,11 @@ SELECT_RELATED = (
 )
 
 
-def records_for(run=None, period=None, params=None, ctx=None):
+def records_for(run=None, period=None, params=None, ctx=None, periods=None):
     """``(queryset, filter_labels)`` for the records one report is about.
 
-    Exactly one of ``run``/``period`` is expected. Workforce filters (department,
+    Exactly one of ``run``/``period``/``periods`` is expected. Two periods being compared are
+    fetched together, so a search finds the same people on both sides. Workforce filters (department,
     designation, employee search) are applied here so every report filters identically, and
     their resolved labels come back for the info section — a stale or cross-company id
     prints as "Unknown" rather than silently reading as "All".
@@ -59,6 +60,8 @@ def records_for(run=None, period=None, params=None, ctx=None):
         queryset = queryset.filter(payroll_run=run)
     elif period is not None:
         queryset = queryset.filter(payroll_run__pay_period=period)
+    elif periods is not None:
+        queryset = queryset.filter(payroll_run__pay_period__in=periods)
 
     queryset = queryset.exclude(payroll_run__status__in=EXCLUDED_RUN_STATUSES)
     params = params or {}

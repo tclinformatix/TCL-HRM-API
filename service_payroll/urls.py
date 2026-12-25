@@ -511,6 +511,7 @@ from service_payroll.views.payroll.payroll_record_browser import PayrollRecordBr
 payroll_record_routes = [
     # The Payroll Records menu: read-only, limited to the reader's locations
     path('browse/utils/', PayrollRecordBrowserViewSet.as_view({'get': 'utils'}), name='payroll-record-browse-utils'),
+    path('browse/compare/', PayrollRecordBrowserViewSet.as_view({'get': 'compare'}), name='payroll-record-browse-compare'),
     path('browse/runs/', PayrollRecordBrowserViewSet.as_view({'get': 'runs'}), name='payroll-record-browse-runs'),
     path('browse/forecast/', PayrollRecordBrowserViewSet.as_view({'get': 'forecast'}), name='payroll-record-browse-forecast'),
     path('browse/<int:pk>/', PayrollRecordBrowserViewSet.as_view({'get': 'payslip'}), name='payroll-record-browse-detail'),

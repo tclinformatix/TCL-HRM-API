@@ -1,5 +1,5 @@
 """
-Payroll Comparison — one run against another, and what moved between them.
+Payroll Comparison — one run, or one pay period, against another, and what moved.
 
 Replaces ``_export_comparison_pdf`` / ``_export_comparison_excel``. The question it answers
 is "why is this month's payroll different from last month's", so it reports movement per
@@ -8,7 +8,14 @@ people whose net pay changed most.
 
 Comparing two runs from the *same* pay period is allowed and is occasionally what is
 wanted — a period holds several runs — so the report does not refuse it, it only says so.
+
+``pay_period_id`` with ``compare_period_id`` compares whole periods instead, however many runs
+each holds. ``pay_period_id`` is the period being asked about and the other is the earlier one,
+so every movement is this period less the earlier: the direction the dashboard's comparison and
+the Payroll Records page use. From Payroll Records only periods can be compared.
 """
+
+from django.core.exceptions import ValidationError
 
 from ..base import (
     FMT_INT, FMT_MONEY, FMT_PERCENT, BasePayrollRunReport, ZERO, breakdown_section,
@@ -16,6 +23,7 @@ from ..base import (
     note_section, table_section, to_decimal,
 )
 from ..base import payroll_records as pr
+from ...utils.utils_payroll import period_comparison, record_browser
 
 MOVEMENT_COLUMNS = [
     column('component', 'Component', width=1.8),
@@ -43,6 +51,90 @@ class PayrollComparisonReport(BasePayrollRunReport):
     SHEET_TITLE = 'Comparison'
 
     def build(self, params):
+        if self.ctx.restrict_records or params.get('compare_period_id'):
+            return self._build_periods(params)
+        return self._build_runs(params)
+
+    def _build_periods(self, params):
+        period = self.ctx.resolve_pay_period(params, required=True)
+        earlier = self.ctx.resolve_pay_period(params, key='compare_period_id', required=True)
+        if period.pk == earlier.pk or period.company_id != earlier.company_id:
+            raise ValidationError('Choose two different pay periods of one company.')
+
+        filters = record_browser.comparison_filters(params)
+        both, labels = pr.records_for(periods=(period, earlier), params=filters, ctx=self.ctx)
+        records, earlier_records = [], []
+        for record in both:
+            (records if record.payroll_run.pay_period_id == period.pk
+             else earlier_records).append(record)
+        sheets = list(pr.sheets_for(records).values())
+        earlier_sheets = list(pr.sheets_for(earlier_records).values())
+        net = sum(map(pr.net_payable, sheets), ZERO)
+        earlier_net = sum(map(pr.net_payable, earlier_sheets), ZERO)
+
+        def reason(employee, record, earlier_record):
+            group = (period_comparison.THIS_ONLY if earlier_record is None
+                     else period_comparison.EARLIER_ONLY if record is None
+                     else period_comparison.CHANGED)
+            moved = period_comparison.movement(employee, group, period, earlier)
+            return group, (moved.title() if moved else period_comparison.GROUP_LABELS[group])
+
+        rows = self._employee_rows(earlier_records, records, reason=reason)
+        group = record_browser.choice_param(params, 'group', period_comparison.GROUP_LABELS)
+        if group:
+            rows = [row for row in rows if row['group'] == group]
+
+        names = {'base_value': earlier.period_name, 'compare_value': period.period_name,
+                 'base_net': f'{earlier.period_name} Net',
+                 'compare_net': f'{period.period_name} Net'}
+
+        def named(columns):
+            return [{**spec, 'label': names.get(spec['key'], spec['label'])} for spec in columns]
+
+        return {
+            'company': period.company,
+            'sub_title': f'{period.period_name} against {earlier.period_name}',
+            'sections': [
+                cards_section([
+                    card(period.period_name, fmt_number(net), 'info', fmt=FMT_MONEY),
+                    card(earlier.period_name, fmt_number(earlier_net), 'secondary',
+                         fmt=FMT_MONEY),
+                    card('Change', fmt_number(net - earlier_net),
+                         'danger' if net > earlier_net else 'success', fmt=FMT_MONEY),
+                    card('Headcount Change',
+                         fmt_int(len({record.employee_id for record in records})
+                                 - len({record.employee_id for record in earlier_records})),
+                         'primary', fmt=FMT_INT),
+                ]),
+                info_section({
+                    'company': self.ctx.company_label(period.company),
+                    'this_period': period.period_name,
+                    'earlier_period': earlier.period_name,
+                    'department': labels['department'],
+                    **self.ctx.record_filter_labels(filters),
+                    **({'employees_listed': period_comparison.GROUP_LABELS[group]}
+                       if group else {}),
+                    'generated_by': self.ctx.generated_by(),
+                }),
+                breakdown_section(
+                    'Change by Component', self._movement_rows(earlier_sheets, sheets),
+                    named(MOVEMENT_COLUMNS),
+                    chart=chart('bar', 'component', 'movement', title='Change by Component')),
+                table_section(
+                    'Employees Behind the Change', named(EMPLOYEE_COLUMNS), rows,
+                    totals={'base_net': 'sum', 'compare_net': 'sum', 'movement': 'sum'},
+                    empty_text='No employee\'s net pay differs between these periods.'),
+                note_section(
+                    'Every movement is this period less the earlier one. An employee with '
+                    'records in several runs of a period is one line, with the runs added '
+                    'together. Joined and Left go by the joining date and employment status; '
+                    'anyone else paid in only one of the periods may have been transferred, '
+                    'on hold or missing from a run. Cancelled runs are left out.',
+                    header='Notes'),
+            ],
+        }
+
+    def _build_runs(self, params):
         base_run = self.ctx.resolve_payroll_run(params, key='payroll_run_id',
                                                 required=True)
         compare_run = self.ctx.resolve_payroll_run(params, key='compare_run_id',
@@ -148,9 +240,24 @@ class PayrollComparisonReport(BasePayrollRunReport):
         return rows
 
     @staticmethod
-    def _employee_rows(base_records, compare_records):
-        base_by_employee = {record.employee_id: record for record in base_records}
-        compare_by_employee = {record.employee_id: record for record in compare_records}
+    def _run_reason(employee, compare, base):
+        return None, 'Joined' if base is None else 'Left' if compare is None else 'Pay changed'
+
+    @staticmethod
+    def _employee_rows(base_records, compare_records, reason=None):
+        """One row per employee whose net differs, their records on each side added up."""
+        reason = reason or PayrollComparisonReport._run_reason
+
+        def by_employee(records):
+            newest, net = {}, {}
+            for record in records:
+                newest[record.employee_id] = record
+                net[record.employee_id] = (net.get(record.employee_id, ZERO)
+                                           + max(to_decimal(record.net_salary), ZERO))
+            return newest, net
+
+        base_by_employee, base_nets = by_employee(base_records)
+        compare_by_employee, compare_nets = by_employee(compare_records)
 
         rows = []
         for employee_id in set(base_by_employee) | set(compare_by_employee):
@@ -158,20 +265,21 @@ class PayrollComparisonReport(BasePayrollRunReport):
             compare = compare_by_employee.get(employee_id)
             record = compare or base
 
-            base_net = to_decimal(base.net_salary) if base else ZERO
-            compare_net = to_decimal(compare.net_salary) if compare else ZERO
+            base_net = base_nets.get(employee_id, ZERO)
+            compare_net = compare_nets.get(employee_id, ZERO)
             movement = compare_net - base_net
-            if movement == ZERO:
+            # Someone in only one of the two still matters when their net was zero.
+            if movement == ZERO and base and compare:
                 continue
 
+            group, text = reason(record.employee, compare, base)
             row = pr.employee_row(record)
             row.update({
                 'base_net': pr.money(base_net),
                 'compare_net': pr.money(compare_net),
                 'movement': pr.money(movement),
-                'reason': ('Joined' if base is None
-                           else 'Left' if compare is None
-                           else 'Pay changed'),
+                'group': group,
+                'reason': text,
             })
             rows.append(row)
 

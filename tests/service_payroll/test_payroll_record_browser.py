@@ -447,6 +447,121 @@ class PayrollRecordBrowserTests(APITestCase):
         self.assertFalse(data['has_forecast'])
         self.assertEqual(data['scenario'], 'NO_PERIOD')
 
+    # ── two periods ─────────────────────────────────────────────────────────
+    def _two_periods(self):
+        """January is the fixture. February: A twice, B gone, C new, D unchanged."""
+        self._pin_locations()
+        PayrollRecord.objects.filter(payroll_run=self.run).update(department=self.department)
+        self.employee_b.employee_status = 'Resigned'
+        self.employee_b.save()
+        joiner = self._employee('EMP-C', self.location_a)
+        steady = self._employee('EMP-D', self.location_a)
+        self.employee_a.employee_joining_date = date(2024, 1, 1)
+        self.employee_a.save()
+        joiner.employee_joining_date = date(2025, 2, 1)
+        joiner.save()
+        PayrollRecord.objects.create(payroll_run=self.run, employee=steady,
+                                     base_salary=D('10000'), payroll_location=self.location_a)
+        self.february = PayPeriod.objects.create(
+            company=self.company, period_name='February 2025', start_date=date(2025, 2, 1),
+            end_date=date(2025, 2, 28), payment_date=date(2025, 3, 5), status='OPEN')
+        # An empty period between nothing and nothing: created ahead, never run.
+        PayPeriod.objects.create(
+            company=self.company, period_name='Stub', start_date=date(2025, 1, 15),
+            end_date=date(2025, 1, 20), payment_date=date(2025, 1, 25), status='OPEN')
+        self._run('CALCULATED', 'Feb 1', period=self.february, location=self.location_a,
+                  employees=[self.employee_a, joiner, steady])
+        self._run('CALCULATED', 'Feb 2', period=self.february, location=self.location_a,
+                  employees=[self.employee_a])
+
+    def compare(self, expect=200, **params):
+        return self.get('browse/compare/', expect, company_id=self.company.pk,
+                        **{'pay_period_id': self.february.pk, **params})
+
+    def test_the_groups_add_up_to_the_whole_change(self):
+        self._two_periods()
+        self.client.force_authenticate(self.admin)
+        data = self.compare()
+        rows = {row['employee_id']: row for row in data['results']}
+        self.record_a.refresh_from_db(); self.record_b.refresh_from_db()
+
+        self.assertEqual(data['subject']['earlier']['period_name'], 'January 2025')
+        self.assertEqual({key: row['group'] for key, row in rows.items()}, {
+            'EMP-A': 'CHANGED', 'EMP-B': 'EARLIER_ONLY', 'EMP-C': 'THIS_ONLY'})
+        # Both February runs count, once, as one person.
+        self.assertEqual(rows['EMP-A']['net'], D('20000'))
+        self.assertEqual(rows['EMP-A']['change'], D('20000') - self.record_a.net_salary)
+        self.assertEqual((rows['EMP-B']['movement'], rows['EMP-C']['movement'],
+                          rows['EMP-A']['movement']), ('LEFT', 'JOINED', None))
+
+        summary = data['summary']
+        self.assertEqual(summary['groups']['SAME']['count'], 1)
+        self.assertEqual((summary['employees_now'], summary['employees_then']), (3, 3))
+        self.assertEqual(sum(group['change'] for group in summary['groups'].values()),
+                         summary['change'])
+        for period, key in ((self.february, 'net_now'), (self.period, 'net_then')):
+            self.assertEqual(summary[key],
+                             self.browse(pay_period_id=period.pk)['totals']['net_payable'])
+        sizes = [abs(row['change']) for row in data['results']]
+        self.assertEqual(sizes, sorted(sizes, reverse=True))
+        self.assertEqual([row['employee_id'] for row in self.compare(group='SAME')['results']],
+                         ['EMP-D'])
+
+    def test_comparing_the_other_way_round_names_nobody_a_joiner(self):
+        self._two_periods()
+        self.client.force_authenticate(self.admin)
+        data = self.compare(pay_period_id=self.period.pk, compare_period_id=self.february.pk)
+        self.assertEqual({row['movement'] for row in data['results']}, {None})
+
+    def test_a_comparison_keeps_to_the_readers_locations_and_filters(self):
+        self._two_periods()
+        data = self.compare()
+        self.assertEqual({row['employee_id'] for row in data['results']}, {'EMP-A', 'EMP-C'})
+        self.assertEqual(data['summary']['employees_then'], 2)
+        self.assertEqual({row['employee_id'] for row in self.compare(search='EMP-C')['results']},
+                         {'EMP-C'})
+        self.assertEqual(self.compare(location_id=self.location_b.pk)['count'], 0)
+        report = self.get('reports/payroll-comparison/preview/', pay_period_id=self.february.pk,
+                          compare_period_id=self.period.pk)
+        table = next(s for s in report['sections'] if s.get('title', s.get('header')) == 'Employees Behind the Change')
+        self.assertEqual({row['employee_code'] for row in table['rows']}, {'EMP-A', 'EMP-C'})
+
+    def test_a_comparison_needs_two_periods(self):
+        self._two_periods()
+        self.compare(400, compare_period_id=self.february.pk)
+        self.compare(404, compare_period_id=999999)
+        first = self.compare(pay_period_id=self.period.pk)
+        self.assertIsNone(first['subject']['earlier'])
+        self.assertEqual(first['results'], [])
+        # Two runs would tell the reader about runs that are not theirs to see.
+        self.get('reports/payroll-comparison/preview/', 400, payroll_run_id=self.run.pk,
+                 compare_run_id=self.run.pk)
+
+    def test_the_comparison_file_matches_the_screen(self):
+        self._two_periods()
+        self.client.force_authenticate(self.admin)
+        both = {'pay_period_id': self.february.pk, 'compare_period_id': self.period.pk}
+        for params in ({}, {'search': 'EMP-B'}, {'location_id': self.location_a.pk},
+                       {'group': 'CHANGED'}):
+            with self.subTest(**params):
+                screen = self.compare(**both, **params)
+                data = self.get('reports/payroll-comparison/preview/', **both, **params)
+                cards = {c['label']: dec(c['value']) for c in next(
+                    s for s in data['sections'] if s['kind'] == 'cards')['items']}
+                self.assertEqual(
+                    [cards['February 2025'], cards['January 2025'], cards['Change']],
+                    [screen['summary'][key] for key in ('net_now', 'net_then', 'change')])
+                table = next(s for s in data['sections']
+                             if s.get('title', s.get('header')) == 'Employees Behind the Change')
+                self.assertEqual(
+                    {row['employee_code']: dec(row['movement']) for row in table['rows']},
+                    {row['employee_id']: row['change'] for row in screen['results']})
+        for kind in ('pdf', 'excel'):
+            self.get(f'reports/payroll-comparison/{kind}/', **both)
+            response = self.client.get(
+                f'/api/service_payroll/payroll/reports/payroll-comparison/{kind}/', both)
+            self.assertEqual(response.status_code, 200)
+
     # ── the history report ──────────────────────────────────────────────────
     def test_the_history_report_in_every_format_and_date_range(self):
         self._pin_locations()

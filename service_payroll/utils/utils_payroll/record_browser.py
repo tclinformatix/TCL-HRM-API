@@ -185,6 +185,12 @@ def matching_records(records, params):
         filter_records(records, params), PayrollSearch.record(), params.get('search', ''))
 
 
+def comparison_filters(params):
+    """``params`` for one side of a comparison: they apply to both periods, so neither is one."""
+    return {key: value for key, value in params.items()
+            if key not in ('pay_period_id', 'payroll_run_id')}
+
+
 def filter_labels(params):
     """``{name: text}`` for a file to print, one entry per filter that narrows it."""
     labels = {}

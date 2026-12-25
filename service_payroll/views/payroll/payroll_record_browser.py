@@ -20,10 +20,13 @@ from manage_permissions.manage_permission_decorators import require_permission
 from system_manager.utils.audit_log import AuditLogMixin
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.metadata_builder import MetadataBuilder
+from system_manager.utils.pagination import Pagination
 
 from ...models import PayPeriod, PayrollRecordHold, PayrollRecordPayment, PayrollRun
 from ...reports.base import payroll_records as pr
-from ...utils.utils_payroll import net_pay_projection, record_browser as browser
+from ...utils.utils_payroll import (
+    net_pay_projection, period_comparison as comparison, record_browser as browser,
+)
 from ...utils.utils_payroll.utils_payroll_search import PayrollSearch
 
 logger = logging.getLogger(__name__)
@@ -275,6 +278,85 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
             'totals': browser.totals_of(paginator.matched),
             'subject': subject,
         }
+
+    # ── two periods ─────────────────────────────────────────────────────────
+
+    @require_permission([browser.FEATURE], ['view'])
+    def compare(self, request):
+        return self._respond('the comparison', lambda: self._compare(request))
+
+    def _compare(self, request):
+        """Everyone paid in either of two periods, the biggest change first."""
+        params = request.query_params
+        _company_id, records = self._company_records(request)
+        periods = PayPeriod.objects.filter(pk__in=records.values('payroll_run__pay_period'))
+
+        def period_of(key):
+            period_id = browser.int_param(params, key)
+            if period_id is None:
+                return None
+            period = periods.filter(pk=period_id).first()
+            if period is None:
+                raise NotFound('Pay period not found.')
+            return period
+
+        period = period_of('pay_period_id')
+        if period is None:
+            raise ValidationError("'pay_period_id' is required.")
+        earlier = period_of('compare_period_id') or comparison.previous_period(records, period)
+        subject = {'period': _period_brief(period),
+                   'earlier': _period_brief(earlier) if earlier else None}
+        if earlier is None:
+            return {'count': 0, 'results': [], 'summary': None, 'subject': subject}
+        if earlier.pk == period.pk:
+            raise ValidationError('Choose two different pay periods.')
+
+        # Matched first and grouped after: a search ranks single records.
+        records = records.filter(payroll_run__pay_period__in=(period, earlier))
+        matched = browser.matching_records(records, browser.comparison_filters(params))
+        records = records.filter(pk__in=matched.order_by().values('pk'))
+        rows = comparison.by_employee(records, period, earlier)
+        summary = comparison.summary(rows)
+        group = browser.choice_param(params, 'group', comparison.GROUP_LABELS)
+        rows = rows.filter(group=group) if group else rows.exclude(group=comparison.SAME)
+
+        paginator = Pagination()
+        page = paginator.paginate_queryset(rows.order_by('-size', 'employee'), request)
+        return {
+            **paginator.get_paginated_response(
+                self._comparison_rows(page, records, period, earlier)),
+            'summary': summary,
+            'subject': subject,
+        }
+
+    @staticmethod
+    def _comparison_rows(page, records, period, earlier):
+        people = {}
+        for record in (records.filter(employee__in=[row['employee'] for row in page],
+                                      payroll_run__pay_period__in=(period, earlier))
+                       .select_related(*pr.SELECT_RELATED)
+                       .order_by('payroll_run__pay_period__start_date', 'pk')):
+            people[record.employee_id] = record  # the newest one says where they are paid
+        results = []
+        for row in page:
+            record = people[row['employee']]
+            results.append({
+                'id': row['employee'],
+                'employee_id': row['employee'],
+                'employee_name': record.employee.employee_full_name(),
+                'department': pr.record_department_name(record, None),
+                'designation': pr.record_designation_title(record, None),
+                'location': pr.record_location_name(record, None),
+                'group': row['group'],
+                'movement': comparison.movement(
+                    record.employee, row['group'], period, earlier),
+                'net': row['net_now'], 'earlier_net': row['net_then'], 'change': row['change'],
+                'change_percent': (round(float(row['change'] / row['net_then'] * 100), 1)
+                                   if row['net_then'] else None),
+                'monthly_change': row['monthly_now'] - row['monthly_then'],
+                'deductions_change': row['deductions_now'] - row['deductions_then'],
+            })
+        return results
 
     # ── one payslip ─────────────────────────────────────────────────────────
 

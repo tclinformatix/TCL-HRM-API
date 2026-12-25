@@ -30,6 +30,7 @@ own input would be testing arithmetic the application never performs.
 import datetime as dt
 from decimal import Decimal
 
+from business_company.models import CompanyDepartment
 from service_payroll.models import ERPVoucherReference
 
 from .test_payroll import MAY, PayrollTestBase
@@ -232,14 +233,34 @@ class ComparisonTest(PayrollTestBase):
         self.assertIsNone(payload['comparison'])
         self.assertIn('no earlier period', payload['reason'])
 
+    # -- people and departments ----------------------------------------
+
+    def test_somebody_in_two_runs_of_a_period_is_counted_once_with_both(self):
+        first = self.record(self.june_run, self.alice_employee, base=50000)
+        second = self.record(self.payroll_run(self.june), self.alice_employee, base=10000)
+        may = self.record(self.may_run, self.alice_employee, base=40000)
+
+        payload = self.compare()
+
+        (row,) = payload['people']['changed']['rows']
+        self.assertEqual(Decimal(row['change']),
+                         first.net_salary + second.net_salary - may.net_salary)
+        self.assertEqual(payload['movement']['employees']['value'], 1)
+        self.assertTrue(payload['reconciliation']['balances'])
+
+    def test_a_transfer_does_not_move_the_cost_of_an_earlier_period(self):
+        record = self.record(self.june_run, self.alice_employee, base=50000)
+        self.record(self.may_run, self.alice_employee, base=40000)
+        paid_under = CompanyDepartment.objects.create(company=self.alpha, name='Paid Under')
+        type(record).objects.filter(pk=record.pk).update(department=paid_under)
+
+        labels = {row['label'] for row in self.compare()['by_department']}
+
+        self.assertIn('Paid Under', labels)
+
     # -- what the export needs -----------------------------------------
 
-    def test_a_single_run_per_side_is_named_so_the_report_can_be_offered(self):
-        """
-        The `payroll-comparison` report takes two RUN ids, and the band may offer
-        it only when each period resolves to exactly one run. This is where that
-        is decided.
-        """
+    def test_a_single_run_per_side_is_named(self):
         self.record(self.june_run, self.alice_employee, base=50000)
         self.record(self.may_run, self.alice_employee, base=40000)
 
