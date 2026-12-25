@@ -1310,7 +1310,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 # mirror holds the same people under different record ids.
                 query &= Q(employee__in=record_browser.matching_records(
                     PayrollRecord.objects.filter(payroll_run=payroll_run),
-                    request.query_params).values('employee'))
+                    request.query_params, request).values('employee'))
 
             # Filter by employee ID if provided
             if employee_id:
@@ -6060,7 +6060,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             
             # Get payroll records ordered by employee ID, within the page's own filters
             payroll_records = record_browser.matching_records(
-                PayrollRecord.objects.filter(query), request.query_params
+                PayrollRecord.objects.filter(query), request.query_params, request
             ).select_related(
                 'employee',
                 'payroll_run',

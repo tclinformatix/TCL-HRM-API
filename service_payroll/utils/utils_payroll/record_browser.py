@@ -13,8 +13,11 @@ The menu, its downloads and the Employee Payroll History report all read records
 """
 
 from django.core.exceptions import ValidationError
-from django.db.models import Case, Count, DecimalField, F, Q, Sum, Value, When
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models import (
+    BooleanField, Case, Count, DecimalField, ExpressionWrapper, F, OuterRef, Q, Subquery, Sum,
+    Value, When,
+)
+from django.db.models.functions import Abs, Coalesce, Greatest
 
 from business_company.models import CompanyDepartment, CompanyLocation
 from manage_permissions.manage_permission_decorators import check_user_permission
@@ -123,6 +126,95 @@ def totals_of(queryset):
 
 
 # ---------------------------------------------------------------------------
+# Unusual pay
+# ---------------------------------------------------------------------------
+#
+# Things worth a look before a payroll is paid. None of them says the figure is wrong.
+
+LARGE_CHANGE, NO_TAKE_HOME, DEDUCTIONS_EXCEED = (
+    'LARGE_CHANGE', 'NO_TAKE_HOME', 'DEDUCTIONS_EXCEED')
+FLAG_LABELS = {
+    LARGE_CHANGE: 'Large change in net pay',
+    NO_TAKE_HOME: 'No take-home pay',
+    # Stands in for a negative net, which payroll saves as zero.
+    DEDUCTIONS_EXCEED: 'Deductions exceed pay',
+}
+ANY_FLAG = 'ANY'
+CHANGE_LIMITS = ('10', '20', '30', '50')
+DEFAULT_CHANGE_LIMIT = '20'
+
+
+def change_limit(params):
+    return int(choice_param(params, 'change_limit', CHANGE_LIMITS) or DEFAULT_CHANGE_LIMIT)
+
+
+def with_flags(records, request, limit):
+    """``records`` with ``flag_<code>`` and what the change was measured against.
+
+    A change compares the employee's net for the whole pay period with their last earlier one,
+    each summed over its runs. "Last earlier" is among the records this reader may see, so a
+    flag cannot reveal pay from a location that is not theirs. Without any earlier pay, or
+    when it was zero, there is nothing to measure a change against.
+    """
+    seen = visible_records(request).filter(employee=OuterRef('employee')).order_by()
+
+    def net_in(period):
+        return Subquery(
+            seen.filter(payroll_run__pay_period=OuterRef(period))
+            .values('employee').annotate(net=Sum(NET_PAYABLE, output_field=_MONEY)).values('net'),
+            output_field=_MONEY)
+
+    def flag(condition):
+        return ExpressionWrapper(condition, output_field=BooleanField())
+
+    start = 'payroll_run__pay_period__start_date'
+    return records.annotate(
+        earlier_period=Subquery(
+            seen.filter(**{f'{start}__lt': OuterRef(start)})
+            .order_by(f'-{start}', '-payroll_run__pay_period')
+            .values('payroll_run__pay_period')[:1]),
+        period_net=net_in('payroll_run__pay_period'),
+    ).annotate(
+        earlier_net=net_in('earlier_period'),
+    ).annotate(
+        _moved=ExpressionWrapper(
+            Abs(F('period_net') - F('earlier_net')) * 100, output_field=_MONEY),
+        _allowed=ExpressionWrapper(F('earlier_net') * limit, output_field=_MONEY),
+        _monthly=ExpressionWrapper(MONTHLY_TOTAL, output_field=_MONEY),
+        _deducted=ExpressionWrapper(DEDUCTIONS_TOTAL, output_field=_MONEY),
+        _net=NET_PAYABLE,
+    ).annotate(
+        flag_LARGE_CHANGE=flag(Q(earlier_net__gt=0) & Q(_moved__gte=F('_allowed'))),
+        flag_NO_TAKE_HOME=flag(Q(gross_salary__gt=0) & Q(_net=0)),
+        flag_DEDUCTIONS_EXCEED=flag(Q(_deducted__gt=F('_monthly'))),
+    )
+
+
+def _flagged(code):
+    codes = FLAG_LABELS if code == ANY_FLAG else (code,)
+    condition = Q()
+    for each in codes:
+        condition |= Q(**{f'flag_{each}': True})
+    return condition
+
+
+def flag_counts(records, request, limit):
+    """``{code: records flagged}`` over all of ``records``, and ``ANY`` for any of them."""
+    # Counted here, not in the database: each count there would look every earlier pay up again.
+    counts = dict.fromkeys((*FLAG_LABELS, ANY_FLAG), 0)
+    for flags in (with_flags(records.order_by(), request, limit)
+                  .values_list(*(f'flag_{code}' for code in FLAG_LABELS))):
+        for code, raised in zip(FLAG_LABELS, flags):
+            counts[code] += bool(raised)
+        counts[ANY_FLAG] += any(flags)
+    return counts
+
+
+def flags_of(record):
+    return [code for code in FLAG_LABELS if getattr(record, f'flag_{code}', False)]
+
+
+# ---------------------------------------------------------------------------
 # The page's filters
 # ---------------------------------------------------------------------------
 #
@@ -154,7 +246,7 @@ def choice_param(params, key, choices):
     return value
 
 
-def filter_records(records, params):
+def filter_records(records, params, request):
     """``records`` narrowed to every filter of the page except its search."""
     # Imported late: the reports package imports this module.
     from ...reports.base import payroll_records as pr
@@ -176,19 +268,24 @@ def filter_records(records, params):
     payment_status = choice_param(params, 'payment_status', PAYMENT_STATUS_Q)
     if payment_status:
         records = records.filter(PAYMENT_STATUS_Q[payment_status])
-    return pr.in_date_range(records, *PayrollReportContext.resolve_period(params))
+    records = pr.in_date_range(records, *PayrollReportContext.resolve_period(params))
+    flag, limit = choice_param(params, 'flag', (*FLAG_LABELS, ANY_FLAG)), change_limit(params)
+    if flag:
+        records = records.filter(pk__in=with_flags(records.order_by(), request, limit)
+                                 .filter(_flagged(flag)).values('pk'))
+    return records
 
 
-def matching_records(records, params):
+def matching_records(records, params, request):
     """:func:`filter_records` and the search too: every row the page lists, in no set order."""
     return PayrollSearch.matches(
-        filter_records(records, params), PayrollSearch.record(), params.get('search', ''))
+        filter_records(records, params, request), PayrollSearch.record(), params.get('search', ''))
 
 
 def comparison_filters(params):
     """``params`` for one side of a comparison: they apply to both periods, so neither is one."""
     return {key: value for key, value in params.items()
-            if key not in ('pay_period_id', 'payroll_run_id')}
+            if key not in ('pay_period_id', 'payroll_run_id', 'flag')}
 
 
 def filter_labels(params):
@@ -206,6 +303,11 @@ def filter_labels(params):
     payment_status = choice_param(params, 'payment_status', PAYMENT_STATUS_Q)
     if payment_status:
         labels['payment_status'] = PAYMENT_STATUS_LABELS[payment_status]
+    flag = choice_param(params, 'flag', (*FLAG_LABELS, ANY_FLAG))
+    if flag:
+        labels['unusual_pay'] = FLAG_LABELS.get(flag, 'Any')
+        if flag in (LARGE_CHANGE, ANY_FLAG):
+            labels['large_change_from'] = f'{change_limit(params)}%'
     search = (params.get('search') or '').strip()
     if search:
         labels['search'] = search

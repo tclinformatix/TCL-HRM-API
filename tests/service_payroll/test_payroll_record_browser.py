@@ -447,6 +447,100 @@ class PayrollRecordBrowserTests(APITestCase):
         self.assertFalse(data['has_forecast'])
         self.assertEqual(data['scenario'], 'NO_PERIOD')
 
+    # ── unusual pay ─────────────────────────────────────────────────────────
+    def _pay(self, period, nets, location=None, run_status='CALCULATED'):
+        """One run in ``period`` paying each employee exactly the net given."""
+        run = self._run(run_status, f'{period.period_name} pay', period=period)
+        for employee, net in nets.items():
+            record = PayrollRecord.objects.create(
+                payroll_run=run, employee=employee, base_salary=D('10000'),
+                payroll_location=location or self.location_a)
+            PayrollRecord.objects.filter(pk=record.pk).update(net_salary=net)
+        return run
+
+    def _flag_periods(self):
+        self.client.force_authenticate(self.admin)
+        months = [PayPeriod.objects.create(
+            company=self.company, period_name=f'{name} 2025', start_date=date(2025, month, 1),
+            end_date=date(2025, month, 28), payment_date=date(2025, month, 28), status='OPEN')
+            for month, name in ((3, 'March'), (4, 'April'))]
+        people = {key: self._employee(f'EMP-{key}', self.location_a)
+                  for key in ('UNDER', 'EXACT', 'OVER', 'UP', 'NEW', 'ZERO', 'SPLIT')}
+        self._pay(months[0], {people['UNDER']: 10000, people['EXACT']: 10000,
+                              people['OVER']: 10000, people['UP']: 10000,
+                              people['ZERO']: 0, people['SPLIT']: 10000})
+        self._pay(months[1], {people['UNDER']: 8010, people['EXACT']: 8000,
+                              people['OVER']: 7990, people['UP']: 12000,
+                              people['NEW']: 10000, people['ZERO']: 10000,
+                              people['SPLIT']: 5000})
+        self._pay(months[1], {people['SPLIT']: 5000})
+        return months, people
+
+    def test_a_large_change_is_flagged_from_the_limit_up(self):
+        (_march, april), _people = self._flag_periods()
+        flagged = self.browse(pay_period_id=april.pk, flag='LARGE_CHANGE')
+        self.assertEqual({row['employee_id'] for row in flagged['results']},
+                         {'EMP-EXACT', 'EMP-OVER', 'EMP-UP'})
+        self.assertEqual(flagged['totals']['records'], 3)
+        everyone = self.browse(pay_period_id=april.pk)
+        rows = {row['employee_id']: row for row in everyone['results']}
+        self.assertEqual(rows['EMP-EXACT']['flags'], ['LARGE_CHANGE'])
+        self.assertEqual((rows['EMP-EXACT']['earlier']['period_name'],
+                          rows['EMP-EXACT']['earlier']['change_percent']), ('March 2025', -20.0))
+        # No earlier pay, or none taken home, gives nothing to measure against.
+        self.assertIsNone(rows['EMP-NEW']['earlier'])
+        self.assertEqual((rows['EMP-NEW']['flags'], rows['EMP-ZERO']['flags']), ([], []))
+        # Two runs of one period are that period's pay, not two halves of it.
+        self.assertEqual(rows['EMP-SPLIT']['flags'], [])
+        self.assertEqual(everyone['flags']['LARGE_CHANGE'], 3)
+        self.assertEqual(flagged['flags'], everyone['flags'])
+
+        for limit, expected in (('10', 4), ('30', 0), ('50', 0)):
+            self.assertEqual(self.browse(pay_period_id=april.pk, flag='LARGE_CHANGE',
+                                         change_limit=limit)['count'], expected, limit)
+        self.browse(400, pay_period_id=april.pk, change_limit='15')
+        self.browse(400, pay_period_id=april.pk, flag='NOPE')
+
+    def test_pay_that_deductions_used_up_is_flagged(self):
+        self.client.force_authenticate(self.admin)
+        run = self._run('CALCULATED', 'Over', employees=[self.employee_a])
+        record = run.payroll_records.get()
+        record.loan_deductions = {'Personal Loan': '15000.00'}
+        record.save()
+        (row,) = self.browse(payroll_run_id=run.pk, flag='ANY')['results']
+        self.assertEqual(row['flags'], ['NO_TAKE_HOME', 'DEDUCTIONS_EXCEED'])
+        # All of the pay, and no more than it.
+        record.loan_deductions = {'Personal Loan': '10000.00'}
+        record.save()
+        (row,) = self.browse(payroll_run_id=run.pk, flag='ANY')['results']
+        self.assertEqual(row['flags'], ['NO_TAKE_HOME'])
+
+    def test_a_flag_never_measures_against_pay_the_reader_cannot_see(self):
+        (march, april), people = self._flag_periods()
+        PayrollRecord.objects.filter(payroll_run__pay_period=march,
+                                     employee=people['OVER']).update(
+            payroll_location=self.location_b)
+        self.client.force_authenticate(self.reader)
+        rows = {row['employee_id']: row
+                for row in self.browse(pay_period_id=april.pk)['results']}
+        self.assertIsNone(rows['EMP-OVER']['earlier'])
+        self.assertEqual(rows['EMP-OVER']['flags'], [])
+        self.assertEqual(rows['EMP-EXACT']['flags'], ['LARGE_CHANGE'])
+
+    def test_files_follow_the_unusual_pay_filter(self):
+        (_march, april), _people = self._flag_periods()
+        params = {'pay_period_id': april.pk, 'flag': 'LARGE_CHANGE', 'change_limit': '10',
+                  'search': 'EMP-UNDER'}
+        screen = self.browse(**params)
+        self.assertEqual(screen['count'], 1)
+        data = self.get('reports/payroll-pay-period/preview/', **params)
+        cards = {c['label']: dec(c['value']) for c in next(
+            s for s in data['sections'] if s['kind'] == 'cards')['items']}
+        self.assertEqual(cards['Total Monthly Salary'], screen['totals']['monthly_total'])
+        info = next(s['data'] for s in data['sections'] if s['kind'] == 'info')
+        self.assertEqual((info['unusual_pay'], info['large_change_from']),
+                         ('Large change in net pay', '10%'))
+
     # ── two periods ─────────────────────────────────────────────────────────
     def _two_periods(self):
         """January is the fixture. February: A twice, B gone, C new, D unchanged."""

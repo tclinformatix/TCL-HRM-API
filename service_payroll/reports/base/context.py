@@ -46,7 +46,7 @@ class PayrollReportContext:
         if not self.restrict_records:
             return records
         from ...utils.utils_payroll import record_browser
-        return record_browser.matching_records(records, params)
+        return record_browser.matching_records(records, params, self.request)
 
     def record_filter_labels(self, params):
         """What :meth:`narrow_records` applied, for the info section."""

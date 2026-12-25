@@ -104,6 +104,25 @@ def record_rows(records):
     return rows
 
 
+def flagged_rows(records):
+    """:func:`record_rows` for records from ``browser.with_flags``."""
+    records = list(records)
+    periods = dict(PayPeriod.objects.filter(
+        pk__in={record.earlier_period for record in records}).values_list('pk', 'period_name'))
+    return [{
+        **row,
+        'flags': browser.flags_of(record),
+        'earlier': None if record.earlier_net is None else {
+            'period_name': periods.get(record.earlier_period),
+            'net': record.earlier_net,
+            'period_net': record.period_net,
+            'change_percent': (
+                round(float((record.period_net - record.earlier_net)
+                            / record.earlier_net * 100), 1) if record.earlier_net else None),
+        },
+    } for row, record in zip(record_rows(records), records)]
+
+
 class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
@@ -266,7 +285,12 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
                 raise NotFound('No payroll records found for this employee.')
             subject['employee'] = _employee_brief(employee)
 
-        records = browser.filter_records(records, params)
+        limit = browser.change_limit(params)
+        # Counted before the flag filter itself, so choosing one does not empty the others.
+        unflagged = browser.matching_records(
+            records, {key: value for key, value in params.items() if key != 'flag'}, request)
+        records = browser.with_flags(
+            browser.filter_records(records, params, request), request, limit)
         order = (('-payroll_run__pay_period__start_date', '-pk') if employee_id
                  else ('employee__employee_id', '-pk'))
         queryset = (records.select_related(*pr.SELECT_RELATED)
@@ -274,8 +298,9 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
         page, paginator = PayrollSearch.paginate(
             request, queryset, PayrollSearch.record(), params.get('search', ''), tiebreak=order)
         return {
-            **paginator.get_paginated_response(record_rows(page)),
+            **paginator.get_paginated_response(flagged_rows(page)),
             'totals': browser.totals_of(paginator.matched),
+            'flags': browser.flag_counts(unflagged, request, limit),
             'subject': subject,
         }
 
@@ -313,7 +338,7 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
 
         # Matched first and grouped after: a search ranks single records.
         records = records.filter(payroll_run__pay_period__in=(period, earlier))
-        matched = browser.matching_records(records, browser.comparison_filters(params))
+        matched = browser.matching_records(records, browser.comparison_filters(params), request)
         records = records.filter(pk__in=matched.order_by().values('pk'))
         rows = comparison.by_employee(records, period, earlier)
         summary = comparison.summary(rows)
