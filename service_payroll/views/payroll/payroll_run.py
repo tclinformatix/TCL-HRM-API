@@ -5018,7 +5018,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['analytics'],['view'])
+    @require_permission(['analytics','my-payroll'],['view'])
     @action(detail=False, methods=['get'])
     def export_my_payroll_doc(self, request):
         """
@@ -5030,6 +5030,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         `me.payslips` lists -- and listing periods that exist is why the picker
         cannot ask for a statement that was never produced. `month`/`year` is
         kept because older callers send it.
+
+        Whatever period is named, only `record_browser.employee_records` can answer: approved
+        or paid, and found by the employee alone, so a transfer does not hide old payslips.
 
         PDF only. This is an employee's own personal document; the Excel branch
         was removed rather than left as an option.
@@ -5043,21 +5046,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             file_format = (request.query_params.get('file_format') or 'pdf').lower()
 
             profile = request.user.employee_profile
-            employee_id = profile.employee_id
-            company = getattr(profile, 'employee_company', None)
-            company_id = company.pk if company else None
-            # `getattr`, not `.pk`: both fields are nullable on the model, and
-            # dereferencing them unguarded turned "this employee has no working
-            # location on file" into a 500 on their own payslip.
-            location_id = getattr(profile.employee_working_location, 'pk', None)
-            department_id = getattr(profile.employee_department, 'pk', None)
-
-            if not company_id:
-                return Response(
-                    {"error": "Your employee profile has no company, so there is "
-                              "no payroll to export. Please contact HR."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
 
             if file_format != 'pdf':
                 return Response(
@@ -5085,105 +5073,29 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
-            # Get user's accessible companies and locations
-            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
-            
-            # Validate company access
+            own = record_browser.employee_records(profile).select_related(
+                'employee', 'payroll_run__company', 'payroll_run__pay_period')
             try:
-                company = Company.objects.get(id=company_id)
-                if company not in companies:
-                    return Response(
-                        {"error": "You don't have access to this company"},
-                        status=status.HTTP_403_FORBIDDEN
-                    )
-            except Company.DoesNotExist:
+                if payroll_run_id:
+                    payroll_records = own.filter(payroll_run=payroll_run_id)
+                elif pay_period_id:
+                    payroll_records = own.filter(payroll_run__pay_period=pay_period_id)
+                else:
+                    payroll_records = own.filter(
+                        payroll_run__pay_period__start_date__year=year,
+                        payroll_run__pay_period__start_date__month=month)
+            except ValueError:  # an id that is not a number
+                payroll_records = own.none()
+            record = payroll_records.first()
+            if record is None:
                 return Response(
-                    {"error": "Company not found"},
+                    {"error": "No approved payroll was found for that period."},
                     status=status.HTTP_404_NOT_FOUND
                 )
-            
-            if payroll_run_id:
-                # If payroll_run_id is provided, filter by specific run
-                try:
-                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
-                    query = Q(payroll_run=payroll_run)
-                    period = payroll_run.pay_period
-                    if period is not None:
-                        month, year = period.start_date.month, period.start_date.year
-                except PayrollRun.DoesNotExist:
-                    return Response(
-                        {"error": "Payroll run not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            elif pay_period_id:
-                # Scoped to the caller's own company, so an id from elsewhere
-                # resolves to nothing rather than to somebody else's period.
-                try:
-                    pay_period = PayPeriod.objects.get(id=pay_period_id, company=company)
-                except (PayPeriod.DoesNotExist, ValueError):
-                    return Response(
-                        {"error": "Pay period not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-                query = Q(payroll_run__pay_period=pay_period)
-                month, year = pay_period.start_date.month, pay_period.start_date.year
-            else:
-                # Otherwise, filter by month/year (may return multiple runs)
-                query = Q(
-                    payroll_run__company=company,
-                    payroll_run__pay_period__start_date__year=year,
-                    payroll_run__pay_period__start_date__month=month
-                )
-            
-            # Filter by location if provided
-            if location_id:
-                try:
-                    location = CompanyLocation.objects.get(id=location_id, company=company)
-                    if location not in user_locations:
-                        return Response(
-                            {"error": "You don't have access to this location"},
-                            status=status.HTTP_403_FORBIDDEN
-                        )
-                    # The payroll location (salary, else working) — the rule the run, the
-                    # records sheet, the bank advice and every other payroll export group
-                    # by. Filtering these documents on the working location instead put a
-                    # transferred employee's payslip under the site they stand at rather
-                    # than the one paying them, so the same person appeared under two
-                    # locations depending on which document you printed.
-                    query &= record_location_q([location])
-                except CompanyLocation.DoesNotExist:
-                    return Response(
-                        {"error": "Location not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Filter by department if provided
-            if department_id:
-                try:
-                    department = CompanyDepartment.objects.get(id=department_id, company=company)
-                    query &= Q(department=department)
-                except CompanyDepartment.DoesNotExist:
-                    return Response(
-                        {"error": "Department not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Filter by employee if provided
-            if employee_id:
-                query &= Q(employee__employee_id=employee_id)
-            
-            # Get payroll records
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
-                'employee',
-                'payroll_run',
-                'payroll_run__pay_period'
-            )
-            
-            if not payroll_records.exists():
-                return Response(
-                    {"error": "No payroll records found for the specified criteria"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
+            # The company that paid it, which need not be today's.
+            company = record.payroll_run.company
+            period_start = record.payroll_run.pay_period.start_date
+            month, year = period_start.month, period_start.year
             
             def extract_json_field_items(json_field):
                 """Convert JSONField dict to list of {description, amount} items"""

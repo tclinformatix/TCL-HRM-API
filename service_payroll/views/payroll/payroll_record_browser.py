@@ -123,8 +123,42 @@ def flagged_rows(records):
     } for row, record in zip(record_rows(records), records)]
 
 
-class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
-    permission_classes = [IsAuthenticated]
+def payslip_of(record):
+    """One record in full: its row, attendance, breakdown, payments and any hold."""
+    from service_payroll.serializers import payroll_record_breakdown
+
+    # By run and employee, not by record: the ledger outlives a recalculated record.
+    payments = PayrollRecordPayment.objects.filter(
+        payroll_run=record.payroll_run_id, employee=record.employee_id,
+    ).order_by('payment_date', 'pk')
+    hold = PayrollRecordHold.objects.filter(
+        payroll_run=record.payroll_run_id, employee=record.employee_id,
+        status=PayrollRecordHold.STATUS_ACTIVE,
+    ).select_related('held_by').first()
+    return {
+        'record': record_rows([record])[0],
+        'attendance': {
+            'working_days': record.total_working_days, 'present': record.days_present,
+            'late': record.days_late, 'half_day': record.days_half_day,
+            'absent': record.days_absent, 'on_leave': record.days_on_leave,
+            'unrecorded': record.days_unrecorded,
+        },
+        'remarks': record.remarks or '',
+        'breakdown': payroll_record_breakdown(record),
+        'payments': [{
+            'id': payment.pk, 'amount': payment.amount,
+            'payment_date': payment.payment_date, 'payment_method': payment.payment_method,
+            'status': payment.status, 'is_final': payment.is_final,
+        } for payment in payments],
+        'hold': None if hold is None else {
+            'category': hold.get_category_display(), 'reason': hold.reason,
+            'held_at': hold.held_at,
+            'held_by': hold.held_by.employee_full_name() if hold.held_by else None,
+        },
+    }
+
+
+class BrowserResponses:
 
     def _respond(self, label, handler):
         try:
@@ -137,6 +171,10 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
             logger.exception('Failed to load %s', label)
             return Response({'error': f'Failed to load {label}: {flatten_error(e)}'},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class PayrollRecordBrowserViewSet(BrowserResponses, AuditLogMixin, viewsets.ViewSet):
+    permission_classes = [IsAuthenticated]
 
     @staticmethod
     def _company_records(request):
@@ -390,46 +428,15 @@ class PayrollRecordBrowserViewSet(AuditLogMixin, viewsets.ViewSet):
         return self._respond('payroll record', lambda: self._payslip(request, pk))
 
     def _payslip(self, request, pk):
-        from service_payroll.serializers import payroll_record_breakdown
-
         record = (browser.visible_records(request)
                   .select_related(*pr.SELECT_RELATED).prefetch_related('line_items')
                   .filter(pk=pk).first())
         if record is None:
             raise NotFound('Payroll record not found.')
 
-        # By run and employee, not by record: the ledger outlives a recalculated record.
-        payments = PayrollRecordPayment.objects.filter(
-            payroll_run=record.payroll_run_id, employee=record.employee_id,
-        ).order_by('payment_date', 'pk')
-        hold = PayrollRecordHold.objects.filter(
-            payroll_run=record.payroll_run_id, employee=record.employee_id,
-            status=PayrollRecordHold.STATUS_ACTIVE,
-        ).select_related('held_by').first()
-
         self.log_action(request=request, action='READ', model_name='PayrollRecord',
                         record_id=str(record.pk))
-        return {
-            'record': record_rows([record])[0],
-            'attendance': {
-                'working_days': record.total_working_days, 'present': record.days_present,
-                'late': record.days_late, 'half_day': record.days_half_day,
-                'absent': record.days_absent, 'on_leave': record.days_on_leave,
-                'unrecorded': record.days_unrecorded,
-            },
-            'remarks': record.remarks or '',
-            'breakdown': payroll_record_breakdown(record),
-            'payments': [{
-                'id': payment.pk, 'amount': payment.amount,
-                'payment_date': payment.payment_date, 'payment_method': payment.payment_method,
-                'status': payment.status, 'is_final': payment.is_final,
-            } for payment in payments],
-            'hold': None if hold is None else {
-                'category': hold.get_category_display(), 'reason': hold.reason,
-                'held_at': hold.held_at,
-                'held_by': hold.held_by.employee_full_name() if hold.held_by else None,
-            },
-        }
+        return payslip_of(record)
 
     # ── estimate ────────────────────────────────────────────────────────────
 

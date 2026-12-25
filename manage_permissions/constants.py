@@ -155,6 +155,8 @@ DEFAULT_PERMISSION_SET = {
     'attendance-regularization-request': ('view', 'create', 'update', 'delete', 'submit'),
     'holiday': ('view',),
     'workshifts': ('view',),
+    # Own payslips and payroll history.
+    'my-payroll': ('view', 'export'),
     # Early payouts and HR self-requests.
     'my-payroll-payment-collection': ('view', 'create', 'update', 'delete', 'submit', 'export'),
     'employee-resignation': ('view', 'create', 'update', 'delete'),

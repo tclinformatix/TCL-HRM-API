@@ -66,6 +66,22 @@ def visible_records(request, company_id=None):
         scope, location_scope_q(request), payroll_run__status__in=VISIBLE_RUN_STATUSES)
 
 
+#: Payroll an employee may see as theirs. Before approval the figures can still change.
+EMPLOYEE_RUN_STATUSES = ('APPROVED', 'PAID')
+
+
+def employee_records(employee):
+    """An employee's own payroll as they may see it: approved or paid, or this record paid.
+
+    By employee alone, whatever company, location or department they are in today, so a
+    transfer never takes old payslips away.
+    """
+    return PayrollRecord.objects.filter(
+        Q(payroll_run__status__in=EMPLOYEE_RUN_STATUSES) | Q(is_paid=True),
+        employee=employee,
+    ).exclude(payroll_run__status='CANCELLED')
+
+
 def readable_run_employees(request, payroll_run, full_access_features):
     """``Q`` on ``employee`` for the run warnings the payroll screens share.
 
