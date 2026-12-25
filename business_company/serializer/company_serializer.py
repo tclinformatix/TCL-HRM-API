@@ -134,6 +134,8 @@ class CompanyDetailSerializer(CompanyImageURLMixin, serializers.ModelSerializer)
     small_logo_url = serializers.SerializerMethodField()
     monochrome_logo_url = serializers.SerializerMethodField()
     favicon_url = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = Company
@@ -184,6 +186,8 @@ class CompanyDetailSerializer(CompanyImageURLMixin, serializers.ModelSerializer)
             'status_display',
             'created_at',
             'updated_at',
+            'can_edit',
+            'can_delete',
         ]
         read_only_fields = fields
 
@@ -192,6 +196,12 @@ class CompanyDetailSerializer(CompanyImageURLMixin, serializers.ModelSerializer)
             {'id': company.id, 'name': company.name}
             for company in obj.sister_companies
         ]
+
+    def get_can_edit(self, obj):
+        return True
+
+    def get_can_delete(self, obj):
+        return True
 
 
 class CompanyCreateSerializer(serializers.ModelSerializer):

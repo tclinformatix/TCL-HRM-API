@@ -61,7 +61,10 @@ PLACEHOLDERS = {
     'interest_rate': ('Interest Rate (loan templates only)', 'Request'),
     'payroll_run': ('Payroll Run (payment collection templates only)', 'Request'),
     'pay_period': ('Pay Period (payment collection templates only)', 'Request'),
-    'net_amount': ('Net Wage to Collect (payment collection templates only)', 'Request'),
+    'pay_period_month': ('Pay Period Month (payment collection templates only)', 'Request'),
+    'pay_period_year': ('Pay Period Year (payment collection templates only)', 'Request'),
+    'net_amount': ('Net Salary to Collect (payment collection templates only)', 'Request'),
+    'bank_details': ('Bank Name, A/C Number (payment collection templates only)', 'Request'),
     # Salary
     'monthly_gross': ('Monthly Salary', 'Salary'),
     'existing_deduction': ('Existing Monthly Deduction', 'Salary'),
@@ -79,8 +82,8 @@ PLACEHOLDERS = {
 MODULE_ONLY = {
     'LOAN': {'loan_type', 'interest_rate', 'recovery_month', 'recovery_year'},
     'SALARY_ADVANCE': {'advance_month', 'advance_year', 'recovery_month', 'recovery_year'},
-    'PAYROLL_PAYMENT_COLLECTION': {'payroll_run', 'pay_period', 'net_amount',
-                                  'gross_salary', 'total_deductions'},
+    'PAYROLL_PAYMENT_COLLECTION': {'payroll_run', 'pay_period', 'pay_period_month',
+                                  'pay_period_year', 'net_amount', 'bank_details', 'gross_salary', 'total_deductions'},
 }
 
 
@@ -125,6 +128,17 @@ def resolve(text, context):
     return PLACEHOLDER_RE.sub(substitute, str(text)), unknown
 
 
+def _bank_details(employee):
+    """``'Trust Bank Ltd, 0016-0316015051'``, or ``'N/A'`` with no account on file."""
+    try:
+        bank = employee.employeebankinformation
+    except Exception:
+        return 'N/A'
+    name = (bank.bank_name or '').strip()
+    account = (bank.account_number or '').strip()
+    return ', '.join(part for part in (name, account) if part) or 'N/A'
+
+
 def _payroll_collection_context(record, *, employee, company, salary):
     """Placeholder values for a payroll payment collection application."""
     from django.utils.timezone import localtime, now
@@ -162,6 +176,11 @@ def _payroll_collection_context(record, *, employee, company, salary):
         'status': record.get_status_display(),
         'payroll_run': getattr(payroll_run, 'run_name', '') or '',
         'pay_period': getattr(pay_period, 'period_name', '') or '',
+        'pay_period_month': (pay_period.start_date.strftime('%B')
+                             if getattr(pay_period, 'start_date', None) else ''),
+        'pay_period_year': (pay_period.start_date.year
+                            if getattr(pay_period, 'start_date', None) else ''),
+        'bank_details': _bank_details(employee),
 
         # `gross_salary` on the letter means total earnings — the slip's Gross Pay.
         'gross_salary': fmt_number(breakdown.get('totals', {}).get('gross_pay')),

@@ -217,12 +217,20 @@ class ApplicationContextBuilder:
                 + [{'label': 'Total Deduction', 'value': fmt_number(total),
                     'amount': total, 'is_total': True}])
 
-    # ── payroll breakdown (payment collection only) ─────────────────────────
+    # ── salary breakdown (payment collection only) ──────────────────────────
     def payroll_breakdown(self):
-        """The employee's payroll figures for the run, as ``{group: rows}``.
+        """The Salary Breakdown rows for the run, monthly salary down to net salary.
 
         Uses the same helper the detail API serialises, so the printed letter
-        and the on-screen request can never disagree about a number.
+        and the on-screen request can never disagree about a number. The rows
+        add up top to bottom::
+
+            Monthly Salary - Attendance Deduction            = Gross Salary
+            Gross Salary - Loan - Advance - Tax [- Other]    = Net Salary
+
+        On an EARNED-basis record the unpaid days are never deducted (the base is
+        simply smaller); they are counted under Attendance Deduction here so the
+        letter still runs from the full monthly salary.
         """
         from ...serializers import payroll_collection_breakdown
 
@@ -232,82 +240,41 @@ class ApplicationContextBuilder:
 
         totals = data['totals']
         sections = {section['key']: section for section in data['sections']}
+        other_items = sections['other_deductions']['items']
+
+        def _family_total(*families):
+            return sum((item['amount'] for item in other_items
+                        if item['family'] in families), Decimal('0.00'))
+
+        unearned = ZERO
+        if totals.get('salary_basis') == 'EARNED':
+            unearned = to_decimal(totals['gross_salary']) - to_decimal(totals['earned_salary'])
+
+        monthly_salary = to_decimal(totals['gross_pay']) + unearned
+        attendance = to_decimal(totals['total_attendance_deduction']) + unearned
+        loan = _family_total('loan_deductions')
+        advance = _family_total('advance_deductions')
+        tax = _family_total('tax_deductions')
+        # Recurring deductions and arrears from earlier runs: not one of the
+        # requested lines, but printed when present so the table still adds up.
+        other = _family_total('regular_deductions', 'outstanding_deductions')
 
         def _row(label, amount, is_total=False):
             return {'label': label, 'value': fmt_number(amount),
                     'amount': amount, 'is_total': is_total}
 
-        def _rows(items):
-            return [_row(item['label'], item['amount']) for item in items]
-
-        def _total_row(section):
-            return _row(section['total_label'], section['total'], is_total=True)
-
-        def _prune(rows):
-            """Drop a group that has nothing to say.
-
-            A group with no line items and a zero total still costs a heading, a
-            bordered box and the spacing around it — most of an inch of page for
-            a single ``0.00``. Suppressing it is what keeps a plain application
-            on one sheet.
-            """
-            if any(not row['is_total'] for row in rows):
-                return rows
-            return [] if all(row['amount'] == ZERO for row in rows) else rows
-
-        def _section_rows(key):
-            section = sections[key]
-            return _prune(_rows(section['items']) + [_total_row(section)])
-
-        def _other_rows(exclude_tax):
-            is_tax = (lambda item: item['family'] == 'tax_deductions')
-            return [item for item in sections['other_deductions']['items']
-                    if is_tax(item) != exclude_tax]
-
-        def _subtotalled(items, label):
-            total = sum((item['amount'] for item in items), Decimal('0.00'))
-            return _rows(items) + [_row(label, total, is_total=True)]
-
-        # The letter prints the same ladder the API serialises, in the same
-        # order, so a reader can follow the arithmetic from gross salary down to
-        # the net wage.
-        return {
-            'summary': [
-                _row('Gross Salary', totals['gross_salary'], is_total=True),
-                # Earned pay: Gross Pay is built from the earned salary, and the unpaid
-                # days are stated, not subtracted - see payroll_collection_breakdown.
-                *([_row('Earned Salary', totals['earned_salary'], is_total=True),
-                   _row('Unpaid Days (not paid, for information)',
-                        totals['total_unpaid_attendance'], is_total=True)]
-                  if totals.get('salary_basis') == 'EARNED' else []),
-                _row('Total Allowance', totals['total_allowance'], is_total=True),
-                _row('Gross Pay', totals['gross_pay'], is_total=True),
-                _row('Total Attendance Deduction',
-                     totals['total_attendance_deduction'], is_total=True),
-                _row('Total Income', totals['total_income'], is_total=True),
-                _row('Total Deduction', totals['total_deduction'], is_total=True),
-                _row('Net Wage', totals['net_wage'], is_total=True),
-            ],
-            # Overtime and bonus are part of `total_allowance`, so they belong in
-            # this group for it to add up; the group is named on each row.
-            'allowances': _prune([
-                _row((item['label'] if item['group'] == 'Allowance'
-                      else f"{item['label']} ({item['group']})"), item['amount'])
-                for item in sections['benefits']['items']
-            ] + [_total_row(sections['benefits'])]),
-            # Tax keeps its own group in the letter, so it is split out here
-            # rather than listed twice — and each group carries the subtotal of
-            # the rows actually printed under it.
-            # Not labelled plain "Total Deduction": that name is already the
-            # summary's figure for the whole of section 6, tax included, and two
-            # different numbers under one label in one letter is how a reader
-            # concludes the document does not add up.
-            'deductions': (_section_rows('attendance_deduction')
-                           + _prune(_subtotalled(_other_rows(exclude_tax=True),
-                                                 'Total Other Deduction (excl. Tax)'))),
-            'taxes': _prune(_subtotalled(_other_rows(exclude_tax=False), 'Total Tax')),
-            'outstanding': _section_rows('outstanding_this_month'),
-        }
+        rows = [
+            _row('Monthly Salary', monthly_salary),
+            _row('Attendance Deduction', attendance),
+            _row('Gross Salary', totals['total_income'], is_total=True),
+            _row('Loan Adjustment', loan),
+            _row('Advance Adjustment', advance),
+            _row('Tax Deduction', tax),
+        ]
+        if other != ZERO:
+            rows.append(_row('Other Deduction', other))
+        rows.append(_row('Net Salary', totals['net_wage'], is_total=True))
+        return rows
 
     def bank_account(self):
         """The applicant's salary account number, or None if none is on file."""
