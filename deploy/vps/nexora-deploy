@@ -1,0 +1,79 @@
+#!/bin/bash
+# Runs one Nexora deploy on this server, in the background, and mails the result.
+#
+#   nexora-deploy <hrm|erp|ai|web> <production|staging> <sha> [run-url] [pusher-email]
+#
+# GitHub Actions starts it over SSH and returns at once, so no Actions minutes are
+# spent waiting for pip, migrations or the web build. The commands are the ones the
+# workflows used to send (steps/<app>-<env>.sh). Production runs as root, staging as
+# nexora-staging. One deploy per app and environment at a time: a second one waits.
+#
+# Installed by deploy/vps/install.sh to /usr/local/sbin/nexora-deploy.
+set -uo pipefail
+
+LIB=/usr/local/lib/nexora-deploy
+app=${1:-} env=${2:-} sha=${3:-} run_url=${4:-} pusher=${5:-}
+
+die() { echo "nexora-deploy: $*" >&2; exit 2; }
+case "$app" in hrm|erp|ai|web) ;; *) die "unknown app '$app'" ;; esac
+case "$env" in
+  production) [ "$(id -u)" = 0 ] || die "production deploys run as root" ;;
+  staging) [ "$(id -un)" = nexora-staging ] || die "staging deploys run as nexora-staging" ;;
+  *) die "unknown environment '$env'" ;;
+esac
+[[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || die "not a commit sha: '$sha'"
+[ -r "$LIB/steps/$app-$env.sh" ] || die "no steps for $app $env"
+
+if [ "$env" = production ]; then logdir=/var/log/nexora-deploy; else logdir=/srv/nexora-staging/deploy-logs; fi
+mkdir -p "$logdir"
+log="$logdir/$app-$env-$(date +%Y%m%d-%H%M%S)-${sha:0:7}.log"
+
+# First call (from SSH): hand over to a detached copy and return immediately.
+if [ "${NEXORA_DEPLOY_DETACHED:-}" != 1 ]; then
+  NEXORA_DEPLOY_DETACHED=1 NEXORA_DEPLOY_LOG="$log" setsid nohup "$0" "$@" >/dev/null 2>&1 </dev/null &
+  echo "Deploy of $app to $env (${sha:0:7}) started on $(hostname). The result will be emailed."
+  echo "Log on the server: $log"
+  exit 0
+fi
+log=${NEXORA_DEPLOY_LOG:-$log}
+
+case "$app-$env" in
+  hrm-production) dir=/root/app/nexora/backend/hrm-api.tclinformatix ;;
+  erp-production) dir=/root/app/nexora/backend/erp-api.tclinformatix ;;
+  ai-production) dir=/root/app/nexora/backend/nexora.ai ;;
+  web-production) dir=/root/app/nexora/frontend/hrm.tclinformatix ;;
+  hrm-staging) dir=/srv/nexora-staging/hrm-api ;;
+  erp-staging) dir=/srv/nexora-staging/erp-api ;;
+  ai-staging) dir=/srv/nexora-staging/ai ;;
+  web-staging) dir=/srv/nexora-staging/frontend ;;
+esac
+
+{
+  echo "== $app → $env, requested commit $sha"
+  [ -n "$run_url" ] && echo "== GitHub run: $run_url"
+  echo "== waiting for any earlier $app $env deploy to finish"
+} >>"$log"
+
+start=$(date +%s)
+(
+  # One at a time per app and environment; give up after an hour of waiting.
+  flock -w 3600 9 || { echo "== another $app $env deploy held the lock for an hour: giving up"; exit 75; }
+  echo "== started $(date -Is)"
+  cd "$dir" && timeout --kill-after=60 45m bash "$LIB/steps/$app-$env.sh"
+) 9>"/run/lock/nexora-deploy-$app-$env.lock" >>"$log" 2>&1
+status=$?
+end=$(date +%s)
+
+deployed=$(git -C "$dir" rev-parse HEAD 2>/dev/null || echo unknown)
+{
+  echo "== finished $(date -Is), exit $status, $((end - start)) s"
+  echo "== now running commit $deployed"
+} >>"$log"
+
+python3 "$LIB/notify.py" --app "$app" --env "$env" --status "$status" --requested "$sha" \
+  --deployed "$deployed" --repo-dir "$dir" --log "$log" --seconds "$((end - start))" \
+  --run-url "$run_url" --pusher "$pusher" >>"$log" 2>&1 || true
+
+# Keep two months of logs.
+find "$logdir" -name '*.log' -mtime +60 -delete 2>/dev/null || true
+exit "$status"

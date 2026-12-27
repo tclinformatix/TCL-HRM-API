@@ -39,7 +39,7 @@ from business_company.models import Company,CompanyLocation
 import io
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, A4,A3,legal
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak, KeepInFrame
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from django.http import HttpResponse
@@ -6586,7 +6586,7 @@ class PayrollRunExportUtils:
         return initials[:max_length] if initials else name[:max_length]
 
     @staticmethod
-    def _export_pdf(request,data, filename_base, totals_data=None):
+    def _export_pdf(request,data, filename_base, totals_data=None, single_table=False):
 
         from system_manager.utils.numbered_canvas import NumberedCanvas
         from collections import defaultdict
@@ -6942,7 +6942,27 @@ class PayrollRunExportUtils:
                         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
                     ]))
 
-                    elements.append(signatory_table)
+                    # The signatories always close page one, at its foot. Page one's
+                    # content (header and summary tables) is shrunk only when it does
+                    # not fit above them; the gap left over pushes them to the bottom.
+                    frame_width = doc.width - 12    # the frame's default 6pt side padding
+                    frame_height = doc.height - 12  # and its 6pt top/bottom padding
+                    _, signatory_height = signatory_table.wrap(frame_width, frame_height)
+                    content_height = frame_height - signatory_height - 2
+                    page_one = KeepInFrame(
+                        frame_width, content_height, content=list(elements),
+                        mode='shrink', hAlign='CENTER', vAlign='TOP',
+                    )
+                    # KeepInFrame measures its content against a canvas, so lend it one.
+                    from reportlab.pdfgen.canvas import Canvas
+                    _, page_one_height = page_one.wrapOn(
+                        Canvas(io.BytesIO(), pagesize=page_size), frame_width, content_height
+                    )
+                    elements[:] = [
+                        page_one,
+                        Spacer(1, max(0, content_height - page_one_height)),
+                        signatory_table,
+                    ]
 
             except Exception as e:
                 import traceback
@@ -6952,7 +6972,8 @@ class PayrollRunExportUtils:
             # One column model for every location, so each page has the same columns
             # (sheet_layout.sheet_columns), and three header rows: the group, the family,
             # and Carried/Current under the families that are split.
-            columns = sheet_layout.sheet_columns(data, compact=True, short_leave=True, tax_carried_in_tds=True)
+            columns = sheet_layout.sheet_columns(data, compact=True, short_leave=True, tax_carried_in_tds=True,
+                                                 include_location=single_table)
             header_rows, header_spans = sheet_layout.header_layout(columns)
             available_width = page_size[0] - 40
 
@@ -6995,7 +7016,7 @@ class PayrollRunExportUtils:
 
             def format_cell(column, value):
                 if column.kind == sheet_layout.TEXT:
-                    if column.key in ('name', 'designation', 'remarks'):
+                    if column.key in ('name', 'location', 'designation', 'remarks'):
                         return Paragraph(html.escape(str(value or ''), quote=False), cell_text_style)
                     return str(value or '')
                 if column.kind == sheet_layout.DAYS:
@@ -7065,15 +7086,23 @@ class PayrollRunExportUtils:
                 return main_table
 
             elements.append(PageBreak())
-            for loc_idx, location_name in enumerate(location_names):
-                location_records = [row for row in data if str(row.get('Location') or 'Unknown') == location_name]
-                if not location_records:
-                    continue
-                if loc_idx > 0:
-                    elements.append(PageBreak())
-                elements.append(Paragraph(location_name, location_title_style))
+            if single_table:
+                # Every selected employee in one table, under the company's name; the
+                # Location column says where each one sits.
+                elements.append(Paragraph(html.escape(str(totals_data.get('company') or 'Employees')),
+                                          location_title_style))
                 elements.append(Spacer(1, 6))
-                elements.append(build_employee_table(location_records))
+                elements.append(build_employee_table(data))
+            else:
+                for loc_idx, location_name in enumerate(location_names):
+                    location_records = [row for row in data if str(row.get('Location') or 'Unknown') == location_name]
+                    if not location_records:
+                        continue
+                    if loc_idx > 0:
+                        elements.append(PageBreak())
+                    elements.append(Paragraph(location_name, location_title_style))
+                    elements.append(Spacer(1, 6))
+                    elements.append(build_employee_table(location_records))
 
             def append_balance_table(source_key, title):
                 """One appendix page per per-employee balance dict carried on the row.
@@ -7753,11 +7782,13 @@ class PayrollRunExportUtils:
         return response
 
     @staticmethod
-    def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False):
+    def _export_excel(excel_data,data, filename_base, totals_data=None, location_wise_summary=False,
+                      single_table=False):
         export_settings = totals_data.get('export_settings', {}) if totals_data else {}
 
         if location_wise_summary:
-            return PayrollRunExportUtils._export_payroll_run_excel(excel_data, filename_base, totals_data or {})
+            return PayrollRunExportUtils._export_payroll_run_excel(excel_data, filename_base, totals_data or {},
+                                                                   single_table=single_table)
 
         exclude_fields = []
         if not export_settings.get('include_overtime', True):
@@ -7931,7 +7962,7 @@ class PayrollRunExportUtils:
         return response
 
     @staticmethod
-    def _export_payroll_run_excel(excel_data, filename_base, totals_data):
+    def _export_payroll_run_excel(excel_data, filename_base, totals_data, single_table=False):
         """
         Payroll-run Excel export mirroring `_export_pdf`'s layout: a
         'Summary' sheet holding the same location-wise matrix tables as the
@@ -8140,7 +8171,8 @@ class PayrollRunExportUtils:
         # ================= Per-location employee-detail sheets =================
         # The PDF's column model (sheet_layout.sheet_columns) with its three header rows,
         # so the two exports cannot drift; computed columns are written as formulas.
-        columns = sheet_layout.sheet_columns(excel_data, compact=True, tax_carried_in_tds=True)
+        columns = sheet_layout.sheet_columns(excel_data, compact=True, tax_carried_in_tds=True,
+                                             include_location=single_table)
         header_rows, header_spans = sheet_layout.header_layout(columns)
         n_cols = len(columns)
         letter_of = {column.key: get_column_letter(i + 1) for i, column in enumerate(columns)}
@@ -8193,7 +8225,7 @@ class PayrollRunExportUtils:
                             value = float(value or 0)
                     cell = ws.cell(row=row_num, column=c, value=value)
                     cell.border = border
-                    cell.alignment = left if column.key in ('name', 'designation', 'remarks') else center
+                    cell.alignment = left if column.key in ('name', 'location', 'designation', 'remarks') else center
                     if column.kind != sheet_layout.TEXT:
                         cell.number_format = '#,##0'
                 row_num += 1
@@ -8216,7 +8248,7 @@ class PayrollRunExportUtils:
                     cell.font = total_font
 
             for c, column in enumerate(columns, start=1):
-                if column.key == 'name':
+                if column.key in ('name', 'location'):
                     width = 24
                 elif column.key == 'designation':
                     width = 20
@@ -8230,27 +8262,40 @@ class PayrollRunExportUtils:
             ws.auto_filter.ref = (f"A{header_height}:{get_column_letter(n_cols)}"
                                   f"{max(last_data_row, header_height)}")
 
-        location_groups = OrderedDict()
-        for row in excel_data:
-            loc = str(row.get('Location') or 'Unknown')
-            location_groups.setdefault(loc, []).append(row)
+        def sheet_title(name, fallback):
+            # Excel refuses these characters in a sheet name, and anything past 31 characters.
+            return name.replace('/', '_').replace('\\', '_').replace('*', '_').replace('?', '_')\
+                .replace('[', '_').replace(']', '_').replace(':', '_')[:31] or fallback
 
-        used_sheet_names = {'Summary'}
-        for loc in location_names:
-            records = location_groups.get(loc)
-            if not records:
-                continue
-            base_name = loc.replace('/', '_').replace('\\', '_').replace('*', '_').replace('?', '_')\
-                .replace('[', '_').replace(']', '_').replace(':', '_')[:31] or 'Location'
-            safe_name = base_name
-            suffix = 1
-            while safe_name in used_sheet_names:
-                suffix += 1
-                safe_name = f"{base_name[:28]}_{suffix}"
-            used_sheet_names.add(safe_name)
+        if single_table:
+            # Every selected employee on one sheet, named after the company; the Location
+            # column says where each one sits.
+            title = sheet_title(str(totals_data.get('company') or ''), 'Employees')
+            if title.lower() == 'summary':
+                title = 'Employees'
+            ws = wb.create_sheet(title=title)
+            write_location_sheet(ws, excel_data)
+        else:
+            location_groups = OrderedDict()
+            for row in excel_data:
+                loc = str(row.get('Location') or 'Unknown')
+                location_groups.setdefault(loc, []).append(row)
 
-            ws = wb.create_sheet(title=safe_name)
-            write_location_sheet(ws, records)
+            used_sheet_names = {'Summary'}
+            for loc in location_names:
+                records = location_groups.get(loc)
+                if not records:
+                    continue
+                base_name = sheet_title(loc, 'Location')
+                safe_name = base_name
+                suffix = 1
+                while safe_name in used_sheet_names:
+                    suffix += 1
+                    safe_name = f"{base_name[:28]}_{suffix}"
+                used_sheet_names.add(safe_name)
+
+                ws = wb.create_sheet(title=safe_name)
+                write_location_sheet(ws, records)
 
         response = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

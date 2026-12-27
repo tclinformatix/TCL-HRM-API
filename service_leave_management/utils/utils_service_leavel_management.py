@@ -320,16 +320,19 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
     @staticmethod
     def can_take_earned_leave(employee,leave_policy):
+        required_months = leave_policy.employee_eligibilty or 0
+        joining_date = employee.employee_joining_date
+        # Without a joining date tenure can't be measured, so only a policy with
+        # no waiting period applies.
+        if joining_date is None:
+            return required_months <= 0
 
         current_date = timezone.now().date()
-        joining_date = employee.employee_joining_date
         months_completed = (
             (current_date.year - joining_date.year) * 12
             + (current_date.month - joining_date.month)
         )
-        if months_completed >= leave_policy.employee_eligibilty:
-            return True
-        return False
+        return months_completed >= required_months
         
     @staticmethod
     def locked_attendance_dates(employee, start_date, end_date):
@@ -922,16 +925,8 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
         if not earned_leave_policy:
             return False
-        
-        current_date = timezone.now().date()
-        joining_date = employee.employee_joining_date
-        months_completed = (
-            (current_date.year - joining_date.year) * 12
-            + (current_date.month - joining_date.month)
-        )
-        if months_completed >= earned_leave_policy.employee_eligibilty:
-            return True
-        return False
+
+        return ServiceLeaveManagementUtils.can_take_earned_leave(employee, earned_leave_policy)
     
     def create_leave_balance(self,employee,year,policy):
         """Utility function to create leave balance"""
@@ -971,9 +966,17 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         )
 
         for policy in policies:
+            balance = balance_map.get(policy.id)
+            # Days this year a new request could still draw on (pending requests
+            # already deducted). Special leave has no balance row, so it reports None.
+            available_leave_days = (
+                ServiceLeaveManagementUtils.usable_leave_days(employee, balance, current_year)
+                if balance else None
+            )
             policy_detail = {
                 'id':policy.id,
-                'leave_type':policy.leave_type
+                'leave_type':policy.leave_type,
+                'available_leave_days': available_leave_days,
             }
             if include_details:
                 policy_detail['terms_and_conditions'] = policy.terms_and_conditions
@@ -993,13 +996,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
                 eligible_policies.append(policy_detail)
                 continue
-            balance = balance_map.get(policy.id)
-
             # Offer a policy only when it has days a request could actually draw on;
             # callers that want the full list regardless pass allow_finished_leave_balance.
-            if balance and (allow_finished_leave_balance
-                            or ServiceLeaveManagementUtils.usable_leave_days(
-                                employee, balance, current_year) > 0):
+            if balance and (allow_finished_leave_balance or available_leave_days > 0):
                 eligible_policies.append(policy_detail)
 
         return eligible_policies

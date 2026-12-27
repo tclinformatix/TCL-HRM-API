@@ -276,3 +276,45 @@ class PayrollRunSummaryTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response['Content-Type'], 'application/pdf')
+
+    def _export_workbook(self, extra=''):
+        response = self.client.get(
+            f'/api/service_payroll/payroll-runs/export-payroll/'
+            f'?company={self.company.pk}&payroll_run={self.run.pk}&type=excel{extra}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return load_workbook(io.BytesIO(response.content))
+
+    @staticmethod
+    def _header_labels(sheet):
+        """Every label in the three header rows, left to right, for each column."""
+        return [next((sheet.cell(row=r, column=c).value for r in (1, 2, 3)
+                      if sheet.cell(row=r, column=c).value), None)
+                for c in range(1, sheet.max_column + 1)]
+
+    def test_the_excel_export_splits_employees_by_location_by_default(self):
+        workbook = self._export_workbook()
+
+        self.assertEqual(workbook.sheetnames, ['Summary', 'Site A', 'Site B'])
+        self.assertNotIn('Location', self._header_labels(workbook['Site A']))
+
+    def test_group_by_none_puts_every_employee_on_one_sheet_named_after_the_company(self):
+        workbook = self._export_workbook('&group_by=none')
+
+        self.assertEqual(workbook.sheetnames, ['Summary', 'Summary Co'])
+        sheet = workbook['Summary Co']
+        labels = self._header_labels(sheet)
+        location_col = labels.index('Location') + 1
+        self.assertEqual(labels[location_col - 2], 'Name')
+
+        rows = {sheet.cell(row=r, column=2).value: sheet.cell(row=r, column=location_col).value
+                for r in range(4, sheet.max_row)}
+        self.assertEqual(rows, {'EMP-A': 'Site A', 'EMP-B': 'Site B'})
+        self.assertEqual(sheet.cell(row=sheet.max_row, column=1).value, 'TOTAL')
+
+    def test_group_by_none_pdf_still_renders(self):
+        response = self.client.get(
+            f'/api/service_payroll/payroll-runs/export-payroll/'
+            f'?company={self.company.pk}&payroll_run={self.run.pk}&type=pdf&group_by=none')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response['Content-Type'], 'application/pdf')

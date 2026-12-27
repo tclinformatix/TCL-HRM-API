@@ -477,7 +477,7 @@ class MyPayslipsTest(WorkspaceBase):
         )
         for name in ('Run A', 'Run B'):
             run = PayrollRun.objects.create(
-                company=self.alpha, pay_period=period, run_name=name,
+                company=self.alpha, pay_period=period, run_name=name, status='APPROVED',
             )
             PayrollRecord.objects.create(
                 payroll_run=run, employee=self.alice_employee, base_salary=30000,
@@ -487,11 +487,12 @@ class MyPayslipsTest(WorkspaceBase):
 
         self.assertEqual(response.data['data']['count'], 1)
 
-    def test_a_calculated_but_unpaid_period_is_still_offered(self):
+    def test_an_unpaid_period_is_offered_once_it_is_approved(self):
         """
         `MySummaryProvider._pay` filters to `is_paid=True` because it answers
-        "what was I last paid". This answers "what can I download", and a run
-        that has been calculated but not yet disbursed is a real statement.
+        "what was I last paid". This answers "what can I download": an approved
+        run not yet disbursed is a real statement. Before approval the figures
+        can still change, so nothing is offered.
         """
         from service_payroll.models import PayPeriod, PayrollRecord, PayrollRun
 
@@ -507,7 +508,13 @@ class MyPayslipsTest(WorkspaceBase):
             payroll_run=run, employee=self.alice_employee, base_salary=30000,
         )
 
-        response = self.api(self.granted()).get(PAYSLIPS)
+        for state in ('DRAFT', 'CALCULATED', 'FINALIZED', 'CANCELLED'):
+            PayrollRun.objects.filter(pk=run.pk).update(status=state)
+            data = self.api(self.granted()).get(PAYSLIPS, {'refresh': 1}).data['data']
+            self.assertEqual(data['periods'], [], state)
+
+        PayrollRun.objects.filter(pk=run.pk).update(status='APPROVED')
+        response = self.api(self.granted()).get(PAYSLIPS, {'refresh': 1})
 
         row = response.data['data']['periods'][0]
         self.assertEqual(row['period_name'], 'August 2026')

@@ -768,6 +768,15 @@ def mark_absent_employees(company_id: str, date: str):
             if to_create:
                 AttendanceRecord.objects.bulk_create(to_create, batch_size=500, ignore_conflicts=True)
         absent_count = len(to_create)
+        if to_create:
+            # ignore_conflicts leaves the instances without primary keys: read them back.
+            from service_payroll.payroll_sync.tracking import flag_attendance
+            flag_attendance(
+                AttendanceRecord.objects.filter(
+                    employee_id__in=[r.employee_id for r in to_create], date=attendance_date,
+                ),
+                'CREATED',
+            )
 
         logger.info(f"Marked {absent_count} employees as absent for {date}")
         return {
@@ -903,6 +912,8 @@ def check_late_arrivals(company_id: str, date: str = None, workshift_id: str = N
             with transaction.atomic():
                 AttendanceRecord.objects.bulk_update(to_update, ['status', 'notes'], batch_size=500)
             late_count = len(to_update)
+            from service_payroll.payroll_sync.tracking import flag_attendance
+            flag_attendance(to_update)
 
         logger.info(f"Found {late_count} late arrivals for {date}")
         print("FINISHED RUNNING CHECK LATE ARRIVALS\n\n")

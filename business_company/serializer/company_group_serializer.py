@@ -7,6 +7,22 @@ from utils.storage_helpers import delete_field_file
 
 IMAGE_FIELDS = ['logo', 'big_logo', 'small_logo', 'favicon']
 
+# Nullable non-string fields that clients may send as "" (e.g. a cleared date
+# input in a JSON body). DRF only maps "" -> None for form-data, not JSON.
+BLANK_TO_NULL_FIELDS = ['founded_date']
+
+
+class BlankToNullMixin:
+    """Treats "" as null for BLANK_TO_NULL_FIELDS so JSON and form-data behave the same."""
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'copy'):
+            data = data.copy()
+        for field_name in BLANK_TO_NULL_FIELDS:
+            if field_name in data and data[field_name] == '':
+                data[field_name] = None
+        return super().to_internal_value(data)
+
 
 class CompanyGroupImageURLMixin:
     """Builds absolute URLs for the group's image fields."""
@@ -112,7 +128,9 @@ class CompanyGroupDetailSerializer(CompanyGroupImageURLMixin, serializers.ModelS
         ]
 
 
-class CompanyGroupCreateSerializer(CompanyGroupImageURLMixin, serializers.ModelSerializer):
+class CompanyGroupCreateSerializer(
+    BlankToNullMixin, CompanyGroupImageURLMixin, serializers.ModelSerializer
+):
     """Write serializer for POST."""
 
     logo_url = serializers.SerializerMethodField(read_only=True)
@@ -153,7 +171,7 @@ class CompanyGroupCreateSerializer(CompanyGroupImageURLMixin, serializers.ModelS
 
 
 class CompanyGroupUpdateSerializer(
-    OldImageCleanupMixin, CompanyGroupImageURLMixin, serializers.ModelSerializer
+    BlankToNullMixin, OldImageCleanupMixin, CompanyGroupImageURLMixin, serializers.ModelSerializer
 ):
     """Write serializer for PUT/PATCH; removes replaced image files from disk."""
 

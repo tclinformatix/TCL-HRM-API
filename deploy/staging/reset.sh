@@ -24,4 +24,5 @@ sleep 10
 
 hrm reconcile_permissions --apply
 hrm seed_demo_company
+hrm seed_default_permissions --apply
 erp seed_demo_company
