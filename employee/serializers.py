@@ -9,15 +9,14 @@ from .models import (
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
-    EmployeeWorkSchedule,EmployeeReportingHierarchy,
-    EmployeeAdditionalDocuments, EmployeeEmergencyContactInformation,
+    EmployeeWorkSchedule,
+    EmployeeReportingHierarchy,
+    EmployeeAdditionalDocuments,
     EmployeeSpecificHoliday,
 )
 from datetime import timezone
-import os
 from datetime import date
 from decimal import Decimal
-from core_hr.models import DocumentRequest
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Max
 from utils.storage_helpers import delete_field_file
@@ -895,74 +894,6 @@ class HierarchyAnalyticsSerializer(serializers.Serializer):
     average_span_of_control = serializers.FloatField()
 
 
-# Serializers for document upload
-class DocumentUploadSerializer(serializers.Serializer):
-    """Serializer for handling document upload requests"""
-    
-    document_request_id = serializers.IntegerField(
-        help_text="ID of the document request"
-    )
-    files = serializers.ListField(
-        child=serializers.FileField(),
-        min_length=1,
-        max_length=10,
-        help_text="List of files to upload (max 10 files)"
-    )
-    notes = serializers.CharField(
-        max_length=500,
-        required=False,
-        allow_blank=True,
-        help_text="Optional notes for the upload"
-    )
-
-    def validate_document_request_id(self, value):
-        """Validate that document request exists and is accessible"""
-        try:
-            document_request = DocumentRequest.objects.get(id=value)
-        except DocumentRequest.DoesNotExist:
-            raise serializers.ValidationError(
-                _("Document request with this ID does not exist")
-            )
-        
-        # Check if request is assigned to current user
-        # request = self.context.get('request')
-        # if request and hasattr(request, 'user'):
-        #     if document_request.assigned_to != request.user:
-        #         raise serializers.ValidationError(
-        #             _("You are not authorized to upload documents for this request")
-        #         )
-        
-        return value
-
-    def validate_files(self, files):
-        """Validate uploaded files"""
-        allowed_extensions = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'gif', 'bmp']
-        max_file_size = 10 * 1024 * 1024  # 10MB
-        
-        for file in files:
-            # Check file extension
-            file_extension = os.path.splitext(file.name)[1][1:].lower()
-            if file_extension not in allowed_extensions:
-                raise serializers.ValidationError(
-                    _("File '{}' has invalid extension. Allowed: {}").format(
-                        file.name, ', '.join(allowed_extensions)
-                    )
-                )
-            
-            # Check file size
-            if file.size > max_file_size:
-                raise serializers.ValidationError(
-                    _("File '{}' is too large. Maximum size is 10MB").format(file.name)
-                )
-            
-            # Check if file is not empty
-            if file.size == 0:
-                raise serializers.ValidationError(
-                    _("File '{}' is empty").format(file.name)
-                )
-        
-        return files
-
     # def validate(self, attrs):
     #     """Cross-field validation"""
     #     document_request_id = attrs.get('document_request_id')
@@ -988,16 +919,6 @@ from datetime import datetime
 from .models import EmployeeBasicInformation
 
 
-class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer):
-    
-    class Meta:
-        model = EmployeeEmergencyContactInformation
-        fields = [
-            'id','employee_id','employee_emergency_contact_name',
-            'employee_emergency_contact_relationship','employee_emergency_contact_no',
-            'employee_emergency_contact_address'
-        ]
-    
 class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
     employee_details = serializers.SerializerMethodField()
     created_by_details = serializers.SerializerMethodField()
