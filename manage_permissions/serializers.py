@@ -1,7 +1,12 @@
 from rest_framework import serializers
 from .models import (
-    Feature, Action, Permission, Role, RolePermission, 
-    UserRole, UserPermission, UserExtentededPermission,RoleExtentededPermission
+    Feature,
+    Action,
+    Role,
+    RolePermission,
+    UserRole,
+    UserExtentededPermission,
+    RoleExtentededPermission,
 )
 from authentication.models import HRMUser
 from business_company.models import Company,CompanyLocation
@@ -81,64 +86,6 @@ class ActionSerializer(serializers.ModelSerializer):
         return obj.label
 
 
-class PermissionSerializer(serializers.ModelSerializer):
-    """
-    Serializer for the canonical (feature, action) Permission.
-
-    `actions`, `actions_detail` and `actions_names` are kept as single-element
-    arrays purely so the not-yet-rebuilt frontend pages keep rendering across
-    the deploy boundary. New callers should use `action` / `action_detail` /
-    `key` and treat the plural fields as deprecated.
-    """
-
-    feature_name = serializers.CharField(source='feature.name', read_only=True)
-    feature_label = serializers.SerializerMethodField()
-    action_detail = ActionSerializer(source='action', read_only=True)
-    action_name = serializers.CharField(source='action.name', read_only=True)
-    key = serializers.CharField(read_only=True)
-    company_detail = CompanySerializer(source='company', many=True, read_only=True)
-    company_names = serializers.SerializerMethodField()
-    is_auto_generated = serializers.SerializerMethodField()
-
-    # --- deprecated compatibility fields -------------------------------
-    actions = serializers.SerializerMethodField()
-    actions_detail = serializers.SerializerMethodField()
-    actions_names = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Permission
-        fields = [
-            'id', 'feature', 'feature_name', 'feature_label',
-            'action', 'action_detail', 'action_name', 'key',
-            'actions', 'actions_detail', 'actions_names',
-            'company', 'company_detail', 'company_names',
-            'permission_name', 'description', 'is_active', 'is_auto_generated',
-            'created_at', 'updated_at'
-        ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
-
-    def get_feature_label(self, obj):
-        return obj.feature.label
-
-    def get_actions(self, obj):
-        return [obj.action_id] if obj.action_id else []
-
-    def get_actions_detail(self, obj):
-        return [ActionSerializer(obj.action).data] if obj.action_id else []
-
-    def get_actions_names(self, obj):
-        return [obj.action.label] if obj.action_id else []
-
-    def get_company_names(self, obj):
-        """Get list of company names - optimized with prefetch."""
-        # Since we prefetched company, this won't hit the database
-        return [company.name for company in obj.company.all()]
-
-    def get_is_auto_generated(self, obj):
-        """Check if this permission was auto-generated."""
-        return bool(obj.permission_name and obj.permission_name.startswith('[Auto]'))
-
-
 def with_role_counts(queryset):
     """
     Annotate `permissions_count_val` / `users_count_val` as correlated subqueries.
@@ -207,35 +154,6 @@ class RoleSerializer(serializers.ModelSerializer):
         ).count()
 
 
-class RolePermissionSerializer(serializers.ModelSerializer):
-    """Serializer for RolePermission model."""
-    
-    role_name = serializers.CharField(source='role.name', read_only=True)
-    permissions_detail = PermissionSerializer(source='permission', many=True, read_only=True)
-    granted_by_username = serializers.CharField(source='granted_by.username', read_only=True)
-    permissions_count = serializers.SerializerMethodField()
-    auto_generated_count = serializers.SerializerMethodField()
-    
-    class Meta:
-        model = RolePermission
-        fields = [
-            'id', 'role', 'role_name', 'permission', 'permissions_detail',
-            'permissions_count', 'auto_generated_count', 'granted_by', 
-            'granted_by_username', 'created_at', 'updated_at'
-        ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
-    
-    def get_permissions_count(self, obj):
-        """Get count of permissions in this role permission."""
-        return obj.permission.count()
-    
-    def get_auto_generated_count(self, obj):
-        """Get count of auto-generated permissions."""
-        return obj.permission.filter(
-            permission_name__startswith='[Auto]'
-        ).count()
-
-
 class UserRoleSerializer(serializers.ModelSerializer):
     """Serializer for UserRole model."""
     
@@ -278,78 +196,6 @@ class UserRoleSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         """Custom validation for user role."""
-        if 'effective_to' in data and 'effective_from' in data:
-            if data['effective_to'] and data['effective_to'] < data['effective_from']:
-                raise serializers.ValidationError(
-                    "Effective to date cannot be before effective from date."
-                )
-        
-        return data
-
-
-class UserPermissionSerializer(serializers.ModelSerializer):
-    """Serializer for UserPermission model."""
-    
-    username = serializers.CharField(source='user.username', read_only=True)
-    user_email = serializers.CharField(source='user.email', read_only=True)
-    permissions_detail = PermissionSerializer(source='permission', many=True, read_only=True)
-    permissions_summary = serializers.SerializerMethodField()
-    assigned_by_username = serializers.CharField(source='assigned_by.username', read_only=True)
-    is_currently_active = serializers.SerializerMethodField()
-    permission_type_display = serializers.CharField(source='get_permission_type_display', read_only=True)
-    auto_generated_count = serializers.SerializerMethodField()
-    
-    class Meta:
-        model = UserPermission
-        fields = [
-            'id', 'user', 'username', 'user_email', 'permission', 'permissions_detail',
-            'permissions_summary', 'permission_type', 'permission_type_display',
-            'assigned_by', 'assigned_by_username', 'effective_from', 'effective_to',
-            'is_active', 'is_currently_active', 'auto_generated_count', 'reason', 
-            'created_at', 'updated_at'
-        ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
-    
-    def get_permissions_summary(self, obj):
-        """Get summary of permissions."""
-        permissions_data = []
-        for permission in obj.permission.all():
-            companies = [company.name for company in permission.company.all()]
-            permissions_data.append({
-                'feature': permission.feature.name,
-                'action': permission.action.name if permission.action_id else None,
-                # Deprecated single-element array; see PermissionSerializer.
-                'actions': [permission.action.label] if permission.action_id else [],
-                'companies': companies,
-                'permission_name': permission.permission_name,
-                'is_auto_generated': bool(permission.permission_name and permission.permission_name.startswith('[Auto]'))
-            })
-        return permissions_data
-    
-    def get_auto_generated_count(self, obj):
-        """Get count of auto-generated permissions."""
-        return obj.permission.filter(
-            permission_name__startswith='[Auto]'
-        ).count()
-    
-    def get_is_currently_active(self, obj):
-        """Check if the user permission is currently active (considering dates)."""
-        from django.utils import timezone
-        current_time = timezone.now()
-        
-        if not obj.is_active:
-            return False
-        
-        if obj.effective_from > current_time:
-            return False
-        
-        if obj.effective_to and obj.effective_to < current_time:
-            return False
-        
-        return True
-    
-    def validate(self, data):
-        """Custom validation for user permission."""
         if 'effective_to' in data and 'effective_from' in data:
             if data['effective_to'] and data['effective_to'] < data['effective_from']:
                 raise serializers.ValidationError(

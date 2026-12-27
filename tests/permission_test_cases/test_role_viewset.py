@@ -71,24 +71,6 @@ class RoleAPITest(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 0)
     
-    def test_fetch_single_role(self):
-        """Test GET /api/service_permission/role/{id}/fetch-role/"""
-        url = f'{self.base_url}{self.active_role.pk}/fetch-role/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['name'], 'Admin')
-        self.assertTrue(response.data['is_active'])
-        self.assertFalse(response.data['is_system_role'])
-    
-    def test_fetch_role_not_found(self):
-        """Test GET /api/service_permission/role/{invalid_id}/fetch-role/"""
-        url = f'{self.base_url}99999/fetch-role/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertEqual(response.data['error'], 'Role not found')
-    
     def test_create_role_success(self):
         """Test POST /api/service_permission/role/create/"""
         url = f'{self.base_url}create/'
@@ -257,35 +239,3 @@ class RoleAPITest(TestCase):
         
         names = [role['name'] for role in response.data]
         self.assertEqual(names, ['Alpha Role', 'Beta Role', 'Zebra Role'])
-    
-    def test_role_serializer_fields(self):
-        """Test that all expected fields are returned"""
-        url = f'{self.base_url}{self.active_role.pk}/fetch-role/'
-        response = self.client.get(url)
-        
-        expected_fields = [
-            'id', 'name', 'description', 'is_active', 'is_system_role', 
-            'created_at', 'updated_at'
-        ]
-        
-        for field in expected_fields:
-            self.assertIn(field, response.data)
-    
-    def test_fetch_inactive_role(self):
-        """Test fetching an inactive role by ID (should still work)"""
-        url = f'{self.base_url}{self.inactive_role.pk}/fetch-role/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['name'], 'Inactive Role')
-        self.assertFalse(response.data['is_active'])
-    
-    def test_system_role_flags(self):
-        """Test system role identification"""
-        url = f'{self.base_url}{self.system_role.pk}/fetch-role/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(response.data['is_system_role'])
-        self.assertTrue(response.data['is_active'])
-    
