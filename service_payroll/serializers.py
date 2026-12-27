@@ -201,47 +201,6 @@ class PayrollSettingsSerializer(serializers.ModelSerializer):
         
         return data
 
-class PayrollSettingsListSerializer(serializers.ModelSerializer):
-    """Simplified serializer for listing payroll settings"""
-    company_name = serializers.CharField(source='company.name', read_only=True)
-    company_short_name = serializers.CharField(source='company.short_name', read_only=True)
-    
-    class Meta:
-        model = PayrollSettings
-        fields = [
-            'id',
-            'company',
-            'company_name',
-            'company_short_name',
-            'payroll_frequency',
-            'currency',
-            'overtime_calculation_enabled',
-            'pay_period_start_day',
-            'pay_period_end_day',
-            'standard_working_hours_per_day',
-            'default_payment_date',
-            'auto_calculate_statutory_deductions',
-            'allow_negative_pay',
-            'allow_late_penalty',
-            'round_to_nearest_cent',
-            'tax_calculation_enabled',
-            'auto_calculate_tax',
-            'overtime_multiplier',
-            'fiscal_start',
-            'fiscal_end',
-            'exemption_type',
-            'exemption_amount',
-            'late_days_amount',
-            'late_days_threshold',
-            'late_penalty_percentage',
-            'company_tax_percentage',
-            'rebate_percentage',
-            'use_fixed_30_days',
-            'created_at',
-            'updated_at'
-        ]
-        read_only_fields = ['id', 'company_name', 'company_short_name', 'created_at', 'updated_at']
-
 class PayPeriodSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source='company.name', read_only=True)
     company_short_name = serializers.CharField(source='company.short_name', read_only=True)
@@ -5360,60 +5319,6 @@ class PayrollPaymentCollectionUpdateSerializer(serializers.ModelSerializer):
         record = self.instance.payroll_record()
         if record:
             data['amount'] = record.net_salary
-        return data
-
-
-class PaymentMethodSerializer(serializers.ModelSerializer):
-    """Serializer for PaymentMethod model"""
-
-    employee_name = serializers.SerializerMethodField()
-    employee_id_display = serializers.CharField(source='employee.employee_id', read_only=True)
-    method_type_display = serializers.CharField(source='get_method_type_display', read_only=True)
-
-    class Meta:
-        model = PaymentMethod
-        fields = [
-            'id', 'employee', 'employee_name', 'employee_id_display',
-            'method_type', 'method_type_display', 'credentials',
-            'is_primary', 'is_active', 'created_at', 'updated_at'
-        ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
-
-    def get_employee_name(self, obj):
-        return f"{obj.employee.employee_first_name} {obj.employee.employee_last_name}"
-
-    def validate(self, data):
-        employee = data.get('employee', getattr(self.instance, 'employee', None))
-        is_primary = data.get('is_primary', False)
-        method_type = data.get('method_type')
-        credentials = data.get('credentials', {})
-
-        # Validate primary payment method uniqueness
-        if is_primary and employee:
-            existing_primary = PaymentMethod.objects.filter(
-                employee=employee, is_primary=True
-            ).exclude(pk=getattr(self.instance, 'pk', None))
-
-            if existing_primary.exists():
-                raise serializers.ValidationError(
-                    "Employee already has a primary payment method. Please set it to non-primary first."
-                )
-
-        # Validate credentials based on method type
-        required_fields = {
-            'BANK': ['bank_name', 'branch_name', 'account_number', 'routing_number', 'swift_code'],
-            'MOBILE': ['mobile_number', 'mobile_money_provider'],
-            'CHEQUE': ['cheque_number', 'bank_name'],
-            'E_WALLET': ['wallet_id', 'provider_name'],
-        }
-
-        if method_type in required_fields:
-            missing_fields = [field for field in required_fields[method_type] if not credentials.get(field)]
-            if missing_fields:
-                raise serializers.ValidationError(
-                    f"For {method_type} payment method, the following fields are required: {', '.join(missing_fields)}"
-                )
-
         return data
 
 

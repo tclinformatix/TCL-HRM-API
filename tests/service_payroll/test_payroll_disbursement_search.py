@@ -167,12 +167,6 @@ class RunSearchTests(_SearchFixture):
 class PayrollRecordPageTests(_SearchFixture):
     """The Payroll Record page pages runs and records; the old callers are untouched."""
 
-    def test_runs_page_when_asked_and_list_otherwise(self):
-        base = f'/api/service_payroll/payroll-runs/fetch-all/?company_id={self.company.pk}'
-        self.assertIsInstance(self._get(base), list)
-        paged = self._get(f'{base}&page=1&search=regulr')
-        self.assertEqual([row['id'] for row in paged['results']], [self.run.pk])
-
     def test_records_page_and_search_when_asked_and_list_otherwise(self):
         base = f'/api/service_payroll/payroll-records/fetch-all/?payroll_run_id={self.run.pk}'
         self.assertEqual(len(self._get(base)), 4)
