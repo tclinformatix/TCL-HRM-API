@@ -4057,7 +4057,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
-    @require_permission(['employee-list'],['export','excel_export'])
+    @require_permission(['employee'],['export','excel_export'])
     @action(detail=False, methods=['get'])
     def export_payroll_doc(self, request):
         """Export individual payroll statements as PDF or Excel files"""

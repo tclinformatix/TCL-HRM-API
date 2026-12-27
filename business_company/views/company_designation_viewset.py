@@ -119,7 +119,7 @@ class CompanyDesignationViewset_(BulkJobActionsMixin, viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name, 'employee-list', 'add-employee', 'generate-documents', 'salary-increment-approval'], ['view'])
+    @require_permission([permission_name, 'employee', 'add-employee', 'generate-documents', 'salary-increment-approval'], ['view'])
     @action(detail=False, methods=["GET"], url_path="fetch-all")
     def fetch_all_designations(self, request):
         try:

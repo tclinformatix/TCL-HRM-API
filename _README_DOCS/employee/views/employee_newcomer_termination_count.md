@@ -17,7 +17,7 @@ ViewSet for tracking and analyzing employee movements (newcomers and separations
 ### 1. GET /count/
 **Purpose:** Retrieve count and detailed list of newcomers and separated employees (resignations/terminations) for a specified date range with flexible filtering.
 
-**Required Permission:** `['employee-list']` with `['analysis']` action
+**Required Permission:** `['employee']` with `['analysis']` action
 
 **Authentication:** Required
 
@@ -333,7 +333,7 @@ Returns only new hires who are currently active.
 ## Security & Access Control
 
 ### Permission Requirements
-- **Permission:** `employee-list:analysis`
+- **Permission:** `employee:analysis`
 - **Access Level:** Typically requires HR or management role
 - **Scope:** No automatic filtering applied; all employees in company/location scope returned
 

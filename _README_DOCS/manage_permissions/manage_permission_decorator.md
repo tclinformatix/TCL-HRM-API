@@ -34,7 +34,7 @@ from django.db.models import Q, Exists, OuterRef
 
 ### Basic Usage
 ```python
-@require_permission('employee-list', 'view')
+@require_permission('employee', 'view')
 def my_view(self, request):
     # View logic
     pass
@@ -42,7 +42,7 @@ def my_view(self, request):
 
 ### Multiple Features
 ```python
-@require_permission(['employee-list', 'add-employee'], 'create')
+@require_permission(['employee', 'add-employee'], 'create')
 def create_employee(self, request):
     # Create logic
     pass
@@ -50,7 +50,7 @@ def create_employee(self, request):
 
 ### Multiple Actions
 ```python
-@require_permission('employee-list', ['view', 'update'])
+@require_permission('employee', ['view', 'update'])
 def employee_action(self, request):
     # Action logic
     pass
@@ -58,7 +58,7 @@ def employee_action(self, request):
 
 ### Multiple Features and Actions
 ```python
-@require_permission(['analytics', 'employee-list'], ['view', 'export'])
+@require_permission(['analytics', 'employee'], ['view', 'export'])
 def export_analytics(self, request):
     # Export logic
     pass
@@ -152,13 +152,13 @@ from manage_permissions.manage_permission_decorators import require_permission
 
 class EmployeeViewSet(viewsets.ViewSet):
     
-    @require_permission(['employee-list'], ['view'])
+    @require_permission(['employee'], ['view'])
     @action(detail=False, methods=['GET'])
     def list_employees(self, request):
         # List employees
         return Response(employees_data)
     
-    @require_permission(['employee-list', 'add-employee'], ['create'])
+    @require_permission(['employee', 'add-employee'], ['create'])
     @action(detail=False, methods=['POST'])
     def create_employee(self, request):
         # Create employee
@@ -171,12 +171,12 @@ from rest_framework.views import APIView
 
 class EmployeeDetailView(APIView):
     
-    @require_permission('employee-list', 'view')
+    @require_permission('employee', 'view')
     def get(self, request, pk):
         # Get employee detail
         return Response(employee_data)
     
-    @require_permission('employee-list', 'update')
+    @require_permission('employee', 'update')
     def put(self, request, pk):
         # Update employee
         return Response(updated_data)
@@ -255,13 +255,13 @@ Raises `AttributeError` if request object cannot be found.
 
 ### Example Documentation
 ```python
-@require_permission(['employee-list'], ['view'])
+@require_permission(['employee'], ['view'])
 def get_employees(self, request):
     """
     Get list of employees.
     
     Required Permissions:
-    - Feature: employee-list
+    - Feature: employee
     - Action: view
     """
     pass

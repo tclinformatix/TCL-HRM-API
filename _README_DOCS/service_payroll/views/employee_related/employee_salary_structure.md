@@ -101,7 +101,7 @@ ViewSet for managing employee salary structure assignments including creating, u
 **Purpose:** Fetch the current active salary structure assignment for an employee.
 
 **Required Permissions:** 
-- `employee-list` (view)
+- `employee` (view)
 - `employee-salary-increment-request` (view)
 - `salary-increment-approval` (view)
 
@@ -136,7 +136,7 @@ ViewSet for managing employee salary structure assignments including creating, u
 **Purpose:** Create a new employee salary structure assignment.
 
 **Required Permissions:** 
-- `employee-list` (create, update)
+- `employee` (create, update)
 - `add-employee` (create, update)
 - `employee-salary-structures` (create, update)
 
@@ -181,7 +181,7 @@ ViewSet for managing employee salary structure assignments including creating, u
 **Purpose:** Update an existing employee salary structure assignment.
 
 **Required Permissions:** 
-- `employee-list` (update)
+- `employee` (update)
 - `employee-salary-structures` (update)
 
 **URL Parameters:**
@@ -228,7 +228,7 @@ ViewSet for managing employee salary structure assignments including creating, u
 **Purpose:** Delete an employee salary structure assignment.
 
 **Required Permissions:** 
-- `employee-list` (update, delete)
+- `employee` (update, delete)
 - `employee-salary-structures` (update, delete)
 
 **URL Parameters:**
@@ -294,7 +294,7 @@ ViewSet for managing employee salary structure assignments including creating, u
 **Purpose:** Get complete salary structure assignment history for an employee.
 
 **Required Permissions:** 
-- `employee-list` (view)
+- `employee` (view)
 - `employee-salary-structures` (view)
 
 **Query Parameters:**
@@ -333,7 +333,7 @@ ViewSet for managing employee salary structure assignments including creating, u
 **Purpose:** Get related data (active employees and salary structures) for creating or editing salary structure assignments.
 
 **Required Permissions:** 
-- `employee-list` (view)
+- `employee` (view)
 - `add-employee` (view)
 - `employee-salary-structures` (view)
 - `generate-documents` (view)

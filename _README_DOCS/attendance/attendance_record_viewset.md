@@ -156,7 +156,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 10. Employee Monthly Report
 **GET** `/employee-monthly-report/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (view/export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (view/export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -182,7 +182,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 12. Employee Weekly Report
 **GET** `/employee-weekly-report/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (view/export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (view/export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -208,7 +208,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 14. Employee Daily Report
 **GET** `/employee-daily-report/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (view/export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (view/export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -296,7 +296,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 20. Employee Daily PDF
 **GET** `/employee-daily-pdf/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (view/export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (view/export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -310,7 +310,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 21. Employee Daily Excel
 **GET** `/employee-daily-excel/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (excel_export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (excel_export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -324,7 +324,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 22. Employee Weekly Excel
 **GET** `/employee-weekly-excel/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (excel_export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (excel_export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -338,7 +338,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 23. Employee Weekly PDF
 **GET** `/employee-weekly-pdf/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (view/export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (view/export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -352,7 +352,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 24. Employee Monthly PDF
 **GET** `/employee-monthly-pdf/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (view/export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (view/export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -366,7 +366,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 25. Employee Monthly Excel
 **GET** `/employee-monthly-excel/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (excel_export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (excel_export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -451,7 +451,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 30. Employee Custom Range Excel
 **GET** `/employee-custom-range-excel/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (excel_export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (excel_export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -468,7 +468,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 31. Employee Custom Range PDF
 **GET** `/employee-custom-range-pdf/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (view/export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (view/export)
 
 **Query Parameters**:
 - `employee_id` (required)
@@ -485,7 +485,7 @@ RESTful API endpoints for managing employee attendance records with manual and a
 ### 32. Employee Bulk Attendance Report PDF
 **GET** `/employee-bulk-attendance-report-pdf/`
 
-**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee-list` (view/export)
+**Required Permissions**: `record-attendance` OR `hr-dashboard` OR `employee` (view/export)
 
 **Query Parameters**:
 - `employee_ids` (required): Comma-separated employee IDs
