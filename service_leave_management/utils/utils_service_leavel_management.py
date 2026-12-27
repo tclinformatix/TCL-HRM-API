@@ -320,16 +320,19 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
     @staticmethod
     def can_take_earned_leave(employee,leave_policy):
+        required_months = leave_policy.employee_eligibilty or 0
+        joining_date = employee.employee_joining_date
+        # Without a joining date tenure can't be measured, so only a policy with
+        # no waiting period applies.
+        if joining_date is None:
+            return required_months <= 0
 
         current_date = timezone.now().date()
-        joining_date = employee.employee_joining_date
         months_completed = (
             (current_date.year - joining_date.year) * 12
             + (current_date.month - joining_date.month)
         )
-        if months_completed >= leave_policy.employee_eligibilty:
-            return True
-        return False
+        return months_completed >= required_months
         
     @staticmethod
     def locked_attendance_dates(employee, start_date, end_date):
@@ -922,16 +925,8 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
         if not earned_leave_policy:
             return False
-        
-        current_date = timezone.now().date()
-        joining_date = employee.employee_joining_date
-        months_completed = (
-            (current_date.year - joining_date.year) * 12
-            + (current_date.month - joining_date.month)
-        )
-        if months_completed >= earned_leave_policy.employee_eligibilty:
-            return True
-        return False
+
+        return ServiceLeaveManagementUtils.can_take_earned_leave(employee, earned_leave_policy)
     
     def create_leave_balance(self,employee,year,policy):
         """Utility function to create leave balance"""

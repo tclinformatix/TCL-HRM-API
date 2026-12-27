@@ -16,7 +16,9 @@ from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.platypus import Table, TableStyle, Paragraph, Spacer, KeepTogether
+from reportlab.platypus import (
+    CondPageBreak, KeepTogether, Paragraph, Spacer, Table, TableStyle,
+)
 
 from . import charts as chart_lib
 from .formatting import (
@@ -26,7 +28,7 @@ from .pdf_base import BasePDFExportUtil
 from .text_safety import UNICODE_FONT
 from .sections import (
     FMT_INT, FMT_MONEY, FMT_NUMBER, FMT_PERCENT, FMT_DATE, NUMERIC_FORMATS,
-    is_marker, is_group_row, is_subtotal_row,
+    is_marker, is_group_row, is_subtotal_row, resolve_totals,
 )
 
 GRID_COLOR = colors.HexColor('#9aa0a6')
@@ -47,6 +49,12 @@ GROUP_FG = [colors.white, colors.black, colors.black]
 #: beside its table — see ``_breakdown_element`` for why the layout has to
 #: change rather than just look worse.
 SIDE_BY_SIDE_MAX_ROWS = 16
+
+#: Room a section title needs below it to stay on the page: the title band, the column
+#: header and a couple of rows (or the first lines of a note). With less, the section
+#: starts on the next page instead of leaving its title behind.
+TABLE_TITLE_ROOM = 1.5 * inch
+NOTE_TITLE_ROOM = 0.8 * inch
 
 
 def format_value(value, fmt):
@@ -148,22 +156,6 @@ class SectionReportPDFExportUtil(BasePDFExportUtil):
         # ``.title()`` — entity-escaping them would corrupt that. Values are
         # live data and get the full escape inside the parent.
         return super()._build_info_table_element(info_data, header_name)
-
-    @staticmethod
-    def _resolve_totals(totals, rows):
-        """
-        ``'sum'`` is a live-formula sentinel for Excel; the PDF has to print a
-        number, so add the column up here. Group/subtotal marker rows are never
-        part of that sum — they already carry a subtotal of their own.
-        """
-        resolved = {}
-        plain_rows = [row for row in rows if not is_marker(row)]
-        for key, spec in (totals or {}).items():
-            if spec == 'sum':
-                resolved[key] = sum((to_decimal(row.get(key)) for row in plain_rows), to_decimal(0))
-            else:
-                resolved[key] = spec
-        return resolved
 
     def _col_widths(self, columns, available=None):
         """Scale each column's relative ``width`` share onto the printable width."""
@@ -299,7 +291,7 @@ class SectionReportPDFExportUtil(BasePDFExportUtil):
 
         has_total = bool(totals)
         if has_total:
-            resolved = self._resolve_totals(totals, rows)
+            resolved = resolve_totals(totals, rows)
             line = []
             for position, col in enumerate(display_columns):
                 if position == 0:
@@ -405,9 +397,11 @@ class SectionReportPDFExportUtil(BasePDFExportUtil):
             block.append(table)
         # Keep a short section whole so its heading never orphans; let a long one
         # split rather than shunt half a blank page ahead of it.
-        if len(rows) <= 12:
+        # Beside its chart it cannot split at all, so there it always stays whole.
+        if side_by_side or len(rows) <= 12:
             return [KeepTogether(block), Spacer(1, 0.12 * inch)]
-        return block + [Spacer(1, 0.12 * inch)]
+        room = TABLE_TITLE_ROOM + (drawing.height if drawing is not None else 0)
+        return [CondPageBreak(room), *block, Spacer(1, 0.12 * inch)]
 
     @staticmethod
     def _with_share_column(rows, columns, share_column):
@@ -450,7 +444,8 @@ class SectionReportPDFExportUtil(BasePDFExportUtil):
     def _table_element(self, section):
         rows = section.get('rows') or []
         header = section.get('header')
-        block = [self._build_section_header_table(header), Spacer(1, 0.05 * inch)]
+        block = [CondPageBreak(TABLE_TITLE_ROOM), self._build_section_header_table(header),
+                 Spacer(1, 0.05 * inch)]
         if not rows:
             block.append(Paragraph(
                 self._escape(section.get('empty_text')
@@ -467,6 +462,7 @@ class SectionReportPDFExportUtil(BasePDFExportUtil):
     def _note_element(self, section):
         elements = []
         if section.get('header'):
+            elements.append(CondPageBreak(NOTE_TITLE_ROOM))
             elements.append(self._build_section_header_table(section['header']))
             elements.append(Spacer(1, 0.04 * inch))
         elements.append(Paragraph(self._escape(section.get('text') or ''), self.note_style))

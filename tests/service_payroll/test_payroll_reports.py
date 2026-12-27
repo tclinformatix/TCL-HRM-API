@@ -410,6 +410,7 @@ class PayrollReportTestCase(APITestCase):
             # Company-scoped rather than run-scoped: the register is one row per
             # letter, and a company's letters span every run it has ever paid.
             'bank-advice-register': f'company_id={self.company.pk}',
+            'payroll-employee-history': f'employee_id={self.employee_a.pk}',
         }
         for slug in PAYROLL_REPORT_VIEWSETS:
             with self.subTest(slug=slug):

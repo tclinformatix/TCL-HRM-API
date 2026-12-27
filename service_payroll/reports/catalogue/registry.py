@@ -38,6 +38,9 @@ GROUPS = [
     {'key': 'payroll_money', 'label': 'Deductions, Tax & Disbursement',
      'description': 'What came out of payroll, what was withheld, and what has actually been paid.',
      'icon': 'solar:banknote-2-broken'},
+    {'key': 'payroll_individual', 'label': 'Individual Records',
+     'description': 'One employee\'s payroll, period after period.',
+     'icon': 'solar:user-id-broken'},
 ]
 
 #: Reusable filter descriptors. ``source`` names a key in the catalogue utils
@@ -412,6 +415,17 @@ PAYROLL_REPORTS = [
         # employee, so filtering by department would silently drop whole advices
         # rather than narrowing them.
         'filters': ['advice_status', 'pay_period_optional'] + PERIOD,
+    },
+    {
+        'slug': 'payroll-employee-history',
+        'group': 'payroll_individual',
+        'title': 'Employee Payroll History',
+        'subtitle': 'Employee',
+        'description': ('Every pay period one employee was paid in: earnings, deductions, net '
+                        'pay, and what has been paid and is still due.'),
+        'icon': 'solar:user-id-broken',
+        'orientation': 'landscape',
+        'filters': ['employee_id'] + PERIOD,
     },
 ]
 

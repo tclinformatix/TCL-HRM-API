@@ -67,13 +67,20 @@ class CompanySyncView(BaseSyncView):
 class CompanyImageView(BaseSyncView):
     """
     GET: Returns all companies Or filtered company image.
+
+    ``company_reference_id`` is the HRM company id. ERP also holds companies HRM
+    does not know, under references such as 'SL01'; those get an empty list, the
+    same answer as an id that does not exist.
     """
     def get(self, request):
         try:
             company_reference_id = request.query_params.get('company_reference_id',None)
             companies = Company.objects.all()
             if company_reference_id:
-                companies  =companies.filter(id=company_reference_id)
+                try:
+                    companies = companies.filter(id=int(company_reference_id))
+                except ValueError:
+                    companies = companies.none()
 
             serializer = CompanyImageSerializer(companies, many=True,context={'request':request})
             logger.info(f"Company Image/Logo request successful. Count: {companies.count()}")
