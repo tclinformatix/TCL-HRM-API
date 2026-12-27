@@ -176,13 +176,8 @@ MIDDLEWARE = [
 ROOT_URLCONF = 'tcl_hrm_api.urls'
 
 CORS_ALLOW_ALL_ORIGINS = True
-# The frontend is a different origin, so a response header it is not listed here
-# is invisible to browser JS even though the server sends it. `Link` and
-# `Deprecation` are what the retired dashboard endpoints use to name their
-# successor (dashboard/views/hr_dashboard_views.py); without these two entries
-# the 410's headers are readable by curl and by a server-side consumer, and
-# silently null in the browser.
-CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Custom-Header", "Link", "Deprecation"]
+# The frontend is a different origin, so it can only read response headers listed here.
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Custom-Header"]
 
 # CORS Configuration
 CORS_ALLOW_CREDENTIALS = True
