@@ -35,8 +35,6 @@ class HierarchyPermissionGatingTest(HierarchyAPITestBase):
             ('get', self.scoped('fetch-all/'), None, 'view'),
             ('get', self.url(f'{self.engineer_line.id}/fetch/'), None, 'view'),
             ('get', self.scoped('fetch-by-employee/', employee_id='EMP003'), None, 'view'),
-            ('get', self.scoped('fetch-subordinates/', manager_id='EMP001'), None, 'view'),
-            ('get', self.scoped('employees-by-level/'), None, 'view'),
             ('get', self.scoped('graph/'), None, 'view'),
             ('get', self.scoped('analytics/'), None, 'analysis'),
             ('get', self.scoped('integrity/'), None, 'analysis'),
@@ -202,7 +200,7 @@ class HierarchyCompanyScopingTest(HierarchyAPITestBase):
 
     def test_reads_for_another_company_are_refused(self):
         for path in ('fetch-all/', 'utils/', 'graph/', 'analytics/', 'integrity/',
-                     'employees-by-level/', 'fetch-subordinates/', 'fetch-by-employee/'):
+                     'fetch-by-employee/'):
             with self.subTest(path=path):
                 self._assert_refused(self.client.get(self._cross_company(path)))
 

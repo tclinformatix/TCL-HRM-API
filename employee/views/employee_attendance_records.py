@@ -6,7 +6,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from audit.utils import AuditLogMixin
 from attendance.models import AttendanceRecord
-from attendance.serializers.attendance_record_serializer import AttendanceRecordSerializer
 from datetime import datetime, timedelta
 from attendance.models import AttendanceSettings
 from manage_permissions.manage_permission_decorators import require_permission
@@ -173,93 +172,6 @@ class EmployeeAttendanceRecordViewset(AuditLogMixin, viewsets.ViewSet):
             'average_work_hours': round(average, 2) if average is not None else None,
             'regularized_days': regularized_count
         }
-
-    @require_permission(['my-attendance-report'],['view'])
-    @action(detail=False, methods=['get'])
-    def my_attendance(self, request):
-        """
-        Get attendance records for the logged-in employee
-        
-        Query Parameters:
-        - period: daily, weekly, monthly, yearly (required)
-        - date: YYYY-MM-DD format (optional, defaults to today)
-        """
-        # Check authentication first
-        if not request.user.is_authenticated:
-            return Response(
-                {'error': 'Authentication required'}, 
-                status=status.HTTP_401_UNAUTHORIZED
-            )
-        
-        # Get the employee record
-        employee = self.get_employee_from_user()
-        if not employee:
-            # Check if user exists but has no employee profile
-            if not hasattr(request.user, 'employee_profile') or request.user.employee_profile is None:
-                return Response(
-                    {
-                        'error': 'No employee profile linked to your account. Please contact HR to link your account to an employee profile.',
-                        'user_info': {
-                            'username': request.user.username,
-                            'is_employee': request.user.is_employee
-                        }
-                    }, 
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            else:
-                return Response(
-                    {'error': 'Employee record not found'}, 
-                    status=status.HTTP_404_NOT_FOUND
-                )
-        
-        # Get query parameters
-        period = request.query_params.get('period')
-        reference_date = request.query_params.get('date')
-        
-        if not period:
-            return Response(
-                {'error': 'Period parameter is required (daily, weekly, monthly, yearly)'}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        try:
-            company_attendance_settings = AttendanceSettings.objects.get(company=employee.employee_company)
-            # Get date range
-            start_date, end_date = self.get_date_range(period, reference_date,company_attendance_settings.week_start_date)
-            
-            # Filter attendance records
-            attendance_records = AttendanceRecord.objects.filter(
-                employee=employee,
-                date__range=[start_date, end_date]
-            ).order_by('-date')
-            
-            # Serialize the data
-            serializer = AttendanceRecordSerializer(attendance_records, many=True)
-            
-            # Generate summary
-            summary = self.get_attendance_summary(attendance_records)
-            
-            return Response({
-                'employee': {
-                    'employee_id': employee.employee_id,
-                    'name': employee.employee_full_name(),
-                    'department': employee.employee_department.name if employee.employee_department else None,
-                    'designation': employee.employee_designation.title if employee.employee_designation else None,
-                },
-                'period': {
-                    'type': period,
-                    'start_date': start_date,
-                    'end_date': end_date,
-                    'reference_date': reference_date or timezone.now().date()
-                },
-                'summary': summary,
-                'records': serializer.data[::-1]
-            }, status=status.HTTP_200_OK)
-            
-        except ValidationError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'error': f'An error occurred: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @require_permission(['my-attendance-report'],['view'])
     @action(detail=False, methods=['get'])

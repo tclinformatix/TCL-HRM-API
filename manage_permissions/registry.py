@@ -31,6 +31,17 @@ PERMISSION_REGISTRY = defaultdict(set)
 SENTINEL_FEATURES = frozenset({'restricted'})
 
 
+# Features read without being enforced, such as a dashboard queue shown to whoever
+# holds one. They need no Permission row created for them, but retiring one would
+# still take access away, so `reconcile_permissions --retire-undeclared` keeps them.
+REFERENCED_FEATURES = set()
+
+
+def reference_feature(name):
+    """Record that code reads grants of `name` without guarding an endpoint with it."""
+    REFERENCED_FEATURES.add(name)
+
+
 def register_requirement(features, actions, source=None):
     """
     Record that `source` requires any of `features` x `actions`.

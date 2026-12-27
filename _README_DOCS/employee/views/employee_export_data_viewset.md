@@ -82,7 +82,7 @@ ViewSet for exporting employee information in multiple formats (CSV, Excel, PDF)
 
 **Authentication:**
 - Requires authenticated user
-- Requires 'employee-list' permission with 'excel_export' action
+- Requires 'employee' permission with 'excel_export' action
 
 **Dependencies:**
 - Requires `pandas` library
@@ -147,7 +147,7 @@ ViewSet for exporting employee information in multiple formats (CSV, Excel, PDF)
 
 **Authentication:**
 - Requires authenticated user
-- Requires 'employee-list' permission with 'export' action
+- Requires 'employee' permission with 'export' action
 
 **Dependencies:**
 - Requires `reportlab` library
@@ -251,7 +251,7 @@ ViewSet for exporting employee information in multiple formats (CSV, Excel, PDF)
 
 **Authentication:**
 - Requires authenticated user
-- Requires 'employee-list' permission with 'view' action
+- Requires 'employee' permission with 'view' action
 
 **Process:**
 1. Checks availability of required libraries
@@ -304,7 +304,7 @@ ViewSet for exporting employee information in multiple formats (CSV, Excel, PDF)
 
 **Authentication:**
 - Requires authenticated user
-- Requires 'employee-list' permission with 'export' action
+- Requires 'employee' permission with 'export' action
 
 **Process:**
 1. Validates company_id
@@ -481,10 +481,10 @@ ViewSet for exporting employee information in multiple formats (CSV, Excel, PDF)
 
 ## Permissions
 - **CSV Export:** 'restricted' permission with 'view' action
-- **Excel Export:** 'employee-list' permission with 'excel_export' action
-- **PDF Export:** 'employee-list' permission with 'export' action
-- **Formats List:** 'employee-list' permission with 'view' action
-- **Preview:** 'employee-list' permission with 'export' action
+- **Excel Export:** 'employee' permission with 'excel_export' action
+- **PDF Export:** 'employee' permission with 'export' action
+- **Formats List:** 'employee' permission with 'view' action
+- **Preview:** 'employee' permission with 'export' action
 
 ---
 

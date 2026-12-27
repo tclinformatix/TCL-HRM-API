@@ -183,7 +183,7 @@ ViewSet for uploading and managing bulk employee creation/updates with all relat
 
 ## Permissions
 - Requires authentication
-- Requires 'employee-list' permission with 'create' action
+- Requires 'employee' permission with 'create' action
 
 ---
 

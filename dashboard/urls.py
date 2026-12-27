@@ -1,22 +1,12 @@
 from django.urls import include, path
-from rest_framework.routers import DefaultRouter
 
 from .approvals.views import ApprovalCenterViewSet
 from .manifest.views import DashboardManifestViewSet, DashboardPreferenceViewSet
-from .views.employee_dashboard_views import EmployeeDashboardViewSet
 from .views.hr_analytics_views import HRAnalyticsViewSet
-from .views.hr_dashboard_views import HRDashboardViewSet
 from .views.payroll_views import PayrollAnalyticsViewSet
 from .views.workspace_views import WorkspaceViewSet
 
 app_name = 'dashboard'
-
-router = DefaultRouter()
-# Kept while the workspace is built out. These are the endpoints the two legacy
-# dashboard pages call; they are replaced tab by tab and removed once the pages
-# they serve are gone.
-router.register(r'employee-dashboard', EmployeeDashboardViewSet, basename='employee')
-router.register(r'hr-dashboard', HRDashboardViewSet, basename='hr-dashboard')
 
 # Explicit paths rather than router actions: these are singletons, not
 # collections, and `/api/dashboard/manifest/` reads better than the
@@ -103,5 +93,4 @@ from .reports.urls import approval_report_routes
 urlpatterns = [
     path('reports/', include(approval_report_routes)),
     path('', include(workspace_routes)),
-    path('', include(router.urls)),
 ]

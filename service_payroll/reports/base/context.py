@@ -9,6 +9,7 @@ rejects an out-of-scope company the same way.
 """
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 
 from business_company.models import Company
 from employee.models import EmployeeBasicInformation
@@ -23,8 +24,36 @@ from .domain import scope_to_companies
 class PayrollReportContext:
     """Resolves filters for one report request."""
 
+    #: Set by a ViewSet that serves payroll reports from the Payroll Records menu: limited to
+    #: the reader's locations, and to the filters on their screen. The Payroll Reports menu
+    #: leaves it off: company-wide, with its own department and employee filters.
+    restrict_records = False
+
     def __init__(self, request):
         self.request = request
+
+    @property
+    def record_scope(self):
+        """``Q`` a payroll report must narrow its records by, or ``None`` for the whole company."""
+        if not self.restrict_records:
+            return None
+        from ...utils.utils_payroll import record_browser
+        return (record_browser.location_scope_q(self.request)
+                & Q(payroll_run__status__in=record_browser.VISIBLE_RUN_STATUSES))
+
+    def narrow_records(self, records, params):
+        """``records`` as the Payroll Records page has them filtered; untouched elsewhere."""
+        if not self.restrict_records:
+            return records
+        from ...utils.utils_payroll import record_browser
+        return record_browser.matching_records(records, params, self.request)
+
+    def record_filter_labels(self, params):
+        """What :meth:`narrow_records` applied, for the info section."""
+        if not self.restrict_records:
+            return {}
+        from ...utils.utils_payroll import record_browser
+        return record_browser.filter_labels(params)
 
     # ── company ─────────────────────────────────────────────────────────────
     @property

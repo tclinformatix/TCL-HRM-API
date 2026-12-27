@@ -56,11 +56,10 @@ from service_payroll.utils._utils_erp_accounting.utils_lookup_proxy import (
     PayrollERPLookupMixin,
 )
 from ...utils.utils_payroll.utils_payroll_disbursement import DISBURSEMENT_FEATURES
-from ...utils.utils_payroll.utils_payroll_search import PayrollSearch
 from ...utils.utils_payroll.utils_payroll_reversal_workflow import PayrollReversalUtils
 from ...utils.utils_payroll.utils_payroll_status_guard import unwind_if_regressing
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
-from ...utils.utils_payroll import summary
+from ...utils.utils_payroll import record_browser, summary
 from system_manager.utils.audit_history_utils import get_model_history,get_instance_history
 from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
@@ -137,6 +136,19 @@ def requested_employee_ids(query_params, key):
     for val in query_params.getlist(key):
         employee_ids += [part.strip() for part in str(val or '').split(',') if part.strip()]
     return employee_ids
+
+
+def _records_menu_scope(request):
+    """``Q`` for the exports Payroll Records shares with Payroll Run Management.
+
+    Whoever may export runs gets the whole run, as before. Someone who got here on the Payroll
+    Records permission alone gets the records that menu shows them: their own locations.
+    """
+    if record_browser.holds_permission(
+            request.user, record_browser.RUN_FEATURE,
+            ['export', 'export-system-generated', 'excel_export']):
+        return Q()
+    return record_browser.location_scope_q(request)
 
 
 class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
@@ -890,66 +902,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to fetch payroll runs employees: {flatten_error(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    # TODO: REMOVE
-    @require_permission(['analytics','employee-list','payroll-record-management','payroll-run-management'],['view'])
-    @action(detail=False, methods=['get'])
-    def fetch_all(self, request):
-        """Fetch all payroll runs"""
-        from service_payroll.serializers import PayrollRunListSerializer
-        try:
-            queryset = self.get_queryset(request)
 
-            # Filter by company if provided
-            company_id = request.query_params.get('company_id')
-            if company_id:
-                queryset = queryset.filter(company_id=company_id)
-
-            # Filter by location if provided
-            location_id = request.query_params.get('location_id')
-            if location_id:
-                queryset = queryset.filter(location__id=location_id)
-
-            # Filter by status if provided
-            status_filter = request.query_params.get('status')
-            if status_filter:
-                queryset = queryset.filter(status=status_filter)
-
-            month = request.query_params.get('month',None)
-            year = request.query_params.get('year',None)
-            is_approved = request.query_params.get('is_approved',False)
-
-            if month and year:
-                if is_approved:
-                    queryset = queryset.filter(status__in=['APPROVED','PAID','FINALIZED'],pay_period__start_date__month=int(month),pay_period__start_date__year=int(year))
-
-            # A caller that asks for a page gets one, searched fuzzily by run name; every
-            # other caller still gets the whole list, unsearched, exactly as before.
-            if PayrollSearch.wants_page(request):
-                page, paginator = PayrollSearch.paginate(
-                    request, queryset.order_by('-created_at'), PayrollSearch.run(),
-                    request.query_params.get('search', ''), tiebreak=('-created_at', 'pk'))
-                return Response(paginator.get_paginated_response(
-                    PayrollRunListSerializer(page, many=True).data), status=status.HTTP_200_OK)
-
-            serializer = PayrollRunListSerializer(queryset, many=True)
-
-            # Log the read action
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='PayrollRun',
-                record_id='all'
-            )
-
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to fetch payroll runs: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-    #TODO: REMOVE
-    @require_permission(['payroll-approval','payroll-run-management'],['view'])
+    # Only the Payroll Approval page still calls this.
+    @require_permission(['payroll-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_run(self, request, pk=None):
         """Fetch a single payroll run with details"""
@@ -1284,6 +1239,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
+            query &= _records_menu_scope(request)
+
             # Filter by specific payroll run if provided
             if payroll_run_id:
                 try:
@@ -1294,6 +1251,12 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         {"error": "Payroll run not found"},
                         status=status.HTTP_404_NOT_FOUND
                     )
+
+                # The Payroll Records page's filters. By employee, since the "as calculated"
+                # mirror holds the same people under different record ids.
+                query &= Q(employee__in=record_browser.matching_records(
+                    PayrollRecord.objects.filter(payroll_run=payroll_run),
+                    request.query_params, request).values('employee'))
 
             # Filter by employee ID if provided
             if employee_id:
@@ -1679,6 +1642,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 return PayrollRunExportUtils._export_pdf(request,pdf_export_data, filename_base,totals_data,
                                                          single_table=single_table)
             
+        except DjangoValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             # Log export failure
             self.log_action(
@@ -1767,6 +1732,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 )
 
             record_model = PayrollRecordSystemGenerated if system_generated else PayrollRecord
+            record_scope = _records_menu_scope(request)
             CASH_KEY = 'Cash Payment'
 
             loc_gross = defaultdict(lambda: Decimal('0.00'))
@@ -1792,7 +1758,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             sheet_summary = sheet_layout.SummaryAccumulator()
 
             for payroll_run in payroll_runs:
-                records = record_model.objects.filter(payroll_run=payroll_run).select_related(
+                records = record_model.objects.filter(
+                    record_scope, payroll_run=payroll_run,
+                ).select_related(
                     'employee', 'employee__employee_working_location', *RECORD_SNAPSHOT_SELECT,
                 )
                 if not records.exists():
@@ -4089,7 +4057,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
-    @require_permission(['employee-list'],['export','excel_export'])
+    @require_permission(['employee'],['export','excel_export'])
     @action(detail=False, methods=['get'])
     def export_payroll_doc(self, request):
         """Export individual payroll statements as PDF or Excel files"""
@@ -4998,7 +4966,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
         
-    @require_permission(['analytics'],['view'])
+    @require_permission(['analytics','my-payroll'],['view'])
     @action(detail=False, methods=['get'])
     def export_my_payroll_doc(self, request):
         """
@@ -5010,6 +4978,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
         `me.payslips` lists -- and listing periods that exist is why the picker
         cannot ask for a statement that was never produced. `month`/`year` is
         kept because older callers send it.
+
+        Whatever period is named, only `record_browser.employee_records` can answer: approved
+        or paid, and found by the employee alone, so a transfer does not hide old payslips.
 
         PDF only. This is an employee's own personal document; the Excel branch
         was removed rather than left as an option.
@@ -5023,21 +4994,6 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             file_format = (request.query_params.get('file_format') or 'pdf').lower()
 
             profile = request.user.employee_profile
-            employee_id = profile.employee_id
-            company = getattr(profile, 'employee_company', None)
-            company_id = company.pk if company else None
-            # `getattr`, not `.pk`: both fields are nullable on the model, and
-            # dereferencing them unguarded turned "this employee has no working
-            # location on file" into a 500 on their own payslip.
-            location_id = getattr(profile.employee_working_location, 'pk', None)
-            department_id = getattr(profile.employee_department, 'pk', None)
-
-            if not company_id:
-                return Response(
-                    {"error": "Your employee profile has no company, so there is "
-                              "no payroll to export. Please contact HR."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
 
             if file_format != 'pdf':
                 return Response(
@@ -5065,105 +5021,29 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
-            # Get user's accessible companies and locations
-            companies, user_locations = PrivateUserData._get_user_company_and_location(request)
-            
-            # Validate company access
+            own = record_browser.employee_records(profile).select_related(
+                'employee', 'payroll_run__company', 'payroll_run__pay_period')
             try:
-                company = Company.objects.get(id=company_id)
-                if company not in companies:
-                    return Response(
-                        {"error": "You don't have access to this company"},
-                        status=status.HTTP_403_FORBIDDEN
-                    )
-            except Company.DoesNotExist:
+                if payroll_run_id:
+                    payroll_records = own.filter(payroll_run=payroll_run_id)
+                elif pay_period_id:
+                    payroll_records = own.filter(payroll_run__pay_period=pay_period_id)
+                else:
+                    payroll_records = own.filter(
+                        payroll_run__pay_period__start_date__year=year,
+                        payroll_run__pay_period__start_date__month=month)
+            except ValueError:  # an id that is not a number
+                payroll_records = own.none()
+            record = payroll_records.first()
+            if record is None:
                 return Response(
-                    {"error": "Company not found"},
+                    {"error": "No approved payroll was found for that period."},
                     status=status.HTTP_404_NOT_FOUND
                 )
-            
-            if payroll_run_id:
-                # If payroll_run_id is provided, filter by specific run
-                try:
-                    payroll_run = PayrollRun.objects.get(id=payroll_run_id, company=company)
-                    query = Q(payroll_run=payroll_run)
-                    period = payroll_run.pay_period
-                    if period is not None:
-                        month, year = period.start_date.month, period.start_date.year
-                except PayrollRun.DoesNotExist:
-                    return Response(
-                        {"error": "Payroll run not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            elif pay_period_id:
-                # Scoped to the caller's own company, so an id from elsewhere
-                # resolves to nothing rather than to somebody else's period.
-                try:
-                    pay_period = PayPeriod.objects.get(id=pay_period_id, company=company)
-                except (PayPeriod.DoesNotExist, ValueError):
-                    return Response(
-                        {"error": "Pay period not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-                query = Q(payroll_run__pay_period=pay_period)
-                month, year = pay_period.start_date.month, pay_period.start_date.year
-            else:
-                # Otherwise, filter by month/year (may return multiple runs)
-                query = Q(
-                    payroll_run__company=company,
-                    payroll_run__pay_period__start_date__year=year,
-                    payroll_run__pay_period__start_date__month=month
-                )
-            
-            # Filter by location if provided
-            if location_id:
-                try:
-                    location = CompanyLocation.objects.get(id=location_id, company=company)
-                    if location not in user_locations:
-                        return Response(
-                            {"error": "You don't have access to this location"},
-                            status=status.HTTP_403_FORBIDDEN
-                        )
-                    # The payroll location (salary, else working) — the rule the run, the
-                    # records sheet, the bank advice and every other payroll export group
-                    # by. Filtering these documents on the working location instead put a
-                    # transferred employee's payslip under the site they stand at rather
-                    # than the one paying them, so the same person appeared under two
-                    # locations depending on which document you printed.
-                    query &= record_location_q([location])
-                except CompanyLocation.DoesNotExist:
-                    return Response(
-                        {"error": "Location not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Filter by department if provided
-            if department_id:
-                try:
-                    department = CompanyDepartment.objects.get(id=department_id, company=company)
-                    query &= Q(department=department)
-                except CompanyDepartment.DoesNotExist:
-                    return Response(
-                        {"error": "Department not found"},
-                        status=status.HTTP_404_NOT_FOUND
-                    )
-            
-            # Filter by employee if provided
-            if employee_id:
-                query &= Q(employee__employee_id=employee_id)
-            
-            # Get payroll records
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
-                'employee',
-                'payroll_run',
-                'payroll_run__pay_period'
-            )
-            
-            if not payroll_records.exists():
-                return Response(
-                    {"error": "No payroll records found for the specified criteria"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
+            # The company that paid it, which need not be today's.
+            company = record.payroll_run.company
+            period_start = record.payroll_run.pay_period.start_date
+            month, year = period_start.month, period_start.year
             
             def extract_json_field_items(json_field):
                 """Convert JSONField dict to list of {description, amount} items"""
@@ -5997,8 +5877,13 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Build query for payroll records
-            query = Q(payroll_run=payroll_run)
+            # Build query for payroll records, never beyond the locations this user was given
+            query = Q(payroll_run=payroll_run) & record_browser.location_scope_q(request)
+
+            # One employee's payslip
+            employee_id = request.query_params.get('employee_id')
+            if employee_id:
+                query &= Q(employee__employee_id=employee_id)
             
             # Filter by location if provided
             if location_id:
@@ -6033,8 +5918,10 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                         status=status.HTTP_404_NOT_FOUND
                     )
             
-            # Get payroll records ordered by employee ID
-            payroll_records = PayrollRecord.objects.filter(query).select_related(
+            # Get payroll records ordered by employee ID, within the page's own filters
+            payroll_records = record_browser.matching_records(
+                PayrollRecord.objects.filter(query), request.query_params, request
+            ).select_related(
                 'employee',
                 'payroll_run',
                 'payroll_run__pay_period'
@@ -6431,6 +6318,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
             
             return response
         
+        except DjangoValidationError as e:
+            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return Response(
                 {"error": f"Failed to export batch payroll: {str(e)}"},

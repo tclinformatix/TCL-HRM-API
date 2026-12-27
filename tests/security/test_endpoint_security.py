@@ -93,11 +93,6 @@ class GatedCrudTests(SecurityTestCase):
         self.assertEqual(self.client.get('/api/service_attendance/attendance-records/').status_code, 403)
         self.assertEqual(self.client.post('/api/service_attendance/attendance-records/', {}).status_code, 403)
 
-    def test_document_files_are_superuser_only(self):
-        self.bearer(self.login().data['access'])
-        self.assertEqual(self.client.get('/api/core_hr/document-file/').status_code, 403)
-        self.assertEqual(self.client.get('/api/core_hr/document-file/1/download/').status_code, 403)
-
     def test_signatory_round_reset_is_superuser_only(self):
         self.bearer(self.login().data['access'])
         with mock.patch('signatory_bridge.views.ERPSignatoryClient') as client:

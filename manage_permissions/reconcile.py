@@ -24,10 +24,11 @@ import logging
 from dataclasses import dataclass, field
 
 from django.db import transaction
+from django.db.models import Count
 
 from .constants import humanise_action
 from .models import Action, Feature, Permission
-from .registry import SENTINEL_FEATURES
+from .registry import REFERENCED_FEATURES, SENTINEL_FEATURES
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,12 @@ class Drift:
     not_grantable: list = field(default_factory=list)
     unused_actions: list = field(default_factory=list)
     unused_features: list = field(default_factory=list)
+    # Permission rows no source declares, as (feature, action, roles, users holding it).
+    undeclared_permissions: list = field(default_factory=list)
+    # Active features nothing uses any more, as (feature, label, roles, users holding it directly).
+    retirable_features: list = field(default_factory=list)
+    # Switched-off features a source declares, so apply() turns them back on.
+    inactive_features: list = field(default_factory=list)
     stale_sources: list = field(default_factory=list)
     failed_sources: list = field(default_factory=list)
 
@@ -116,7 +123,7 @@ class Drift:
     def writes_pending(self):
         return bool(
             self.missing_features or self.missing_actions
-            or self.not_grantable or self.relabels
+            or self.not_grantable or self.relabels or self.inactive_features
         )
 
 
@@ -195,6 +202,12 @@ def analyse(plan, max_snapshot_age=None):
         if parent is not None and current != parent:
             drift.reparents.append((name, current, parent))
 
+    declared = set(plan.features) | {feature for feature, _ in plan.pairs}
+    drift.inactive_features = sorted(
+        name for name in declared
+        if name in existing_features and not existing_features[name].is_active
+    )
+
     # Everything that will exist once this run's features are created.
     will_exist = set(existing_features) | set(plan.features)
 
@@ -226,8 +239,45 @@ def analyse(plan, max_snapshot_age=None):
             set(existing_features) - set(plan.features)
             - {feature for feature, _ in plan.pairs}
         )
+        drift.undeclared_permissions = _undeclared_permissions(plan.pairs)
+        drift.retirable_features = _retirable_features(existing_features, declared)
 
     return drift
+
+
+def _undeclared_permissions(declared):
+    """Existing Permission rows outside `declared`, with how many roles and users hold each."""
+    rows = Permission.objects.annotate(
+        roles=Count('role_permissions__role', distinct=True),
+        users=Count('user_permissions_direct__user', distinct=True),
+    ).values_list('feature__name', 'action__name', 'roles', 'users')
+    return sorted(row for row in rows if row[:2] not in declared)
+
+
+def _retirable_features(existing, declared):
+    """
+    Active features no source declares and no code reads.
+
+    Whole features only: a page still in use may check an action no decorator
+    declares, so its undeclared permissions are reported but never retired.
+    An ancestor of a kept feature stays, or its children would leave the tree.
+    """
+    by_pk = {feature.pk: feature for feature in existing.values()}
+    keep = set()
+    for name in (declared | REFERENCED_FEATURES) & set(existing):
+        feature = existing[name]
+        while feature is not None and feature.name not in keep:
+            keep.add(feature.name)
+            feature = by_pk.get(feature.parent_feature_id)
+
+    names = [name for name, feature in existing.items()
+             if feature.is_active and name not in keep]
+    return list(
+        Feature.objects.filter(name__in=names).annotate(
+            roles=Count('permissions__role_permissions__role', distinct=True),
+            users=Count('permissions__user_permissions_direct__user', distinct=True),
+        ).order_by('name').values_list('name', 'description', 'roles', 'users')
+    )
 
 
 def _granted_action_names():
@@ -250,7 +300,7 @@ def _granted_action_names():
 
 @transaction.atomic
 def apply(plan, drift, force_reparent=False, relabel=True,
-          company_ids=None, prune_orphan_actions=False):
+          company_ids=None, prune_orphan_actions=False, retire_undeclared=False):
     """
     Write the plan in dependency order: features, then actions, then pairs.
 
@@ -259,7 +309,7 @@ def apply(plan, drift, force_reparent=False, relabel=True,
     which is exactly what the separate commands could not guarantee.
     """
     created_features, created_actions, created_permissions = [], [], []
-    moved, relabelled, pruned = [], [], []
+    moved, relabelled, pruned, retired = [], [], [], []
 
     existing = {f.name: f for f in Feature.objects.all()}
 
@@ -303,14 +353,17 @@ def apply(plan, drift, force_reparent=False, relabel=True,
                     if not is_new:
                         moved.append(name)
 
-        if not feature.is_active:
-            feature.is_active = True
-            fields.append('is_active')
-
         if fields:
             feature.save(update_fields=fields)
             if 'description' in fields and name not in created_features:
                 relabelled.append(name)
+
+    # Declared again after being retired. Covers features only a decorator names,
+    # which are not in `plan.features`. Saved one by one so the signals fire.
+    for name in drift.inactive_features:
+        feature = existing[name]
+        feature.is_active = True
+        feature.save(update_fields=['is_active'])
 
     # Pass 3: actions.
     for name in drift.missing_actions:
@@ -348,8 +401,18 @@ def apply(plan, drift, force_reparent=False, relabel=True,
         transaction.on_commit(bump_version)
         pruned = list(drift.unused_actions)
 
+    if retire_undeclared:
+        # Switched off, never deleted: the grants survive, so this can be undone.
+        for name, *_ in drift.retirable_features:
+            feature = features[name]
+            feature.is_active = False
+            feature.save(update_fields=['is_active'])
+            retired.append(name)
+
     return {
         'features_created': created_features,
+        'features_reactivated': list(drift.inactive_features),
+        'features_retired': retired,
         'features_reparented': moved,
         'features_relabelled': relabelled,
         'actions_created': created_actions,
@@ -362,7 +425,7 @@ def apply(plan, drift, force_reparent=False, relabel=True,
 # reporting
 
 
-def format_report(plan, drift, applied=None, verbose=False):
+def format_report(plan, drift, applied=None, verbose=False, undeclared=False, retire=False):
     """
     Human-readable drift report.
 
@@ -400,6 +463,13 @@ def format_report(plan, drift, applied=None, verbose=False):
             add(f"  - {name}")
         if len(drift.missing_features) > 40:
             add(f"  ... and {len(drift.missing_features) - 40} more")
+
+    if drift.inactive_features:
+        add()
+        add(f"SWITCHED OFF BUT IN USE ({len(drift.inactive_features)}) — --apply turns these "
+            "back on:", 'WARNING')
+        for name in drift.inactive_features:
+            add(f"  - {name}")
 
     if drift.missing_actions:
         add()
@@ -451,6 +521,25 @@ def format_report(plan, drift, applied=None, verbose=False):
             "parents whose access the frontend guards rather than a decorator, so this is "
             "not a removal list.")
 
+    if undeclared:
+        add()
+        if not plan.complete:
+            add("Undeclared permissions: not reported, because not every source was read.", 'WARNING')
+        else:
+            rows = drift.undeclared_permissions
+            add(f"UNDECLARED PERMISSIONS ({len(rows)}) — rows no source declares any more. The "
+                "frontend may still check one, so review them before removing a grant:", 'WARNING')
+            for feature, action, roles, users in rows:
+                add(f"  - {feature}:{action}  ({roles} role(s), {users} user(s))")
+
+    if retire:
+        rows = drift.retirable_features
+        add()
+        add(f"FEATURES TO RETIRE ({len(rows)}) — nothing uses them any more. They are switched "
+            "off, not deleted, and their grants are kept:", 'WARNING')
+        for name, label, roles, users in rows:
+            add(f"  - {name}  [{label or 'no label'}]  ({roles} role(s), {users} direct user(s))")
+
     add()
     if applied is not None:
         add(f"Applied: {len(applied['features_created'])} feature(s), "
@@ -460,7 +549,11 @@ def format_report(plan, drift, applied=None, verbose=False):
             add(f"         {len(applied['features_reparented'])} feature(s) re-parented.")
         if applied['actions_pruned']:
             add(f"         {len(applied['actions_pruned'])} action(s) deactivated.")
-    elif drift.writes_pending:
+        if applied['features_reactivated']:
+            add(f"         {len(applied['features_reactivated'])} feature(s) switched back on.")
+        if applied['features_retired']:
+            add(f"         {len(applied['features_retired'])} feature(s) retired.")
+    elif drift.writes_pending or (retire and drift.retirable_features):
         add("Dry run — nothing written. Re-run with --apply.", 'NOTICE')
     else:
         add("Everything the code requires is already grantable.", 'SUCCESS')

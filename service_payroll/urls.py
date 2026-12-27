@@ -14,14 +14,6 @@ payroll_settings_routes = [
 
 
 
-    #### old apis which might be removed ####
-    path('fetch-all/', PayrollSettingsViewSet.as_view({'get': 'fetch_all'}), name='payroll-settings-fetch-all'),
-    path('<int:pk>/fetch-payroll-settings/', PayrollSettingsViewSet.as_view({'get': 'fetch_payroll_settings'}), name='payroll-settings-fetch'),
-    path('fetch-by-company/', PayrollSettingsViewSet.as_view({'get': 'fetch_by_company'}), name='payroll-settings-fetch-by-company'),
-    path('frequency-choices/', PayrollSettingsViewSet.as_view({'get': 'get_frequency_choices'}), name='payroll-settings-frequency-choices'),
-    path('currency-choices/', PayrollSettingsViewSet.as_view({'get': 'get_currency_choices'}), name='payroll-settings-currency-choices'),
-    path('companies-without-settings/', PayrollSettingsViewSet.as_view({'get': 'get_companies_without_settings'}), name='payroll-settings-companies-without'),
-    path('<int:pk>/clone/', PayrollSettingsViewSet.as_view({'post': 'clone_settings'}), name='payroll-settings-clone'),
 ]
 
 # What a day of each attendance status is worth. Nested under payroll-settings and
@@ -242,30 +234,6 @@ manual_tax_routes = [
     path('model-history/', ManualTaxViewSet.as_view({'get': 'get_manual_tax_model_history'}), name='manual-tax-model-history'),
 ]
 
-# Overtime Type routes
-from service_payroll.views.overtime.overtime_type import OvertimeTypeViewSet
-overtime_type_routes = [
-    path('fetch-all/', OvertimeTypeViewSet.as_view({'get': 'fetch_all'}), name='overtime-type-fetch-all'),
-    path('<int:pk>/fetch-overtime-type/', OvertimeTypeViewSet.as_view({'get': 'fetch_overtime_type'}), name='overtime-type-fetch'),
-    path('create/', OvertimeTypeViewSet.as_view({'post': 'create_overtime_type'}), name='overtime-type-create'),
-    path('<int:pk>/update/', OvertimeTypeViewSet.as_view({'put': 'update_overtime_type'}), name='overtime-type-update'),
-    path('<int:pk>/delete/', OvertimeTypeViewSet.as_view({'delete': 'delete_overtime_type'}), name='overtime-type-delete'),
-    path('<int:pk>/toggle-active/', OvertimeTypeViewSet.as_view({'patch': 'toggle_active'}), name='overtime-type-toggle-active'),
-]
-
-# Overtime Record routes
-from service_payroll.views.overtime.overtime_record import OvertimeRecordViewSet
-overtime_record_routes = [
-    path('fetch-all/', OvertimeRecordViewSet.as_view({'get': 'fetch_all'}), name='overtime-record-fetch-all'),
-    path('<int:pk>/fetch-overtime-record/', OvertimeRecordViewSet.as_view({'get': 'fetch_overtime_record'}), name='overtime-record-fetch'),
-    path('create/', OvertimeRecordViewSet.as_view({'post': 'create_overtime_record'}), name='overtime-record-create'),
-    path('<int:pk>/update/', OvertimeRecordViewSet.as_view({'put': 'update_overtime_record'}), name='overtime-record-update'),
-    path('<int:pk>/delete/', OvertimeRecordViewSet.as_view({'delete': 'delete_overtime_record'}), name='overtime-record-delete'),
-    path('<int:pk>/approve/', OvertimeRecordViewSet.as_view({'patch': 'approve_overtime'}), name='overtime-record-approve'),
-    path('pending-approvals/', OvertimeRecordViewSet.as_view({'get': 'pending_approvals'}), name='overtime-record-pending-approvals'),
-    path('employee-summary/', OvertimeRecordViewSet.as_view({'get': 'employee_overtime_summary'}), name='overtime-record-employee-summary'),
-]
-
 # Bonus Type routes
 from service_payroll.views.bonus.bonus_type import BonusTypeViewSet
 bonus_type_routes = [
@@ -476,9 +444,6 @@ payroll_run_routes = [
     path('erp-cost-centers/', PayrollRunViewSet.as_view({'get': 'erp_cost_centers'}), name='payroll-run-erp-cost-centers'),
 
 
-    # old apis
-    # Basic CRUD operations
-    path('fetch-all/', PayrollRunViewSet.as_view({'get': 'fetch_all'}), name='payroll-run-fetch-all'),
     path('fetch-employees-with-loans/',PayrollRunViewSet.as_view({'get':'fetch_employees_with_loan'}),name='fetch-employee-with-loans'),
     path('fetch-payroll-employees/',PayrollRunViewSet.as_view({'get':'fetch_payroll_employees'}),name='fetch-payroll-employees'),
     path('<int:pk>/fetch-payroll-run/', PayrollRunViewSet.as_view({'get': 'fetch_payroll_run'}),name='payroll-run-fetch'),
@@ -507,7 +472,23 @@ payroll_run_routes = [
 
 # PayrollRecord routes
 from service_payroll.views.payroll.payroll_record import PayrollRecordViewSet
+from service_payroll.views.payroll.payroll_record_browser import PayrollRecordBrowserViewSet
+from service_payroll.views.payroll.my_payroll import MyPayrollHistoryViewSet, MyPayrollViewSet
 payroll_record_routes = [
+    # My Payroll: the logged-in employee's own, whoever the request names
+    path('mine/', MyPayrollViewSet.as_view({'get': 'list'}), name='my-payroll-list'),
+    path('mine/<int:pk>/', MyPayrollViewSet.as_view({'get': 'retrieve'}), name='my-payroll-detail'),
+    path('mine/reports/payroll-history/preview/', MyPayrollHistoryViewSet.as_view({'get': 'preview'}), name='my-payroll-history-preview'),
+    path('mine/reports/payroll-history/pdf/', MyPayrollHistoryViewSet.as_view({'get': 'export_pdf'}), name='my-payroll-history-pdf'),
+
+    # The Payroll Records menu: read-only, limited to the reader's locations
+    path('browse/utils/', PayrollRecordBrowserViewSet.as_view({'get': 'utils'}), name='payroll-record-browse-utils'),
+    path('browse/compare/', PayrollRecordBrowserViewSet.as_view({'get': 'compare'}), name='payroll-record-browse-compare'),
+    path('browse/runs/', PayrollRecordBrowserViewSet.as_view({'get': 'runs'}), name='payroll-record-browse-runs'),
+    path('browse/forecast/', PayrollRecordBrowserViewSet.as_view({'get': 'forecast'}), name='payroll-record-browse-forecast'),
+    path('browse/<int:pk>/', PayrollRecordBrowserViewSet.as_view({'get': 'payslip'}), name='payroll-record-browse-detail'),
+    path('browse/', PayrollRecordBrowserViewSet.as_view({'get': 'browse'}), name='payroll-record-browse'),
+
     # Basic CRUD operations
     path('utils/', PayrollRecordViewSet.as_view({'get': 'utils'}), name='utils'),
     path('fetch-all/', PayrollRecordViewSet.as_view({'get': 'fetch_all'}), name='payroll-record-fetch-all'),
@@ -529,20 +510,6 @@ payroll_record_routes = [
     path('bulk/<uuid:pk>/error-report/', PayrollRecordViewSet.as_view({'get': 'bulk_job_error_report'}), name='payroll-record-bulk-error-report'),
     path('bulk/<uuid:pk>/commit/', PayrollRecordViewSet.as_view({'post': 'bulk_job_commit'}), name='payroll-record-bulk-commit'),
     path('bulk/<uuid:pk>/cancel/', PayrollRecordViewSet.as_view({'post': 'bulk_job_cancel'}), name='payroll-record-bulk-cancel'),
-]
-
-# PaymentMethod routes
-from service_payroll.views.payroll.payment_method import PaymentMethodViewSet
-payment_method_routes = [
-    # Basic CRUD operations
-    path('fetch-all/', PaymentMethodViewSet.as_view({'get': 'fetch_all'}), name='payment-method-fetch-all'),
-    path('<int:pk>/fetch-payment-method/', PaymentMethodViewSet.as_view({'get': 'fetch_payment_method'}), name='payment-method-fetch'),
-    path('create/', PaymentMethodViewSet.as_view({'post': 'create_payment_method'}), name='payment-method-create'),
-    path('<int:pk>/update/', PaymentMethodViewSet.as_view({'put': 'update_payment_method'}),name='payment-method-update'),
-    path('<int:pk>/delete/', PaymentMethodViewSet.as_view({'delete': 'delete_payment_method'}),name='payment-method-delete'),
-
-    # Special operations
-    path('<int:pk>/set-primary/', PaymentMethodViewSet.as_view({'post': 'set_as_primary'}),name='payment-method-set-primary'),
 ]
 
 from service_payroll.views.tax.tax_viewset import TaxViewSet
@@ -626,7 +593,8 @@ loan = [
 
 from service_payroll.reports.urls import (
     advance_dashboard_routes, advance_report_routes, loan_dashboard_routes,
-    loan_report_routes, pay_period_dashboard_routes, payroll_report_routes,
+    loan_report_routes, pay_period_dashboard_routes, payroll_record_report_routes,
+    payroll_report_routes,
 )
 from service_payroll.views.application_template_viewset import (
     AdvanceApplicationDocumentViewSet, ApplicationTemplateViewSet,
@@ -829,9 +797,6 @@ urlpatterns = [
     path('employee-salary-structures/', include(employee_salary_structure_routes)),
     path('employee-allowances/', include(employee_allowance_routes)),
     path('employee-deductions/', include(employee_deduction_routes)),
-
-    path('overtime-types/', include(overtime_type_routes)),
-    path('overtime-records/', include(overtime_record_routes)),
     
     path('bonus-types/', include(bonus_type_routes)),
     path('bonus-records/', include(bonus_record_routes)),
@@ -844,13 +809,13 @@ urlpatterns = [
     path('salary-advances/', include(salary_advance_routes)),
 
     path('payroll-runs/', include(payroll_run_routes)),
+    path('payroll-records/reports/', include(payroll_record_report_routes)),
     path('payroll-records/', include(payroll_record_routes)),
     path('my-payroll-payment-collection/', include(my_payroll_payment_collection_routes)),
     path('payroll-payment-collection/', include(employee_payroll_payment_collection_routes)),
     path('emergency-advance-payouts/', include(emergency_advance_payout_routes)),
     path('payroll-sync-issues/', include(payroll_sync_issue_routes)),
     path('payroll-calculation-skips/', include(payroll_calculation_skip_routes)),
-    path('payment-methods/', include(payment_method_routes)),
     #Tax Management
     path('tax/',include(tax_routes)),
     path('tax-brackets/', include(tax_bracket_routes)),

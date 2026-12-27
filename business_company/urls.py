@@ -21,7 +21,6 @@ router.register(r'company-department-type',DepartmentTypeViewset_,basename='comp
 router.register(r'company-department', CompanyDepartmentViewset_, basename='company-department')
 router.register(r'company-designation', CompanyDesignationViewset_, basename='company-designation')
 router.register(r'company-employee-id-settings', CompanyEmployeeIdSettingsViewset_, basename='company-employee-id-settings')
-router.register(r'company-employeeID-settings', CompanyEmployeeIdSettingsViewset_, basename='company-employeeid-settings')
 router.register(r'company-relationship', CompanyRelationshipViewset_, basename='company-relationship')
 
 urlpatterns = [

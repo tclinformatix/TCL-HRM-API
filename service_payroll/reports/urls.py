@@ -40,9 +40,11 @@ from .payroll_comparison.views import PayrollComparisonReportViewSet
 from .payroll_deduction_summary.views import PayrollDeductionSummaryReportViewSet
 from .bank_advice_register.views import BankAdviceRegisterReportViewSet
 from .payroll_disbursement.views import PayrollDisbursementReportViewSet
+from .payroll_employee_history.views import PayrollEmployeeHistoryReportViewSet
 from .payroll_location_summary.views import PayrollLocationSummaryReportViewSet
 from .payroll_pay_period.views import PayrollPayPeriodReportViewSet
 from .payroll_register.views import PayrollRegisterReportViewSet
+from .payroll_record_downloads.views import RECORD_REPORT_VIEWSETS
 from .payroll_tax_summary.views import PayrollTaxSummaryReportViewSet
 
 #: ``{slug: viewset}``. A slug here must match the registry's, or the hub will
@@ -83,6 +85,7 @@ PAYROLL_REPORT_VIEWSETS = {
     'payroll-tax-summary': PayrollTaxSummaryReportViewSet,
     'payroll-disbursement': PayrollDisbursementReportViewSet,
     'bank-advice-register': BankAdviceRegisterReportViewSet,
+    'payroll-employee-history': PayrollEmployeeHistoryReportViewSet,
 }
 
 
@@ -117,6 +120,11 @@ advance_report_routes = (catalogue_routes(AdvanceReportCatalogueViewSet, 'advanc
 
 payroll_report_routes = (catalogue_routes(PayrollReportCatalogueHubViewSet, 'payroll-reports')
                          + report_routes(PAYROLL_REPORT_VIEWSETS))
+
+
+#: The Payroll Records menu's downloads: the same reports, under that menu's own permission
+#: and narrowed to the reader's locations. Mounted at ``payroll-records/reports/``.
+payroll_record_report_routes = report_routes(RECORD_REPORT_VIEWSETS)
 
 
 # ── dashboards ───────────────────────────────────────────────────────────────

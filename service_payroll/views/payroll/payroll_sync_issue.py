@@ -18,6 +18,7 @@ from ...payroll_sync import (
     TRACKED_RUN_STATUSES, dismiss_issue, open_issues, pending_issue_ids, visible_issues,
 )
 from ...serializers import PayrollSyncIssueSerializer
+from ...utils.utils_payroll import record_browser
 
 DISMISS_MODES = {
     'snooze': PayrollSyncIssue.DISMISS_SNOOZED,
@@ -39,7 +40,9 @@ class PayrollSyncIssueViewSet(viewsets.ViewSet):
                                     pk=request.query_params.get('payroll_run_id'))
             PrivateUserData.can_action(request, run.company_id)
 
-            run_issues = open_issues(payroll_run=run)
+            run_issues = open_issues(payroll_run=run).filter(
+                record_browser.readable_run_employees(
+                    request, run, [record_browser.RUN_FEATURE]))
             visible = visible_issues(run_issues)
             # Dismissed or snoozed by a user: still open, just not shown.
             dismissed_count = run_issues.count() - visible.count()

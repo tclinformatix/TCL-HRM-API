@@ -11,8 +11,10 @@ a new report is a single small file.
 
 from .excel_export_utils import SectionReportExcelExportUtil
 from .pdf_export_utils import SectionReportPDFExportUtil
-from .formatting import build_report_filename, company_display_name
-from .sections import find_detail_section, paginate_grouped_rows
+from .formatting import (
+    MONEY_DECIMALS, QTY_DECIMALS, build_report_filename, company_display_name,
+)
+from .sections import find_detail_section, paginate_grouped_rows, resolve_totals
 
 _DEFAULT_PREVIEW_PAGE_SIZE = 25
 _MAX_PREVIEW_PAGE_SIZE = 200
@@ -113,6 +115,10 @@ class BaseSectionReport:
         ``has_next``) is attached at the top level. Omitting ``page`` returns
         the full, unpaginated payload exactly as before — this keeps the
         change additive for any caller that doesn't ask for a page.
+
+        A paged detail table also carries ``resolved_totals``: its ``totals``
+        worked out over every row of the report. A client must not add up the
+        rows it was sent and call that the total, because it only has one page.
         """
         prepared = self._prepared(params)
         sections = _jsonable(prepared['sections'])
@@ -124,6 +130,7 @@ class BaseSectionReport:
             detail = find_detail_section(sections)
             if detail is not None:
                 rows = detail['rows']
+                detail['resolved_totals'] = resolve_totals(detail.get('totals'), rows)
                 if detail.get('grouped'):
                     pages = paginate_grouped_rows(rows, page_size)
                     total_pages = max(1, len(pages))
@@ -144,6 +151,9 @@ class BaseSectionReport:
             'sub_title': prepared['sub_title'],
             'file_name': prepared['file_name'],
             'sections': sections,
+            # What the PDF prints. ERP's copy of this engine uses three, so a client that
+            # shows both services' reports has to be told.
+            'decimals': {'money': MONEY_DECIMALS, 'number': QTY_DECIMALS},
             **meta,
         }
 

@@ -30,11 +30,6 @@ class CompanyDepartmentViewset_(BulkJobActionsMixin, viewsets.ViewSet):
     def bulk_options(self, request):
         return self._options(request)
 
-    @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create', 'view'])
-    @action(detail=False, methods=['get'], url_path='bulk-options')
-    def bulk_options_alias(self, request):
-        return self._options(request)
-
     # ── Bulk Operations: Template Downloads ──────────────────────────────────
 
     @require_permission([permission_name], ['bulk-upload-excel', 'bulk-upload', 'create', 'view'])
@@ -77,28 +72,13 @@ class CompanyDepartmentViewset_(BulkJobActionsMixin, viewsets.ViewSet):
         return self._status(request, pk)
 
     @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create', 'view'])
-    @action(detail=True, methods=['get'], url_path='job-status')
-    def job_status_alias(self, request, pk=None):
-        return self._status(request, pk)
-
-    @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create', 'view'])
     @action(detail=True, methods=['get'], url_path='rows')
     def job_rows(self, request, pk=None):
         return self._rows(request, pk)
 
     @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create', 'view'])
-    @action(detail=True, methods=['get'], url_path='job-rows')
-    def job_rows_alias(self, request, pk=None):
-        return self._rows(request, pk)
-
-    @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create', 'view'])
     @action(detail=True, methods=['get'], url_path='error-report')
     def job_error_report(self, request, pk=None):
-        return self._error_report(request, pk)
-
-    @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create', 'view'])
-    @action(detail=True, methods=['get'], url_path='job-error-report')
-    def job_error_report_alias(self, request, pk=None):
         return self._error_report(request, pk)
 
     @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create', 'view'])
@@ -117,18 +97,8 @@ class CompanyDepartmentViewset_(BulkJobActionsMixin, viewsets.ViewSet):
         return self._commit(request, pk)
 
     @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create'])
-    @action(detail=True, methods=['post'], url_path='job-commit')
-    def job_commit_alias(self, request, pk=None):
-        return self._commit(request, pk)
-
-    @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create'])
     @action(detail=True, methods=['post'], url_path='cancel')
     def job_cancel(self, request, pk=None):
-        return self._cancel(request, pk)
-
-    @require_permission([permission_name], ['bulk-upload', 'bulk-upload-excel', 'bulk-upload-csv', 'bulk-upload-json', 'create'])
-    @action(detail=True, methods=['post'], url_path='job-cancel')
-    def job_cancel_alias(self, request, pk=None):
         return self._cancel(request, pk)
 
     @property

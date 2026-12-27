@@ -33,6 +33,7 @@ from service_leave_management.utils.utils_service_leavel_management import (
     ServiceLeaveManagementUtils,
 )
 from service_payroll.models import EmployeeLoan, PayrollRecord, SalaryAdvance
+from service_payroll.utils.utils_payroll.record_browser import employee_records
 
 from . import calendar_events
 
@@ -1716,8 +1717,7 @@ class MyPayslipsProvider(SelfServiceProvider):
 
     def build(self):
         records = (
-            PayrollRecord.objects
-            .filter(employee=self.employee)
+            employee_records(self.employee)
             .select_related('payroll_run', 'payroll_run__pay_period')
             .order_by('-payroll_run__pay_period__start_date', '-pk')[:self.LIMIT]
         )

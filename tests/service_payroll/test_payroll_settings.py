@@ -72,70 +72,6 @@ class BasePayrollTestCase(APITestCase):
 class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
     """Test cases for PayrollSettingsViewSet"""
     
-    def test_fetch_all_payroll_settings(self):
-        """Test fetching all payroll settings"""
-        url = '/api/service_payroll/payroll-settings/fetch-all/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['company'], self.company1.id)
-        self.assertEqual(response.data[0]['payroll_frequency'], 'MONTHLY')
-        
-        # Reads are not audited
-        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
-    
-    def test_fetch_single_payroll_settings(self):
-        """Test fetching a single payroll settings by ID"""
-        url = f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/fetch-payroll-settings/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['id'], self.payroll_settings1.id)
-        self.assertEqual(response.data['company'], self.company1.id)
-        self.assertEqual(response.data['company_name'], self.company1.name)
-        self.assertEqual(response.data['payroll_frequency'], 'MONTHLY')
-        self.assertEqual(response.data['currency'], 'USD')
-        
-        # Reads are not audited
-        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
-    
-    def test_fetch_non_existent_payroll_settings(self):
-        """Test fetching non-existent payroll settings"""
-        url = '/api/service_payroll/payroll-settings/999/fetch-payroll-settings/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertEqual(response.data['error'], 'Payroll settings not found')
-    
-    def test_fetch_by_company(self):
-        """Test fetching payroll settings by company ID"""
-        url = f'/api/service_payroll/payroll-settings/fetch-by-company/?company_id={self.company1.id}'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['company'], self.company1.id)
-        self.assertEqual(response.data['company_name'], self.company1.name)
-        
-        # Reads are not audited
-        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
-    
-    def test_fetch_by_company_missing_parameter(self):
-        """Test fetching by company without company_id parameter"""
-        url = '/api/service_payroll/payroll-settings/fetch-by-company/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'company_id parameter is required')
-    
-    def test_fetch_by_non_existent_company(self):
-        """Test fetching by non-existent company"""
-        url = '/api/service_payroll/payroll-settings/fetch-by-company/?company_id=999'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertEqual(response.data['error'], 'Payroll settings not found for this company')
-    
     def test_create_payroll_settings(self):
         """Test creating new payroll settings"""
         url = '/api/service_payroll/payroll-settings/create/'
@@ -313,177 +249,20 @@ class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(response.data['error'], 'Payroll settings not found')
     
-    def test_get_frequency_choices(self):
-        """Test getting frequency choices"""
-        url = '/api/service_payroll/payroll-settings/frequency-choices/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('choices', response.data)
-        self.assertIsInstance(response.data['choices'], list)
-        self.assertTrue(len(response.data['choices']) > 0)
-        
-        # Check structure
-        for choice in response.data['choices']:
-            self.assertIn('value', choice)
-            self.assertIn('label', choice)
-        
-        # Check specific choices
-        choice_values = [choice['value'] for choice in response.data['choices']]
-        self.assertIn('WEEKLY', choice_values)
-        self.assertIn('MONTHLY', choice_values)
-        
-        # Reads are not audited
-        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
-    
-    def test_get_currency_choices(self):
-        """Test getting currency choices"""
-        url = '/api/service_payroll/payroll-settings/currency-choices/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn('choices', response.data)
-        self.assertIsInstance(response.data['choices'], list)
-        self.assertTrue(len(response.data['choices']) > 0)
-        
-        # Check structure
-        for choice in response.data['choices']:
-            self.assertIn('value', choice)
-            self.assertIn('label', choice)
-        
-        # Check specific choices
-        choice_values = [choice['value'] for choice in response.data['choices']]
-        self.assertIn('USD', choice_values)
-        self.assertIn('EUR', choice_values)
-        self.assertIn('BDT', choice_values)
-        
-        # Reads are not audited
-        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
-    
-    def test_get_companies_without_settings(self):
-        """Test getting companies without payroll settings"""
-        url = '/api/service_payroll/payroll-settings/companies-without-settings/'
-        response = self.client.get(url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIsInstance(response.data, list)
-        self.assertEqual(len(response.data), 2)  # company2 and company3
-        
-        # Check that company1 (which has settings) is not in the list
-        company_ids = [company['id'] for company in response.data]
-        self.assertNotIn(self.company1.id, company_ids)
-        self.assertIn(self.company2.id, company_ids)
-        self.assertIn(self.company3.id, company_ids)
-        
-        # Check structure
-        for company in response.data:
-            self.assertIn('id', company)
-            self.assertIn('name', company)
-            self.assertIn('short_name', company)
-        
-        # Reads are not audited
-        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
-    
-    def test_clone_settings_success(self):
-        """Test successfully cloning payroll settings"""
-        url = f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/clone/'
-        data = {
-            'target_company_id': self.company2.id
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['company'], self.company2.id)
-        self.assertEqual(response.data['payroll_frequency'], self.payroll_settings1.payroll_frequency)
-        self.assertEqual(response.data['currency'], self.payroll_settings1.currency)
-        
-        # Verify in database
-        cloned_settings = PayrollSettings.objects.get(company=self.company2)
-        self.assertEqual(cloned_settings.payroll_frequency, self.payroll_settings1.payroll_frequency)
-        self.assertEqual(cloned_settings.currency, self.payroll_settings1.currency)
-        self.assertEqual(cloned_settings.pay_period_start_day, self.payroll_settings1.pay_period_start_day)
-        
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'CREATE')
-        self.assertEqual(log.changes['action'], 'CLONE')
-        self.assertEqual(log.changes['source_id'], str(self.payroll_settings1.id))
-        self.assertEqual(log.changes['source_company'], self.company1.name)
-        self.assertEqual(log.changes['target_company'], self.company2.name)
-    
-    def test_clone_settings_missing_target_company(self):
-        """Test cloning without target_company_id"""
-        url = f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/clone/'
-        data = {}
-        
-        response = self.client.post(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data['error'], 'target_company_id is required')
-    
-    def test_clone_settings_target_already_has_settings(self):
-        """Test cloning to company that already has settings"""
-        # Create settings for company2
-        PayrollSettings.objects.create(
-            company=self.company2,
-            payroll_frequency='WEEKLY',
-            currency='EUR'
-        )
-        
-        url = f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/clone/'
-        data = {
-            'target_company_id': self.company2.id
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('already has payroll settings', response.data['error'])
-    
-    def test_clone_settings_non_existent_source(self):
-        """Test cloning from non-existent source settings"""
-        url = '/api/service_payroll/payroll-settings/999/clone/'
-        data = {
-            'target_company_id': self.company2.id
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
-    
-    def test_clone_settings_non_existent_target_company(self):
-        """Test cloning to non-existent target company"""
-        url = f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/clone/'
-        data = {
-            'target_company_id': 999
-        }
-        
-        response = self.client.post(url, data, format='json')
-        
-        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
-    
     def test_unauthenticated_access(self):
         """Test unauthenticated access to endpoints"""
         self.client.logout()
         
         # Test various endpoints
         endpoints = [
-            '/api/service_payroll/payroll-settings/fetch-all/',
-            f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/fetch-payroll-settings/',
-            '/api/service_payroll/payroll-settings/fetch-by-company/?company_id=1',
             '/api/service_payroll/payroll-settings/create/',
             f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/update/',
             f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/delete/',
-            '/api/service_payroll/payroll-settings/frequency-choices/',
-            '/api/service_payroll/payroll-settings/currency-choices/',
-            '/api/service_payroll/payroll-settings/companies-without-settings/',
-            f'/api/service_payroll/payroll-settings/{self.payroll_settings1.id}/clone/'
         ]
         
         for endpoint in endpoints:
             with self.subTest(endpoint=endpoint):
-                if 'create' in endpoint or 'update' in endpoint or 'clone' in endpoint:
+                if 'create' in endpoint or 'update' in endpoint:
                     response = self.client.post(endpoint)
                 elif 'delete' in endpoint:
                     response = self.client.delete(endpoint)
@@ -515,7 +294,7 @@ class PayrollSettingsAuditLogTestCase(BasePayrollTestCase):
         self.assertEqual(create_log.user, self.user)
         
         # READ is not audited
-        url = '/api/service_payroll/payroll-settings/fetch-all/'
+        url = '/api/service_payroll/payroll-settings/company-payroll-settings/'
         self.client.get(url)
         
         self.assertFalse(CRUDLog.objects.filter(action='READ').exists())

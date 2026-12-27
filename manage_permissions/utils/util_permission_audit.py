@@ -372,7 +372,7 @@ class PermissionAuditService:
         if created_permissions:
             changes['permissions_created'] = {'old': 'N/A', 'new': str(len(created_permissions))}
         if deactivated_features:
-            changes['features_deactivated'] = {'old': ', '.join(map(str, deactivated_features[:20])), 'new': 'inactive'}
+            changes['features_deactivated'] = {'old': ', '.join(map(str, deactivated_features)), 'new': 'inactive'}
         if orphans:
             # Decorators referencing a feature that does not exist — these are
             # permanent 403s for non-superusers, so they must be visible.

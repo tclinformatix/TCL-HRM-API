@@ -804,10 +804,7 @@ PAYROLL = Tab(
                     service=HRM,
                     path='/api/service_payroll/payroll/reports/payroll-comparison/',
                     feature=F.PAYROLL_REPORTS,
-                    # The band supplies `payroll_run_id` and `compare_run_id`, and
-                    # only offers this when both sides resolved to a single run --
-                    # the report compares runs, and a period holding two of them has
-                    # no single id to send.
+                    # The band supplies `pay_period_id` and `compare_period_id`.
                     param_map=PAYROLL_RUN_EXPORT_PARAMS,
                 ),
             ),
