@@ -18,6 +18,8 @@ transaction, so ordering is no longer something anyone has to know.
     python manage.py reconcile_permissions --apply
     python manage.py reconcile_permissions --check         # exit 1 if anything is ungrantable
     python manage.py reconcile_permissions --menu-file=menu.json --skip-services
+    python manage.py reconcile_permissions --retire-undeclared          # list features nothing uses
+    python manage.py reconcile_permissions --retire-undeclared --apply  # and switch them off
 """
 import json
 
@@ -64,6 +66,11 @@ class Command(ReportingCommand):
                             help='Deactivate actions no source requires. Safe now that every '
                                  'service is consulted, but still opt-in.')
 
+        parser.add_argument('--retire-undeclared', action='store_true',
+                            help='Switch off features no source declares any more. Nothing is '
+                                 'deleted. Lists them without --apply, and refuses to run unless '
+                                 'every source was read.')
+
     def handle(self, *args, **options):
         max_age = sources.max_age_from_days(options['max_snapshot_age'])
 
@@ -88,6 +95,15 @@ class Command(ReportingCommand):
                 "--skip-* once every service is reachable."))
             raise SystemExit(2)
 
+        if options['retire_undeclared'] and not plan.complete:
+            unread = [name for name, _ in drift.failed_sources] + drift.stale_sources
+            self.stderr.write(self.style.ERROR(
+                "Refusing to retire: not every source was read"
+                f"{' (missing or out of date: ' + ', '.join(unread) + ')' if unread else ''}, so a "
+                "feature only that source uses would be switched off. Re-run without --skip-* or "
+                "--service once every service is reachable."))
+            raise SystemExit(2)
+
         # --check must never write, whatever else was passed.
         write = options['apply'] and not options['check']
         applied = None
@@ -99,6 +115,7 @@ class Command(ReportingCommand):
                 relabel=not options['no_relabel'],
                 company_ids=self._company_ids(options),
                 prune_orphan_actions=options['prune_orphan_actions'],
+                retire_undeclared=options['retire_undeclared'],
             )
             PermissionAuditService.log_registry_sync(
                 request=None,
@@ -106,6 +123,7 @@ class Command(ReportingCommand):
                 created_features=applied['features_created'],
                 created_actions=applied['actions_created'],
                 created_permissions=applied['permissions_created'],
+                deactivated_features=applied['features_retired'],
                 orphans=drift.orphan_features,
             )
 
@@ -113,7 +131,8 @@ class Command(ReportingCommand):
             self.stdout.write(json.dumps(self._as_dict(plan, drift, applied), indent=2, default=str))
         else:
             for style, line in reconcile.format_report(
-                    plan, drift, applied, options['verbose'], options['undeclared']):
+                    plan, drift, applied, options['verbose'], options['undeclared'],
+                    options['retire_undeclared']):
                 self.stdout.write(self._styled(style, line))
 
         if options['check'] and drift.blocking:
@@ -152,6 +171,11 @@ class Command(ReportingCommand):
                     {'feature': f, 'action': a, 'roles': r, 'users': u}
                     for f, a, r, u in drift.undeclared_permissions
                 ],
+                'retirable_features': [
+                    {'feature': f, 'label': label, 'roles': r, 'users': u}
+                    for f, label, r, u in drift.retirable_features
+                ],
+                'inactive_features': drift.inactive_features,
                 'stale_sources': drift.stale_sources,
                 'failed_sources': drift.failed_sources,
             },

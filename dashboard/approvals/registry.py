@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from dashboard.core import features as F
+from manage_permissions.registry import reference_feature
 
 # key -> WorkflowDescriptor
 WORKFLOWS = {}
@@ -181,6 +182,8 @@ def register(descriptor):
     if descriptor.key in WORKFLOWS and WORKFLOWS[descriptor.key] is not descriptor:
         raise ValueError(f'Workflow key {descriptor.key!r} is already registered.')
     WORKFLOWS[descriptor.key] = descriptor
+    for feature, _action in descriptor.requires:
+        reference_feature(feature)
     return descriptor
 
 
