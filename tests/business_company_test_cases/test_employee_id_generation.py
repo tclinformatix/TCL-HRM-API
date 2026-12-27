@@ -216,7 +216,7 @@ class EmployeeIDAPITest(APITestCase):
         self.assertTrue(generated_id.startswith('TCL1') or generated_id.startswith('TES1'))
         
         # Then test the API endpoint
-        url = '/api/business_company/company-employeeID-settings/generate-employee-id/'
+        url = '/api/business_company/company-employee-id-settings/generate-employee-id/'
         data = {'location_id': self.location.id}
         
         response = self.client.post(url, data, format='json')
@@ -247,7 +247,7 @@ class EmployeeIDAPITest(APITestCase):
     
     def test_generate_employee_id_missing_location(self):
         """Test error when location_id is missing"""
-        url = '/api/business_company/company-employeeID-settings/generate-employee-id/'
+        url = '/api/business_company/company-employee-id-settings/generate-employee-id/'
         data = {}
         
         response = self.client.post(url, data, format='json')
@@ -257,7 +257,7 @@ class EmployeeIDAPITest(APITestCase):
     
     def test_preview_endpoint(self):
         """Test employee ID preview API"""
-        url = '/api/business_company/company-employeeID-settings/preview/'
+        url = '/api/business_company/company-employee-id-settings/preview/'
         data = {'location_id': self.location.id}
         
         response = self.client.post(url, data, format='json')
@@ -270,7 +270,7 @@ class EmployeeIDAPITest(APITestCase):
     
     def test_analyze_existing_ids_endpoint(self):
         """Test analysis endpoint"""
-        url = f'/api/business_company/company-employeeID-settings/{self.settings.id}/analyze-existing-ids/'
+        url = f'/api/business_company/company-employee-id-settings/{self.settings.id}/analyze-existing-ids/'
         
         response = self.client.get(url)
         
@@ -281,7 +281,7 @@ class EmployeeIDAPITest(APITestCase):
     
     def test_analyze_specific_combination_endpoint(self):
         """Test specific combination analysis"""
-        url = '/api/business_company/company-employeeID-settings/analyze-specific-combination/'
+        url = '/api/business_company/company-employee-id-settings/analyze-specific-combination/'
         data = {'location_id': self.location.id}
         
         response = self.client.post(url, data, format='json')
@@ -292,7 +292,7 @@ class EmployeeIDAPITest(APITestCase):
     
     def test_validate_settings_endpoint(self):
         """Test settings validation"""
-        url = f'/api/business_company/company-employeeID-settings/{self.settings.id}/validate-settings/'
+        url = f'/api/business_company/company-employee-id-settings/{self.settings.id}/validate-settings/'
         
         response = self.client.post(url)
         
@@ -316,7 +316,7 @@ class EmployeeIDAPITest(APITestCase):
         )
         
         # User should only see their company's settings
-        url = '/api/business_company/company-employeeID-settings/'
+        url = '/api/business_company/company-employee-id-settings/'
         response = self.client.get(url)
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -327,7 +327,7 @@ class EmployeeIDAPITest(APITestCase):
         """Test that unauthenticated users cannot access endpoints"""
         self.client.logout()
         
-        url = '/api/business_company/company-employeeID-settings/generate-employee-id/'
+        url = '/api/business_company/company-employee-id-settings/generate-employee-id/'
         response = self.client.post(url, {'location_id': self.location.id})
         
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
@@ -524,7 +524,7 @@ class EmployeeIDIntegrationTest(APITestCase):
         }
         
         settings_response = self.client.post(
-            '/api/business_company/company-employeeID-settings/',
+            '/api/business_company/company-employee-id-settings/',
             settings_data,
             format='json'
         )
@@ -532,7 +532,7 @@ class EmployeeIDIntegrationTest(APITestCase):
         
         # 2. Preview ID
         preview_response = self.client.post(
-            '/api/business_company/company-employeeID-settings/preview/',
+            '/api/business_company/company-employee-id-settings/preview/',
             {'location_id': self.location.id},
             format='json'
         )
@@ -541,7 +541,7 @@ class EmployeeIDIntegrationTest(APITestCase):
         
         # 3. Generate actual ID
         generate_response = self.client.post(
-            '/api/business_company/company-employeeID-settings/generate-employee-id/',
+            '/api/business_company/company-employee-id-settings/generate-employee-id/',
             {'location_id': self.location.id},
             format='json'
         )
@@ -561,7 +561,7 @@ class EmployeeIDIntegrationTest(APITestCase):
         
         # 5. Verify next ID is sequential (now it should be different)
         next_preview = self.client.post(
-            '/api/business_company/company-employeeID-settings/preview/',
+            '/api/business_company/company-employee-id-settings/preview/',
             {'location_id': self.location.id},
             format='json'
         )
