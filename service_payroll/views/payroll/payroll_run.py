@@ -961,8 +961,8 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-    #TODO: REMOVE
-    @require_permission(['payroll-approval','payroll-run-management'],['view'])
+    # Only the Payroll Approval page still calls this.
+    @require_permission(['payroll-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_run(self, request, pk=None):
         """Fetch a single payroll run with details"""

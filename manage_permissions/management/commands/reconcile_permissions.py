@@ -40,6 +40,10 @@ class Command(ReportingCommand):
         parser.add_argument('--verbose', action='store_true',
                             help='Also list unused actions and undeclared features.')
 
+        parser.add_argument('--undeclared', action='store_true',
+                            help='Also list permission rows no source declares, with who holds '
+                                 'them. Report only: nothing is removed.')
+
         parser.add_argument('--menu-file',
                             help='Read the menu tree from a file instead of the SITE.')
         parser.add_argument('--skip-menu', action='store_true')
@@ -108,7 +112,8 @@ class Command(ReportingCommand):
         if options['report'] == 'json':
             self.stdout.write(json.dumps(self._as_dict(plan, drift, applied), indent=2, default=str))
         else:
-            for style, line in reconcile.format_report(plan, drift, applied, options['verbose']):
+            for style, line in reconcile.format_report(
+                    plan, drift, applied, options['verbose'], options['undeclared']):
                 self.stdout.write(self._styled(style, line))
 
         if options['check'] and drift.blocking:
@@ -143,6 +148,10 @@ class Command(ReportingCommand):
                 'reparents': drift.reparents,
                 'unused_actions': drift.unused_actions,
                 'unused_features': drift.unused_features,
+                'undeclared_permissions': [
+                    {'feature': f, 'action': a, 'roles': r, 'users': u}
+                    for f, a, r, u in drift.undeclared_permissions
+                ],
                 'stale_sources': drift.stale_sources,
                 'failed_sources': drift.failed_sources,
             },

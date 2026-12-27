@@ -59,14 +59,9 @@ class EmployeeBasicInformationViewSet(AuditLogMixin, viewsets.ViewSet):
         companies,locations = PrivateUserData._get_user_company_and_location(request)
         return EmployeeBasicInformation.objects.select_related('employee_company','employee_working_location').filter(employee_company__in=companies,employee_working_location__in=locations).order_by('employee_id')
     
-    @require_permission(['overtime-records','company-department','company-department','company-location',
-                         'designation','bonus-records','salary-advance-management','employee-permissions',
-                         'employee-role-assign','loan-analytics','loan-calculator','hr-leave-requests',
-                         'leave-balance','leave-reports','signatory-layers','investment-signatory',
-                         'employee-list','employee-allowances','employee-deductions',
-                         'employee-hierarchy','employee-investment','employee-salary-management',
-                         'employee-salary-structures','payment-method-management','payroll-record-management',
-                         'payroll-run-management','payroll-signatory','generate-documents'],['view'])
+    # Still called by the Generate Documents and Payroll Signatory pages. Remove it once
+    # both read their employees from their own `utils`.
+    @require_permission(['generate-documents','payroll-signatory'],['view'])
     @action(detail=False, methods=['get'])
     def fetch_all(self, request):
         """Fetch all employees"""

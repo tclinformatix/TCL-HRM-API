@@ -24,6 +24,7 @@ import logging
 from dataclasses import dataclass, field
 
 from django.db import transaction
+from django.db.models import Count
 
 from .constants import humanise_action
 from .models import Action, Feature, Permission
@@ -104,6 +105,8 @@ class Drift:
     not_grantable: list = field(default_factory=list)
     unused_actions: list = field(default_factory=list)
     unused_features: list = field(default_factory=list)
+    # Permission rows no source declares, as (feature, action, roles, users holding it).
+    undeclared_permissions: list = field(default_factory=list)
     stale_sources: list = field(default_factory=list)
     failed_sources: list = field(default_factory=list)
 
@@ -226,8 +229,18 @@ def analyse(plan, max_snapshot_age=None):
             set(existing_features) - set(plan.features)
             - {feature for feature, _ in plan.pairs}
         )
+        drift.undeclared_permissions = _undeclared_permissions(plan.pairs)
 
     return drift
+
+
+def _undeclared_permissions(declared):
+    """Existing Permission rows outside `declared`, with how many roles and users hold each."""
+    rows = Permission.objects.annotate(
+        roles=Count('role_permissions__role', distinct=True),
+        users=Count('user_permissions_direct__user', distinct=True),
+    ).values_list('feature__name', 'action__name', 'roles', 'users')
+    return sorted(row for row in rows if row[:2] not in declared)
 
 
 def _granted_action_names():
@@ -362,7 +375,7 @@ def apply(plan, drift, force_reparent=False, relabel=True,
 # reporting
 
 
-def format_report(plan, drift, applied=None, verbose=False):
+def format_report(plan, drift, applied=None, verbose=False, undeclared=False):
     """
     Human-readable drift report.
 
@@ -450,6 +463,17 @@ def format_report(plan, drift, applied=None, verbose=False):
         add(f"Features nothing declares ({len(drift.unused_features)}). Usually menu-only "
             "parents whose access the frontend guards rather than a decorator, so this is "
             "not a removal list.")
+
+    if undeclared:
+        add()
+        if not plan.complete:
+            add("Undeclared permissions: not reported, because not every source was read.", 'WARNING')
+        else:
+            rows = drift.undeclared_permissions
+            add(f"UNDECLARED PERMISSIONS ({len(rows)}) — rows no source declares any more. The "
+                "frontend may still check one, so review them before removing a grant:", 'WARNING')
+            for feature, action, roles, users in rows:
+                add(f"  - {feature}:{action}  ({roles} role(s), {users} user(s))")
 
     add()
     if applied is not None:
