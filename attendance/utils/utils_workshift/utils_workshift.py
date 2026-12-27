@@ -4,8 +4,7 @@ from system_manager.utils.pagination import Pagination
 from rest_framework.exceptions import ValidationError
 from attendance.models import WorkShift
 from employee.models import EmployeeWorkSchedule,EmployeeBasicInformation
-from business_company.models import Company,CompanyLocation,CompanyDepartment
-from employee.serializers import EmployeeWorkScheduleSerializer,EmployeeBasicInformationListSerializer
+from employee.serializers import EmployeeBasicInformationListSerializer
 from system_manager.utils.audit_log import AuditLogMixin
 from business_company.serializers import CompanyListSerializer
 from ...serializers.workshift_serializer import WorkShiftSerializer,WorkShiftListSerializer
@@ -14,7 +13,6 @@ from django.db.models import Q
 from system_manager.utils.name_search import NameSearch
 from django.shortcuts import get_object_or_404
 from ...signals import disable_company_attendance_schedule
-import datetime
 
 class WorkShiftUtils(AuditLogMixin):
 
@@ -187,123 +185,3 @@ class WorkShiftUtils(AuditLogMixin):
         except Exception:
             raise 
 
-    def fetch_employees_workschedule(self):
-        try:
-            company_id = self.request.query_params.get('company_id')
-            location_id = self.request.query_params.get('location_id')
-            department_id = self.request.query_params.get('department_id')
-            response = []
-
-            if location_id:
-                PrivateUserData.can_action(self.request,company_id,location_id)
-            else:
-                PrivateUserData.can_action(self.request,company_id)
-
-            if not company_id:
-                raise ValidationError("Company ID is requried")
-            try:
-                company = Company.objects.get(id=company_id)
-            except Company.DoesNotExist:
-                raise ValidationError("Company does not exists for this ID")
-
-            employees = EmployeeBasicInformation.objects.filter(employee_company=company)
-            if location_id:
-                try:
-                    location = CompanyLocation.objects.get(id=location_id,company=company)
-                except CompanyLocation.DoesNotExist:
-                    raise ValidationError("Location does not exits for this ID")
-                employees = employees.filter(employee_working_location=location)
-
-            if department_id:
-                try:
-                    department = CompanyDepartment.objects.get(id=department_id,company=company)
-                except CompanyDepartment.DoesNotExist:
-                    raise ValidationError("Department does not exists for this ID")
-                employees = employees.filter(employee_department=department)
-
-            for emp in employees:
-                try:
-                    workschedule = EmployeeWorkSchedule.objects.get(employee=emp)
-                except EmployeeWorkSchedule.DoesNotExist:
-                    workschedule = None
-
-                work_serailizer = EmployeeWorkScheduleSerializer(workschedule).data
-                employee_serializer = EmployeeBasicInformationListSerializer(emp).data
-                response.append({
-                    'employee':employee_serializer,
-                    'work_schedule':work_serailizer
-                })
-            paginator = Pagination()
-            page = paginator.paginate_queryset(response, self.request)
-            return paginator.get_paginated_response(page)
-        except Exception:
-            raise
-
-    def bulk_employee_workshift(self):
-        try:
-            workshift_id = self.request.data.get('workshift_id')
-            employee_list = self.request.data.getlist('employee_id_list')
-            effective_from = self.request.data.get('effective_from')
-            effective_to = self.request.data.get('effective_to')
-            is_current = self.request.data.get('is_current',False)
-
-            error_count = []
-            employee_workschedule_response = []
-
-            if is_current == "true":
-                is_current = True
-            else:
-                is_current = False
-
-            if not employee_list:
-                raise ValidationError("Atleast one employee is required")   
-            if not workshift_id:
-                raise ValidationError("Workshift ID is required")       
-            if not effective_from:
-                raise ValidationError("Effective from date is required")
-            if not effective_to:
-                raise ValidationError("Effective to date is required")
-            
-            effective_from = datetime.datetime.strptime(effective_from, '%Y-%m-%d').date()
-            effective_to = datetime.datetime.strptime(effective_to, '%Y-%m-%d').date()
-            if effective_from > effective_to:
-                raise ValidationError("Effective from date cannot be after the effective to date")
-            try:
-                workshift = WorkShift.objects.get(id=workshift_id)
-            except WorkShift.DoesNotExist:
-                raise ValidationError("WorkShift does not exists for this ID")
-            shift_company_ids = set(workshift.company.values_list('id', flat=True))
-
-            for x in employee_list:
-                employee = EmployeeBasicInformation.objects.get(employee_id=x)
-                PrivateUserData.can_action(self.request, employee.employee_company_id)
-                if shift_company_ids and employee.employee_company_id not in shift_company_ids:
-                    raise ValidationError("This workshift does not belong to the employee's company")
-                try:
-                    employee_workschedule,created = EmployeeWorkSchedule.objects.get_or_create(employee = employee)
-                    employee_workschedule.workshift = workshift
-                    employee_workschedule.effective_from = effective_from
-                    employee_workschedule.effective_to = effective_to
-                    employee_workschedule.is_current = is_current
-                    employee_workschedule.save()
-                    serializer = EmployeeWorkScheduleSerializer(employee_workschedule).data
-                    self.log_action(
-                        request=self.request,
-                        action='UPDATE',
-                        model_name='EmployeeWorkSchedule',
-                        record_id=f"{str(employee_workschedule.pk)}"
-                    )
-                    
-                    employee_workschedule_response.append(serializer)
-                except:
-                    error ={
-                        'employee_id':employee.employee_id,
-                        'error':'Could not register workshift for this employee'
-                    }
-                    error_count.append(error)
-            return {
-                'employee_workschedule_response':employee_workschedule_response,
-                'error_count':error_count
-            }
-        except Exception:
-            raise

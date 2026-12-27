@@ -120,22 +120,6 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     
-    @require_permission(['workshifts'],['view'])
-    @action(detail=False,methods=['GET'],url_path='fetch-employees-workschedule')
-    def fetch_employees_workschedule(self,request):
-        try:
-            return Response(self.work_shift_utils.fetch_employees_workschedule(),status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
-        
-    @require_permission(['workshifts'],['update'])
-    @action(detail=False,methods=['PUT'],url_path='bulk-employee-workshift')
-    def bulk_employee_workshift(self,request):
-        try:
-            return Response(self.work_shift_utils.bulk_employee_workshift(),status=status.HTTP_201_CREATED)
-        except Exception as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
     @require_permission(['workshifts'],['audit-view'])
     @action(detail=True, methods=['get'],url_path='history')
     def get_history(self,request,pk=None):

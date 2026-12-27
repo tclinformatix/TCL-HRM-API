@@ -9,12 +9,10 @@ from .models import (
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
-    EmployeeWorkSchedule,
     EmployeeReportingHierarchy,
     EmployeeAdditionalDocuments,
     EmployeeSpecificHoliday,
 )
-from datetime import timezone
 from datetime import date
 from decimal import Decimal
 from django.utils.translation import gettext_lazy as _
@@ -492,113 +490,6 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
         return obj.employee_full_name()
 
 
-class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
-    """
-    Serializer for the EmployeeWorkSchedule model.
-    """
-    employee_name = serializers.SerializerMethodField(read_only=True)
-    workshift_name = serializers.SerializerMethodField(read_only=True)
-    
-    class Meta:
-        model = EmployeeWorkSchedule
-        fields = [
-            'id',
-            'employee',
-            'employee_name',
-            'workshift',
-            'workshift_name',
-            'effective_from',
-            'effective_to',
-            'is_current',
-            'created_at',
-            'updated_at'
-        ]
-        read_only_fields = ['created_at', 'updated_at']
-    
-    def get_employee_name(self, obj):
-        """Get formatted employee name."""
-        first_name = obj.employee.employee_first_name or ""
-        middle_name = obj.employee.employee_middle_name or ""
-        last_name = obj.employee.employee_last_name or ""
-        
-        if middle_name:
-            full_name = f"{first_name} {middle_name} {last_name}".strip()
-        else:
-            full_name = f"{first_name} {last_name}".strip()
-            
-        return full_name if full_name else "Employee Name Not Available"
-    
-    def get_workshift_name(self, obj):
-        """Get workshift name."""
-        return obj.workshift.name if obj.workshift else "No Workshift"
-    
-    def validate(self, data):
-        """Validate the employee work schedule data."""
-        effective_from = data.get('effective_from')
-        effective_to = data.get('effective_to')
-        
-        # Validate effective date range (only if both dates are provided)
-        if effective_from and effective_to:
-            if effective_from > effective_to:
-                raise serializers.ValidationError(
-                    "Effective from date must be before effective to date"
-                )
-        
-        # Validate overlapping schedules for the same employee
-        employee = data.get('employee')
-        
-        if employee and effective_from:
-            # Get instance for update case
-            instance_id = self.instance.id if self.instance else None
-            
-            # Build overlap query with proper None handling
-            from django.db.models import Q
-            
-            overlapping_schedules = EmployeeWorkSchedule.objects.filter(
-                employee=employee
-            )
-            
-            # Exclude current instance if we're updating
-            if instance_id:
-                overlapping_schedules = overlapping_schedules.exclude(id=instance_id)
-            
-            # Check for overlaps with proper None handling
-            if effective_to is not None:
-                # New schedule has an end date
-                overlap_filter = (
-                    Q(effective_to__isnull=True, effective_from__lte=effective_to) |  
-                    Q(effective_to__gte=effective_from, effective_from__lte=effective_to)  
-                )
-            else:
-                # New schedule is open-ended (no end date)
-                overlap_filter = (
-                    Q(effective_to__isnull=True) |  # Other open-ended schedules
-                    Q(effective_to__gte=effective_from)  # Schedules ending after new start
-                )
-            
-            overlapping_schedules = overlapping_schedules.filter(overlap_filter)
-            
-            if overlapping_schedules.exists():
-                raise serializers.ValidationError(
-                    "This schedule overlaps with an existing schedule for this employee"
-                )
-        
-        # Set is_current based on effective dates
-        from django.utils import timezone
-        today = timezone.now().date()
-        
-        if effective_from:
-            if effective_to:
-                # Both dates provided
-                data['is_current'] = effective_from <= today <= effective_to
-            else:
-                # No end date (open-ended schedule)
-                data['is_current'] = effective_from <= today
-        else:
-            data['is_current'] = False
-        
-        return data
-
 class EmployeeAdditionalDocumentsSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee_id.employee_full_name', read_only=True)
     document_url = serializers.SerializerMethodField()
@@ -914,7 +805,6 @@ class HierarchyAnalyticsSerializer(serializers.Serializer):
     #     return attrs
 
 from rest_framework import serializers
-from django.utils import timezone
 from datetime import datetime
 from .models import EmployeeBasicInformation
 
