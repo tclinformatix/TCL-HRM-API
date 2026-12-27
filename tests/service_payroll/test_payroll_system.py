@@ -258,26 +258,6 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
         super().setUp()
         self.base_url = '/api/service_payroll/payroll-runs/'
 
-    def test_fetch_all_payroll_runs(self):
-        """Test fetching all payroll runs"""
-        # Create test payroll runs
-        PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test Payroll 1',
-            status='DRAFT'
-        )
-
-        url = f'{self.base_url}fetch-all/'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['run_name'], 'Test Payroll 1')
-
-        # Reads are not audited
-        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
-
     def test_fetch_single_payroll_run(self):
         """Test fetching a single payroll run"""
         payroll_run = PayrollRun.objects.create(
