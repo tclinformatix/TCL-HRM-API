@@ -29,7 +29,7 @@ class WorkShiftViewSet(viewsets.GenericViewSet):
             return Response({"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     # Called by Add Employee and the employee profile, not by the work shift page.
-    @require_permission(['employee-list','add-employee'],['view'])
+    @require_permission(['employee','add-employee'],['view'])
     @action(detail=False, methods=['get'], url_path='get-workshifts')
     def list_workshifts(self, request):
         """List all work shifts with optional filtering."""
