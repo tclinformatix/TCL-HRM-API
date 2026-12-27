@@ -62,7 +62,7 @@ class LoanStatementReport(BaseLoanReport):
                                 default_as_of(company), skips)
         schedule, schedule_total = self._schedule(loan, company)
 
-        installments_paid = len(ledger)
+        installments_paid = loan.installments_paid
         sections = [
             cards_section([
                 card('Principal', fmt_number(principal), 'primary', fmt=FMT_MONEY),
@@ -125,7 +125,7 @@ class LoanStatementReport(BaseLoanReport):
 
         sections.append(note_section(
             f'Recovered to date is {fmt_number(ledger_total)} across '
-            f'{installments_paid} recorded repayment(s). The remaining schedule '
+            f'{len(ledger)} recorded repayment(s). The remaining schedule '
             f'projects {fmt_number(schedule_total)} across the company\'s next pay '
             f'periods, with the final period taking the remainder rather than a '
             f'full installment. It assumes no early settlement and no payroll run '
@@ -169,12 +169,15 @@ class LoanStatementReport(BaseLoanReport):
         rows, total = [], ZERO
         for repayment in repayments:
             amount = to_decimal(repayment.amount_paid)
-            balance -= amount
+            # The balance is principal; interest paid does not reduce it.
+            balance -= to_decimal(repayment.principal_amount)
             total += amount
             rows.append({
                 'date': repayment.repayment_date,
                 'pay_period': (repayment.pay_period.period_name
-                               if repayment.pay_period else '—'),
+                               if repayment.pay_period
+                               else 'Direct payment' if repayment.source == 'SETTLEMENT'
+                               else '—'),
                 'amount': amount,
                 'principal': to_decimal(repayment.principal_amount),
                 'interest': to_decimal(repayment.interest_amount),

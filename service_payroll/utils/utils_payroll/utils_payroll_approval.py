@@ -10,8 +10,10 @@ from mess_fooding.util.mess_fooding_payroll_collection_util import record_collec
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll.utils.utils_payroll.calculation import outstanding as outstanding_recovery
 from service_payroll import payroll_sync
+from service_payroll.utils._utils_loan.settlement.closing import close_for_completed_loans
 from service_payroll.utils._utils_loan.utils_loan_schedule import settle_installment
 from decimal import Decimal
+from django.db import transaction
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -20,6 +22,7 @@ logger = logging.getLogger(__name__)
 class PayrollApprovalUtil:
 
     @payroll_sync.suppress_tracking
+    @transaction.atomic
     def _process_financial_updates(self, payroll_run):
         """Handle loan, advance, overtime and bonus updates after final approval.
 
@@ -61,6 +64,18 @@ class PayrollApprovalUtil:
         # objects, so two separately-fetched instances of one advance would each hold only
         # their own decrement and the last one written would silently discard the other.
         # Keying by pk means both decrements land on the same object.
+        #
+        # Loans are read under a lock: an employee may be paying one off directly
+        # (`_utils_loan.settlement`) at this moment, and a balance read before that payment
+        # committed would overwrite it.
+        locked_loans = {
+            loan.pk: loan for loan in
+            EmployeeLoan.objects.select_for_update(of=('self',))
+            .select_related('employee__employee_company', 'loan_type')
+            .filter(pk__in=PayrollLineItem.objects.filter(
+                payroll_record__payroll_run=payroll_run, loan__isnull=False).values('loan'))
+            .order_by('pk')
+        }
         loan_updates = {}
         advance_updates = {}
         repayment_records = []
@@ -124,7 +139,7 @@ class PayrollApprovalUtil:
                 if item.loan_id:
                     if (record.pk, item.loan_id) in already_repaid:
                         continue
-                    loan = loan_updates.setdefault(item.loan_id, item.loan)
+                    loan = loan_updates.setdefault(item.loan_id, locked_loans[item.loan_id])
 
                     # Split the deduction into principal and interest. With interest off,
                     # settle_installment returns (amount, 0) and everything below behaves
@@ -154,7 +169,8 @@ class PayrollApprovalUtil:
                         amount_paid=item.amount,
                         principal_amount=principal,
                         interest_amount=interest,
-                        payroll_record = record
+                        payroll_record = record,
+                        source=LoanRepayment.SOURCE_PAYROLL,
                     ))
 
             # Process advance deductions — this month's installments and any arrears from an
@@ -188,7 +204,10 @@ class PayrollApprovalUtil:
 
         # Bulk updates
         if loan_updates:
-            EmployeeLoan.objects.bulk_update(loan_updates.values(), ['remaining_balance', 'total_paid', 'status'])
+            EmployeeLoan.objects.bulk_update(loan_updates.values(), [
+                'remaining_balance', 'total_paid', 'interest_outstanding', 'status'])
+            close_for_completed_loans(
+                [loan.pk for loan in loan_updates.values() if loan.status == 'COMPLETED'])
 
         if advance_updates:
             SalaryAdvance.objects.bulk_update(advance_updates.values(), ['remaining_balance', 'total_recovered', 'status'])

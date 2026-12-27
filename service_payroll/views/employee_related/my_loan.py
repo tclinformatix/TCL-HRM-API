@@ -584,7 +584,7 @@ class MyLoanViewSet(AuditLogMixin, viewsets.ViewSet):
                     next_deduction_date = None
                 
                 # Calculate total repayments made
-                repayments_made = loan.repayments.count()
+                repayments_made = loan.installments_paid
                 remaining_installments = max(0, loan.total_installments - repayments_made)
                 
                 loan_detail = {

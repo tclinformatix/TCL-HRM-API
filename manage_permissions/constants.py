@@ -24,6 +24,8 @@ ACTION_LABELS = {
     'disburse': 'Disburse',
     'hold': 'Hold Salary',
     'release-hold': 'Release Salary Hold',
+    'receive': 'Record Payment Received',
+    'void': 'Void Payment',
     'reject': 'Reject',
     'analysis': 'Analysis',
     'generate': 'Generate',

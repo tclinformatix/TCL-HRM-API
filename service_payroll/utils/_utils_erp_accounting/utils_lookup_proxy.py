@@ -176,6 +176,30 @@ class ERPDisbursementLookupMixin(ERPLookupProxyBase):
         return self._config_status(request)
 
 
+class LoanSettlementERPLookupMixin(ERPLookupProxyBase):
+    """The accounts money may be received into, gated on recording a loan payment."""
+
+    @require_permission(['loan-repayments'], ['receive'])
+    @action(detail=False, methods=['get'], url_path='erp-bank-accounts')
+    def erp_bank_accounts(self, request):
+        return self._bank_accounts(request)
+
+    @require_permission(['loan-repayments'], ['receive'])
+    @action(detail=False, methods=['get'], url_path='erp-cash-accounts')
+    def erp_cash_accounts(self, request):
+        return self._cash_accounts(request)
+
+    @require_permission(['loan-repayments'], ['receive'])
+    @action(detail=False, methods=['get'], url_path='erp-cost-centers')
+    def erp_cost_centers(self, request):
+        return self._cost_centers(request)
+
+    @require_permission(['loan-repayments'], ['receive'])
+    @action(detail=False, methods=['get'], url_path='erp-config-status')
+    def erp_config_status(self, request):
+        return self._config_status(request)
+
+
 class PayrollERPLookupMixin(ERPLookupProxyBase):
     """
     The same pickers for the payroll run screen, gated on ``mark-as-pay``.

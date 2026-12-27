@@ -47,6 +47,8 @@ from service_payroll.models import (
     PayrollRecordSystemGenerated,
     SalaryAdvance,
 )
+from service_payroll.utils._utils_loan.settlement.closing import reopen_for_reversed_loans
+from service_payroll.utils._utils_loan.utils_loan_schedule import unsettle_installment
 from service_payroll.utils._utils_erp_accounting.utils_payroll_reversal import (
     reverse_payroll_run_vouchers,
 )
@@ -165,10 +167,14 @@ class PayrollReversalUtils:
         the principal/interest split, and recomputing the split now could land differently
         if the schedule has since been touched. Undo what was done, not what would be done.
         """
+        # Locked before the balances are read, for the same reason approval locks them: the
+        # employee may be paying the loan off directly at this moment.
+        list(EmployeeLoan.objects.select_for_update(of=('self',)).filter(
+            repayments__payroll_record__payroll_run=payroll_run).order_by('pk'))
         repayments = list(
             LoanRepayment.objects
             .filter(payroll_record__payroll_run=payroll_run)
-            .select_related('loan')
+            .select_related('loan__employee__employee_company', 'pay_period')
         )
         if not repayments:
             return 0
@@ -184,18 +190,22 @@ class PayrollReversalUtils:
             loan.interest_outstanding = (
                 Decimal(loan.interest_outstanding or ZERO) + interest
             )
+            unsettle_installment(loan, repayment.amount_paid, repayment.pay_period)
 
+        reopened = []
         for loan in loans.values():
             # A loan that had been closed by this run is open again. ACTIVE rather than
             # APPROVED: the money was paid out and has not been given back, so it is a live
             # loan being repaid, not one still waiting to be disbursed.
             if loan.status == 'COMPLETED' and loan.remaining_balance > ZERO:
                 loan.status = 'ACTIVE'
+                reopened.append(loan.pk)
 
         EmployeeLoan.objects.bulk_update(
             loans.values(),
             ['remaining_balance', 'total_paid', 'interest_outstanding', 'status'],
         )
+        reopen_for_reversed_loans(reopened)
         LoanRepayment.objects.filter(
             pk__in=[r.pk for r in repayments]
         ).delete()

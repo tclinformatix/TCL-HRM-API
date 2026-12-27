@@ -6,7 +6,10 @@ lives in ``_utils_erp_accounting/utils_disbursement.py``, because it is identica
 advances. This module is where loan code expects to find it.
 """
 
-from service_payroll.models import EmployeeLoan, LoanDisbursement
+from rest_framework.exceptions import ValidationError
+
+from service_payroll.models import (EmployeeLoan, LoanDisbursement, LoanSettlement,
+                                    LoanSettlementReceipt)
 from service_payroll.utils._utils_erp_accounting.utils_disbursement import (
     LoanDisbursementUtilsBase,
 )
@@ -30,3 +33,17 @@ class LoanDisbursementUtils(LoanDisbursementUtilsBase):
         loan = getattr(disbursement, self.parent_field)
         create_schedule_for_loan(loan, start_date=loan.repayment_start_date)
         return disbursement, response
+
+    def _refuse_if_recovered(self, parent):
+        """Say which page undoes it: money paid in directly is voided on its settlement,
+        not by reversing payroll."""
+        if LoanSettlementReceipt.objects.filter(
+                settlement__loan=parent, status=LoanSettlementReceipt.STATUS_RECEIVED).exists():
+            raise ValidationError(
+                "The employee has already paid money in against this loan, so its "
+                "disbursement cannot be voided. Void those payments in Loan Repayments first.")
+        super()._refuse_if_recovered(parent)
+        if parent.settlements.filter(status__in=LoanSettlement.OPEN_STATUSES).exists():
+            raise ValidationError(
+                "A settlement request is open on this loan. Cancel it in Loan Repayments "
+                "before voiding the disbursement.")

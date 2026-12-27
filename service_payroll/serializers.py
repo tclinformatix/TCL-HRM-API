@@ -3286,11 +3286,11 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
             'id', 'loan', 'employee_id', 'employee_full_name', 'employee_department',
             'employee_designation', 'loan_type_name', 'pay_period','pay_period_name',
             'repayment_date', 'amount_paid', 'principal_amount', 'interest_amount',
-            'remarks', 'created_at', 'updated_at'
+            'source', 'remarks', 'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'created_at', 'updated_at', 'employee_id', 'employee_full_name',
-            'employee_department', 'employee_designation', 'loan_type_name',
+            'employee_department', 'employee_designation', 'loan_type_name', 'source',
         ]
     
     def validate_amount_paid(self, value):
@@ -3349,6 +3349,171 @@ class LoanRepaymentSerializer(serializers.ModelSerializer):
                 return ""
         except:
             return ""
+
+class LoanSettlementListSerializer(serializers.ModelSerializer):
+    """One settlement in a list. Carries what the row's buttons may do."""
+
+    employee_id = serializers.CharField(source='loan.employee.employee_id', read_only=True)
+    employee_full_name = serializers.CharField(
+        source='loan.employee.employee_full_name', read_only=True)
+    employee_department = serializers.CharField(
+        source='loan.employee.employee_department.name', read_only=True, default=None)
+    company_id = serializers.CharField(source='loan.employee.employee_company_id', read_only=True)
+    loan_type_name = serializers.CharField(source='loan.loan_type.loan_name', read_only=True)
+    loan_balance = serializers.DecimalField(
+        source='loan.remaining_balance', max_digits=15, decimal_places=2, read_only=True)
+    settlement_type_label = serializers.CharField(
+        source='get_settlement_type_display', read_only=True)
+    status_label = serializers.CharField(source='get_status_display', read_only=True)
+    can_edit = serializers.SerializerMethodField()
+    can_cancel = serializers.SerializerMethodField()
+    can_receive = serializers.SerializerMethodField()
+    can_close_short = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LoanSettlement
+        fields = [
+            'id', 'loan', 'employee_id', 'employee_full_name', 'employee_department',
+            'company_id', 'loan_type_name', 'loan_balance', 'settlement_type',
+            'settlement_type_label', 'amount', 'settlement_date', 'status', 'status_label',
+            'amount_received', 'closed_short', 'created_at', 'submitted_at',
+            'can_edit', 'can_cancel', 'can_receive', 'can_close_short',
+        ]
+        read_only_fields = fields
+
+    def _own(self):
+        return bool(self.context.get('own'))
+
+    def get_can_edit(self, obj):
+        return obj.status == LoanSettlement.STATUS_DRAFT
+
+    def get_can_cancel(self, obj):
+        return obj.status == LoanSettlement.STATUS_PENDING or (
+            obj.status == LoanSettlement.STATUS_APPROVED and not self._own())
+
+    def get_can_receive(self, obj):
+        return obj.status in LoanSettlement.RECEIVABLE_STATUSES and not self._own()
+
+    def get_can_close_short(self, obj):
+        return obj.status == LoanSettlement.STATUS_PARTIALLY_RECEIVED and not self._own()
+
+
+class LoanSettlementDetailSerializer(SignatoryBridgeMixin, LoanSettlementListSerializer):
+    signatory_task_type = 'loan_settlement'
+
+    employee_details = serializers.SerializerMethodField()
+    loan_details = serializers.SerializerMethodField()
+    reschedule_option_label = serializers.CharField(
+        source='get_reschedule_option_display', read_only=True)
+    interest_method_label = serializers.CharField(
+        source='get_interest_method_display', read_only=True)
+    preferred_payment_method_label = serializers.CharField(
+        source='get_preferred_payment_method_display', read_only=True)
+    quote = serializers.SerializerMethodField()
+    receipts = serializers.SerializerMethodField()
+    attachments = serializers.SerializerMethodField()
+    created_by_info = serializers.SerializerMethodField()
+    approved_by_info = serializers.SerializerMethodField()
+    closed_by_info = serializers.SerializerMethodField()
+    signatory_details = serializers.SerializerMethodField()
+    signatory_history = serializers.SerializerMethodField()
+
+    class Meta(LoanSettlementListSerializer.Meta):
+        fields = LoanSettlementListSerializer.Meta.fields + [
+            'employee_details', 'loan_details', 'reschedule_option', 'reschedule_option_label',
+            'preferred_payment_method', 'preferred_payment_method_label',
+            'interest_method', 'interest_method_label', 'waive_interest', 'waiver_reason',
+            'reason', 'remarks', 'principal_received', 'interest_received', 'close_reason',
+            'closed_at', 'approved_at', 'quote', 'receipts', 'attachments',
+            'created_by_info', 'approved_by_info', 'closed_by_info',
+            'signatory_details', 'signatory_history',
+        ]
+        read_only_fields = fields
+
+    def get_employee_details(self, obj):
+        return employee_details(obj.loan.employee)
+
+    def get_loan_details(self, obj):
+        loan = obj.loan
+        return {
+            'id': loan.pk, 'loan_type_name': loan.loan_type.loan_name, 'status': loan.status,
+            'status_label': loan.get_status_display(), 'loan_date': str(loan.loan_date),
+            'loan_amount': str(loan.loan_amount), 'total_paid': str(loan.total_paid),
+            'remaining_balance': str(loan.remaining_balance),
+            'installment_amount': str(loan.installment_amount),
+        }
+
+    def get_quote(self, obj):
+        """What is owed today. None once closed: the receipts are the answer then."""
+        if (obj.status not in LoanSettlement.OPEN_STATUSES
+                or obj.loan.status not in EmployeeLoan.RECOVERABLE_STATUSES):
+            return None
+        from service_payroll.utils._utils_loan.settlement.quote import quote_for_settlement
+        return quote_for_settlement(obj, timezone.localdate()).as_dict()
+
+    def get_receipts(self, obj):
+        from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
+            as_link, refresh_statuses,
+        )
+        receipts = list(obj.receipts.select_related('received_by', 'voided_by'))
+        references = {reference.source_id: reference for reference in
+                      ERPVoucherReference.objects.filter(
+                          source_type=ERPVoucherReference.SOURCE_EMP_LOAN_SETTLE,
+                          source_id__in=[str(receipt.pk) for receipt in receipts])}
+        if references and not self._own():
+            # Finance posts these in ERP and nothing is sent back. Never raises.
+            refresh_statuses(references.values(), company=obj.loan.employee.employee_company)
+        latest = LoanSettlementReceipt.objects.filter(
+            settlement__loan=obj.loan_id, status=LoanSettlementReceipt.STATUS_RECEIVED,
+        ).values_list('pk', flat=True).first()
+        rows = []
+        for receipt in receipts:
+            row = {
+                'id': receipt.pk, 'amount': str(receipt.amount),
+                'principal_amount': str(receipt.principal_amount),
+                'interest_amount': str(receipt.interest_amount),
+                'receipt_date': str(receipt.receipt_date),
+                'payment_method': receipt.payment_method,
+                'payment_method_label': receipt.get_payment_method_display(),
+                'cheque_number': receipt.cheque_number, 'reference_no': receipt.reference_no,
+                'status': receipt.status, 'status_label': receipt.get_status_display(),
+                'void_reason': receipt.void_reason,
+                'voided_at': receipt.voided_at.isoformat() if receipt.voided_at else None,
+            }
+            if not self._own():
+                row.update({
+                    'remarks': receipt.remarks,
+                    'received_by': actor_info(receipt.received_by),
+                    'voided_by': actor_info(receipt.voided_by),
+                    'voucher': as_link(references.get(str(receipt.pk))),
+                    'can_void': receipt.pk == latest and not receipt.is_legacy_backfill,
+                })
+            rows.append(row)
+        return rows
+
+    def get_attachments(self, obj):
+        return [{
+            'id': item.pk, 'original_filename': item.original_filename,
+            'file_size': item.file_size, 'uploaded_at': item.uploaded_at.isoformat(),
+            'uploaded_by': actor_info(item.uploaded_by),
+        } for item in obj.attachments.select_related('uploaded_by')]
+
+    def get_created_by_info(self, obj):
+        return actor_info(obj.created_by)
+
+    def get_approved_by_info(self, obj):
+        return actor_info(obj.approved_by)
+
+    def get_closed_by_info(self, obj):
+        return actor_info(obj.closed_by)
+
+    def get_signatory_details(self, obj):
+        # A draft has no approvals; asking ERP would cost a call to be told so.
+        return None if obj.status == LoanSettlement.STATUS_DRAFT else self._signatory_payload(obj)[0]
+
+    def get_signatory_history(self, obj):
+        return None if obj.status == LoanSettlement.STATUS_DRAFT else self._signatory_payload(obj)[1]
+
 
 class EmployeeLoanDetailSerializer(EmployeeLoanSerializer):
     """Detailed serializer for EmployeeLoan with repayment history"""
@@ -5650,7 +5815,8 @@ class LoanSettingsSerializer(BaseModuleSettingsSerializer):
     # `enable_interest` is loan-only — the advance module has no interest.
     class Meta(BaseModuleSettingsSerializer.Meta):
         model = LoanSettings
-        fields = _settings_fields('enforce_default_template', 'enable_interest')
+        fields = _settings_fields(
+            'enforce_default_template', 'enable_interest', 'settlement_interest_method')
 
 
 class SalaryAdvanceSettingsSerializer(BaseModuleSettingsSerializer):

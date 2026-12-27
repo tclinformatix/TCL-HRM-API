@@ -159,7 +159,8 @@ class AuditLogAdminMixin:
 
 def _recalculate_loan_totals(loan):
     """Recompute an EmployeeLoan's total_paid/remaining_balance/status from its repayment records"""
-    total_paid = loan.repayments.aggregate(total=Sum('amount_paid'))['total'] or Decimal('0')
+    # Principal: total_paid and remaining_balance never include interest.
+    total_paid = loan.repayments.aggregate(total=Sum('principal_amount'))['total'] or Decimal('0')
     loan.total_paid = total_paid
     if loan.loan_amount - total_paid <= 0:
         loan.status = 'COMPLETED'
@@ -2186,8 +2187,8 @@ class LoanRepaymentInline(admin.TabularInline):
     model = LoanRepayment
     fk_name = 'loan'
     extra = 1
-    fields = ('pay_period', 'payroll_record', 'repayment_date', 'amount_paid', 'principal_amount', 'interest_amount', 'remarks')
-    readonly_fields = ()
+    fields = ('pay_period', 'payroll_record', 'repayment_date', 'amount_paid', 'principal_amount', 'interest_amount', 'source', 'remarks')
+    readonly_fields = ('source',)
     autocomplete_fields = ('pay_period', 'payroll_record')
 
 
@@ -2334,13 +2335,43 @@ class EmployeeLoanAdmin(admin.ModelAdmin):
             _recalculate_loan_totals(form.instance)
 
 
+class _SettlementReadOnlyAdmin(admin.ModelAdmin):
+    """Look, don't touch: a settlement's money moves the loan, its schedule and a voucher
+    together, and only the Loan Repayments page does all three."""
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(LoanSettlement)
+class LoanSettlementAdmin(_SettlementReadOnlyAdmin):
+    list_display = ('pk', 'loan', 'settlement_type', 'amount', 'amount_received', 'status', 'created_at')
+    list_filter = ('status', 'settlement_type', 'loan__employee__employee_company')
+    search_fields = ('loan__employee__employee_id',)
+    list_select_related = ('loan__employee', 'loan__loan_type')
+
+
+@admin.register(LoanSettlementReceipt)
+class LoanSettlementReceiptAdmin(_SettlementReadOnlyAdmin):
+    list_display = ('pk', 'settlement', 'amount', 'principal_amount', 'interest_amount',
+                    'receipt_date', 'payment_method', 'status')
+    list_filter = ('status', 'payment_method', 'is_legacy_backfill')
+    search_fields = ('settlement__loan__employee__employee_id',)
+
+
 @admin.register(LoanRepayment)
 class LoanRepaymentAdmin(admin.ModelAdmin):
     """Admin configuration for LoanRepayment model"""
 
     list_display = [
         'loan_display', 'employee_name', 'repayment_date',
-        'amount_paid', 'principal_amount', 'interest_amount',
+        'amount_paid', 'principal_amount', 'interest_amount', 'source',
         'remaining_balance_after', 'pay_period_display'
     ]
     list_filter = [

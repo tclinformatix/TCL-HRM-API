@@ -4,7 +4,7 @@ from django.db.models.signals import post_save, pre_delete, pre_save
 from django.dispatch import receiver
 import threading
 
-from .models import AttendancePayrollRule, PayrollSettings, SalaryAdvance, EmployeeLoan, PayrollRun
+from .models import AttendancePayrollRule, PayrollSettings, SalaryAdvance, EmployeeLoan, LoanSettlement, PayrollRun
 from .celery_beat import setup_fiscal_year_schedule
 from .utils.utils_payroll import attendance_rules
 from celery.utils.log import get_task_logger
@@ -129,6 +129,19 @@ def employee_loan_pre_delete(sender, instance, **kwargs):
         ERPSignatoryClient().delete_approvals('employee_loan', instance.pk)
     except ERPSignatoryError as e:
         raise ValidationError(f"Cannot delete employee loan: ERP signatory cleanup failed: {e}")
+
+@receiver(pre_delete, sender=LoanSettlement)
+def loan_settlement_pre_delete(sender, instance, **kwargs):
+    if instance.receipts.exists():
+        # PROTECT refuses this as well; this says why.
+        raise ValidationError(
+            "Cannot delete this loan settlement: payments have been recorded on it.")
+    if instance.status == LoanSettlement.STATUS_DRAFT:
+        return  # Never submitted, so ERP has no approvals for it.
+    try:
+        ERPSignatoryClient().delete_approvals('loan_settlement', instance.pk)
+    except ERPSignatoryError as e:
+        raise ValidationError(f"Cannot delete loan settlement: ERP signatory cleanup failed: {e}")
 
 @receiver(pre_delete, sender=PayrollRun)
 def payroll_run_pre_delete(sender, instance, **kwargs):

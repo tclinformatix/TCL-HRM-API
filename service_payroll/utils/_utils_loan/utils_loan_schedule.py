@@ -13,7 +13,7 @@ no deduction consults one, and payroll produces the numbers it always did.
 import logging
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 from service_payroll.models import LoanInstallmentSchedule, LoanSettings
 from service_payroll.utils._utils_loan.utils_loan_amortization import (
@@ -109,6 +109,19 @@ def schedule_payload(loan):
     }
 
 
+def installments_left(loan):
+    """How many more installments clear this loan as it stands today."""
+    if loan.remaining_balance <= ZERO:
+        return 0
+    if interest_enabled(loan):
+        unpaid = LoanInstallmentSchedule.objects.filter(loan=loan, is_paid=False).count()
+        if unpaid:
+            return unpaid
+    if not loan.installment_amount:
+        return max(loan.total_installments - loan.installments_paid, 0)
+    return int(-(-loan.remaining_balance // loan.installment_amount))
+
+
 def next_unpaid_installment(loan):
     """The installment payroll should recover next, or None."""
     return (
@@ -196,3 +209,29 @@ def settle_installment(loan, amount, pay_period):
         interest = ZERO
     principal = amount - interest
     return principal, interest
+
+
+def unsettle_installment(loan, amount, pay_period):
+    """
+    The inverse of :func:`settle_installment`, for a payroll run being reversed.
+
+    Takes ``amount`` back off the installments that period paid, latest first, and reopens
+    them. Without it a reversed run left its installment marked paid, so re-approving the
+    run settled the next one and the borrower was a month ahead of their own schedule.
+
+    Installments paid directly by the employee carry no pay period and are left alone.
+    """
+    left = Decimal(str(amount or '0'))
+    rows = LoanInstallmentSchedule.objects.filter(loan=loan, paid_amount__gt=0).filter(
+        Q(is_paid=True, paid_in_pay_period=pay_period, paid_in_pay_period__isnull=False)
+        | Q(is_paid=False)
+    ).order_by('-installment_no')
+    for row in rows:
+        if left <= ZERO:
+            break
+        taken = min(row.paid_amount, left)
+        left -= taken
+        row.paid_amount -= taken
+        row.is_paid = False
+        row.paid_in_pay_period = None
+        row.save(update_fields=['paid_amount', 'is_paid', 'paid_in_pay_period', 'updated_at'])

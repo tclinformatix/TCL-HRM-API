@@ -197,6 +197,7 @@ def gather(employee, start_date, end_date, event_types=None):
         ).select_related('loan', 'loan__loan_type'):
             events[_key(repayment.repayment_date)].append({
                 'type': 'loan_repayment',
+                'source': repayment.source,
                 'loan_type': repayment.loan.loan_type.loan_name,
                 'amount_paid': float(repayment.amount_paid),
                 'principal_amount': float(repayment.principal_amount),
