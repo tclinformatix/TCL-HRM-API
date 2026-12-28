@@ -651,6 +651,7 @@ class RequestTests(SettlementTestCase):
         self._ok(self.client.post(f'{URL}{pk}/submit/'))
         pushed = self.signatory.create_approvals.call_args.kwargs
         self.assertEqual((pushed['task_type'], pushed['hrm_object_id']), ('loan_settlement', pk))
+        self.assertIs(pushed['replace_stale'], True)
 
         handler.on_rejected(pk, {})
         settlement = LoanSettlement.objects.get(pk=pk)

@@ -441,6 +441,7 @@ class LoanSettlementUtils(AuditLogMixin):
 
         try:
             client.create_approvals(
+                replace_stale=True,
                 task_type=TASK_TYPE, hrm_object_id=settlement.pk,
                 company_id=employee.employee_company_id,
                 submitter_employee_id=employee.employee_id,
