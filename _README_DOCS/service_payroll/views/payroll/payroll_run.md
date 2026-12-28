@@ -15,7 +15,7 @@ ViewSet for managing payroll runs with comprehensive CRUD operations, payroll ca
 
 **Required Permissions:** 
 - `analytics` (view)
-- `employee-list` (view)
+- `employee` (view)
 - `payroll-record-management` (view)
 - `payroll-run-management` (view)
 
@@ -1092,7 +1092,7 @@ Excel or PDF file with:
 **Purpose:** Export individual employee payroll statements as PDF or Excel files (admin use).
 
 **Required Permissions:** 
-- `employee-list` (export, excel_export)
+- `employee` (export, excel_export)
 
 **Query Parameters:**
 - `month`: Month number 1-12 (required)

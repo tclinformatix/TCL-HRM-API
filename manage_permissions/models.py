@@ -97,13 +97,6 @@ class Action(models.Model):
     def label(self):
         return self.display_name or humanise_action(self.name)
 
-    def get_name_display(self):
-        """
-        Kept for the ~15 call sites that predate the choices removal. Django only
-        generates this for `choices` fields, so without it they'd raise.
-        """
-        return self.label
-
 class Permission(models.Model):
     """
     One grantable capability: exactly one feature x one action.

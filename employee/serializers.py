@@ -9,15 +9,12 @@ from .models import (
     EmployeeMedicalHistory,
     EmployeePoliceCaseInformation,
     EmployeeBankInformation,
-    EmployeeWorkSchedule,EmployeeReportingHierarchy,
-    EmployeeAdditionalDocuments, EmployeeEmergencyContactInformation,
+    EmployeeReportingHierarchy,
+    EmployeeAdditionalDocuments,
     EmployeeSpecificHoliday,
 )
-from datetime import timezone
-import os
 from datetime import date
 from decimal import Decimal
-from core_hr.models import DocumentRequest
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Max
 from utils.storage_helpers import delete_field_file
@@ -493,113 +490,6 @@ class EmployeeDetailSerializer(serializers.ModelSerializer):
         return obj.employee_full_name()
 
 
-class EmployeeWorkScheduleSerializer(serializers.ModelSerializer):
-    """
-    Serializer for the EmployeeWorkSchedule model.
-    """
-    employee_name = serializers.SerializerMethodField(read_only=True)
-    workshift_name = serializers.SerializerMethodField(read_only=True)
-    
-    class Meta:
-        model = EmployeeWorkSchedule
-        fields = [
-            'id',
-            'employee',
-            'employee_name',
-            'workshift',
-            'workshift_name',
-            'effective_from',
-            'effective_to',
-            'is_current',
-            'created_at',
-            'updated_at'
-        ]
-        read_only_fields = ['created_at', 'updated_at']
-    
-    def get_employee_name(self, obj):
-        """Get formatted employee name."""
-        first_name = obj.employee.employee_first_name or ""
-        middle_name = obj.employee.employee_middle_name or ""
-        last_name = obj.employee.employee_last_name or ""
-        
-        if middle_name:
-            full_name = f"{first_name} {middle_name} {last_name}".strip()
-        else:
-            full_name = f"{first_name} {last_name}".strip()
-            
-        return full_name if full_name else "Employee Name Not Available"
-    
-    def get_workshift_name(self, obj):
-        """Get workshift name."""
-        return obj.workshift.name if obj.workshift else "No Workshift"
-    
-    def validate(self, data):
-        """Validate the employee work schedule data."""
-        effective_from = data.get('effective_from')
-        effective_to = data.get('effective_to')
-        
-        # Validate effective date range (only if both dates are provided)
-        if effective_from and effective_to:
-            if effective_from > effective_to:
-                raise serializers.ValidationError(
-                    "Effective from date must be before effective to date"
-                )
-        
-        # Validate overlapping schedules for the same employee
-        employee = data.get('employee')
-        
-        if employee and effective_from:
-            # Get instance for update case
-            instance_id = self.instance.id if self.instance else None
-            
-            # Build overlap query with proper None handling
-            from django.db.models import Q
-            
-            overlapping_schedules = EmployeeWorkSchedule.objects.filter(
-                employee=employee
-            )
-            
-            # Exclude current instance if we're updating
-            if instance_id:
-                overlapping_schedules = overlapping_schedules.exclude(id=instance_id)
-            
-            # Check for overlaps with proper None handling
-            if effective_to is not None:
-                # New schedule has an end date
-                overlap_filter = (
-                    Q(effective_to__isnull=True, effective_from__lte=effective_to) |  
-                    Q(effective_to__gte=effective_from, effective_from__lte=effective_to)  
-                )
-            else:
-                # New schedule is open-ended (no end date)
-                overlap_filter = (
-                    Q(effective_to__isnull=True) |  # Other open-ended schedules
-                    Q(effective_to__gte=effective_from)  # Schedules ending after new start
-                )
-            
-            overlapping_schedules = overlapping_schedules.filter(overlap_filter)
-            
-            if overlapping_schedules.exists():
-                raise serializers.ValidationError(
-                    "This schedule overlaps with an existing schedule for this employee"
-                )
-        
-        # Set is_current based on effective dates
-        from django.utils import timezone
-        today = timezone.now().date()
-        
-        if effective_from:
-            if effective_to:
-                # Both dates provided
-                data['is_current'] = effective_from <= today <= effective_to
-            else:
-                # No end date (open-ended schedule)
-                data['is_current'] = effective_from <= today
-        else:
-            data['is_current'] = False
-        
-        return data
-
 class EmployeeAdditionalDocumentsSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source='employee_id.employee_full_name', read_only=True)
     document_url = serializers.SerializerMethodField()
@@ -895,74 +785,6 @@ class HierarchyAnalyticsSerializer(serializers.Serializer):
     average_span_of_control = serializers.FloatField()
 
 
-# Serializers for document upload
-class DocumentUploadSerializer(serializers.Serializer):
-    """Serializer for handling document upload requests"""
-    
-    document_request_id = serializers.IntegerField(
-        help_text="ID of the document request"
-    )
-    files = serializers.ListField(
-        child=serializers.FileField(),
-        min_length=1,
-        max_length=10,
-        help_text="List of files to upload (max 10 files)"
-    )
-    notes = serializers.CharField(
-        max_length=500,
-        required=False,
-        allow_blank=True,
-        help_text="Optional notes for the upload"
-    )
-
-    def validate_document_request_id(self, value):
-        """Validate that document request exists and is accessible"""
-        try:
-            document_request = DocumentRequest.objects.get(id=value)
-        except DocumentRequest.DoesNotExist:
-            raise serializers.ValidationError(
-                _("Document request with this ID does not exist")
-            )
-        
-        # Check if request is assigned to current user
-        # request = self.context.get('request')
-        # if request and hasattr(request, 'user'):
-        #     if document_request.assigned_to != request.user:
-        #         raise serializers.ValidationError(
-        #             _("You are not authorized to upload documents for this request")
-        #         )
-        
-        return value
-
-    def validate_files(self, files):
-        """Validate uploaded files"""
-        allowed_extensions = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'gif', 'bmp']
-        max_file_size = 10 * 1024 * 1024  # 10MB
-        
-        for file in files:
-            # Check file extension
-            file_extension = os.path.splitext(file.name)[1][1:].lower()
-            if file_extension not in allowed_extensions:
-                raise serializers.ValidationError(
-                    _("File '{}' has invalid extension. Allowed: {}").format(
-                        file.name, ', '.join(allowed_extensions)
-                    )
-                )
-            
-            # Check file size
-            if file.size > max_file_size:
-                raise serializers.ValidationError(
-                    _("File '{}' is too large. Maximum size is 10MB").format(file.name)
-                )
-            
-            # Check if file is not empty
-            if file.size == 0:
-                raise serializers.ValidationError(
-                    _("File '{}' is empty").format(file.name)
-                )
-        
-        return files
-
     # def validate(self, attrs):
     #     """Cross-field validation"""
     #     document_request_id = attrs.get('document_request_id')
@@ -983,21 +805,10 @@ class DocumentUploadSerializer(serializers.Serializer):
     #     return attrs
 
 from rest_framework import serializers
-from django.utils import timezone
 from datetime import datetime
 from .models import EmployeeBasicInformation
 
 
-class EmployeeEmergencyContactInformationSerializer(serializers.ModelSerializer):
-    
-    class Meta:
-        model = EmployeeEmergencyContactInformation
-        fields = [
-            'id','employee_id','employee_emergency_contact_name',
-            'employee_emergency_contact_relationship','employee_emergency_contact_no',
-            'employee_emergency_contact_address'
-        ]
-    
 class EmployeeSpecificHolidaySerializer(serializers.ModelSerializer):
     employee_details = serializers.SerializerMethodField()
     created_by_details = serializers.SerializerMethodField()

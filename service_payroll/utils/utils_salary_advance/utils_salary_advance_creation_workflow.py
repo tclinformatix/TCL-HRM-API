@@ -59,12 +59,20 @@ class SalaryAdvanceUtils:
         else:
             raise ValidationError(serializer.errors)
 
+    def _assert_own(self, instance):
+        """Self-service acts on the signed-in employee's requests only; HR uses management."""
+        if instance.employee.employee_id != self.request.user.username:
+            raise ValidationError('Permission Denied')
+
     @transaction.atomic
-    def submit(self,salary_advance_id,all_false=False):
-        salary_advance = SalaryAdvance.objects.select_related(
+    def submit(self,salary_advance_id,all_false=False,own_only=False):
+        # Locked: a second submit must wait, or it would archive the chain this one creates.
+        salary_advance = SalaryAdvance.objects.select_for_update(of=('self',)).select_related(
             'employee', 'employee__employee_company'
         ).get(pk=salary_advance_id)
         PrivateUserData.can_action(self.request,salary_advance.employee.employee_company.pk)
+        if own_only:
+            self._assert_own(salary_advance)
         if salary_advance.status != 'DRAFT':
             raise ValidationError("Only draft status can be submitted")
         self._assert_within_headroom(salary_advance)
@@ -113,6 +121,7 @@ class SalaryAdvanceUtils:
         department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
         project_manager_ids = [p.employee_id for p in project_managers if p.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
+            replace_stale=True,
             task_type='salary_advance',
             hrm_object_id=salary_advance.pk,
             company_id=company.id,
@@ -130,9 +139,9 @@ class SalaryAdvanceUtils:
     def update_employee_salary_advance_request(self, salary_advance_pk):
         try:
             data = self.request.data
-            data['employee'] = self.request.user.username
             instance = SalaryAdvance.objects.select_related('employee','employee__employee_company').get(pk=salary_advance_pk)
             PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+            self._assert_own(instance)
             if instance.status != 'DRAFT':
                 raise ValidationError("Cannot update, as not in draft status")    
             serializer = SalaryAdvanceSerializer(instance=instance,data=data, partial=True,context={'request': self.request,'all_false':True})
@@ -162,10 +171,12 @@ class SalaryAdvanceUtils:
         except Exception as e:
             raise ValidationError(f"Error: {flatten_error(e)}")
         
-    def delete_salary_advance_request(self,salary_advance_pk):
+    def delete_salary_advance_request(self,salary_advance_pk,own_only=False):
         try:
             instance = SalaryAdvance.objects.select_related('employee','employee__employee_company').get(pk=salary_advance_pk)
             PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+            if own_only:
+                self._assert_own(instance)
             if instance.status != 'DRAFT':
                 raise ValidationError("Cannot delete, as not in draft status")    
             with transaction.atomic():

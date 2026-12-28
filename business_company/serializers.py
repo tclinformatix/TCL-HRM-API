@@ -237,14 +237,6 @@ class DesignationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Designation weight must be non-negative.")
         return value
 
-class DesignationListSerializer(serializers.ModelSerializer):
-    company_name = serializers.StringRelatedField(source='company', read_only=True)
-
-    class Meta:
-        model = Designation
-        fields = ['id','company_name','title']
-    
-    
 class EmployeeIDCreationSettingsSerializer(serializers.ModelSerializer):
     """Simple serializer for Employee ID Creation Settings"""
     

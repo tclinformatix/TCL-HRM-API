@@ -5,12 +5,17 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from ..utils.utils_employee.employee_utils import EmployeeUtils
 from manage_permissions.manage_permission_decorators import require_permission
+from manage_permissions.registry import register_requirement
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import (
     get_instance_history,
     get_model_history,
 )
 from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
+
+# The Add Employee page shows its save button on this pair, but the endpoints it calls are
+# guarded by 'employee', so nothing else would register it.
+register_requirement('add-employee', 'create', source='ui.add_employee_page')
 
 
 class EmployeeBasicInformationViewSet_(viewsets.ViewSet):

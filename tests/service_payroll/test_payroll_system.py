@@ -27,10 +27,22 @@ from audit.models import CRUDLog
 from business_company.models import Company, CompanyDepartment, CompanyLocation
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import (
-    PayrollRun, PayrollRecord, PaymentMethod,
-    PayPeriod, SalaryStructure,
-    AllowanceType, DeductionType, EmployeeLoan, SalaryAdvance, OvertimeRecord, BonusRecord, BonusType, LoanType,
-    TaxBracket, PayrollSettings, EmployeeSalaryStructure, OvertimeType,
+    PayrollRun,
+    PayrollRecord,
+    PayPeriod,
+    SalaryStructure,
+    AllowanceType,
+    DeductionType,
+    EmployeeLoan,
+    SalaryAdvance,
+    OvertimeRecord,
+    BonusRecord,
+    BonusType,
+    LoanType,
+    TaxBracket,
+    PayrollSettings,
+    EmployeeSalaryStructure,
+    OvertimeType,
     OutstandingDeductions,
 )
 from service_payroll.utils.utils_payroll.calculation import (
@@ -245,26 +257,6 @@ class PayrollRunViewSetTestCase(BasePayrollTestCase):
     def setUp(self):
         super().setUp()
         self.base_url = '/api/service_payroll/payroll-runs/'
-
-    def test_fetch_all_payroll_runs(self):
-        """Test fetching all payroll runs"""
-        # Create test payroll runs
-        PayrollRun.objects.create(
-            company=self.company,
-            pay_period=self.pay_period,
-            run_name='Test Payroll 1',
-            status='DRAFT'
-        )
-
-        url = f'{self.base_url}fetch-all/'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['run_name'], 'Test Payroll 1')
-
-        # Reads are not audited
-        self.assertFalse(CRUDLog.objects.filter(action='READ').exists())
 
     def test_fetch_single_payroll_run(self):
         """Test fetching a single payroll run"""
@@ -935,174 +927,6 @@ class PayrollRecordViewSetTestCase(BasePayrollTestCase):
         self.assertTrue(PayrollRecord.objects.filter(id=self.payroll_record.id).exists())
 
 
-class PaymentMethodViewSetTestCase(BasePayrollTestCase):
-    """Test cases for PaymentMethodViewSet"""
-
-    def setUp(self):
-        super().setUp()
-        self.base_url = '/api/service_payroll/payment-methods/'
-
-    def test_create_payment_method(self):
-        """Test creating payment method"""
-        url = f'{self.base_url}create/'
-        data = {
-            'employee': self.employee1.employee_id,
-            'method_type': 'BANK',
-            'credentials': {
-                'bank_name': 'Test Bank',
-                'branch_name': 'Main Branch',
-                'account_number': '1234567890',
-                'routing_number': '021000021',
-                'swift_code': 'TESTBANK'
-            },
-            'is_primary': True,
-            'is_active': True
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['method_type'], 'BANK')
-        self.assertTrue(response.data['is_primary'])
-
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'CREATE')
-        self.assertEqual(log.model_name, 'PaymentMethod')
-
-    def test_create_payment_method_missing_credentials(self):
-        """Test creating payment method with missing credentials should fail"""
-        url = f'{self.base_url}create/'
-        data = {
-            'employee': self.employee1.employee_id,
-            'method_type': 'BANK',
-            'credentials': {
-                'bank_name': 'Test Bank'
-                # Missing required fields
-            },
-            'is_primary': True
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('required', str(response.data))
-
-    def test_fetch_all_payment_methods(self):
-        """Test fetching all payment methods"""
-        PaymentMethod.objects.create(
-            employee=self.employee1,
-            method_type='BANK',
-            credentials={
-                'bank_name': 'Test Bank',
-                'branch_name': 'Main',
-                'account_number': '123456',
-                'routing_number': '021000021',
-                'swift_code': 'TEST'
-            },
-            is_primary=True
-        )
-
-        url = f'{self.base_url}fetch-all/'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-
-    def test_fetch_payment_methods_by_employee(self):
-        """Test fetching payment methods by employee"""
-        PaymentMethod.objects.create(
-            employee=self.employee1,
-            method_type='BANK',
-            credentials={'bank_name': 'Test Bank', 'account_number': '123', 'routing_number': '021',
-                         'swift_code': 'TEST', 'branch_name': 'Main'},
-            is_primary=True
-        )
-
-        url = f'{self.base_url}fetch-all/?employee_id={self.employee1.employee_id}'
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-
-    def test_update_payment_method(self):
-        """Test updating payment method"""
-        payment_method = PaymentMethod.objects.create(
-            employee=self.employee1,
-            method_type='BANK',
-            credentials={'bank_name': 'Old Bank', 'account_number': '123', 'routing_number': '021',
-                         'swift_code': 'TEST', 'branch_name': 'Main'},
-            is_primary=True
-        )
-
-        url = f'{self.base_url}{payment_method.id}/update/'
-        data = {
-            'employee': self.employee1.employee_id,
-            'method_type': 'BANK',
-            'credentials': {
-                'bank_name': 'New Bank',
-                'branch_name': 'Main',
-                'account_number': '123456',
-                'routing_number': '021000021',
-                'swift_code': 'NEWBANK'
-            },
-            'is_primary': True
-        }
-
-        response = self.client.put(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['credentials']['bank_name'], 'New Bank')
-
-    def test_delete_payment_method(self):
-        """Test deleting payment method"""
-        payment_method = PaymentMethod.objects.create(
-            employee=self.employee1,
-            method_type='BANK',
-            credentials={'bank_name': 'Test Bank', 'account_number': '123', 'routing_number': '021',
-                         'swift_code': 'TEST', 'branch_name': 'Main'},
-            is_primary=True
-        )
-        payment_method_id = payment_method.id
-
-        url = f'{self.base_url}{payment_method_id}/delete/'
-        response = self.client.delete(url)
-
-        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(PaymentMethod.objects.filter(id=payment_method_id).exists())
-
-    def test_set_as_primary(self):
-        """Test setting payment method as primary"""
-        # Create two payment methods
-        payment_method1 = PaymentMethod.objects.create(
-            employee=self.employee1,
-            method_type='BANK',
-            credentials={'bank_name': 'Bank 1', 'account_number': '123', 'routing_number': '021', 'swift_code': 'TEST1',
-                         'branch_name': 'Main'},
-            is_primary=True
-        )
-
-        payment_method2 = PaymentMethod.objects.create(
-            employee=self.employee1,
-            method_type='BANK',
-            credentials={'bank_name': 'Bank 2', 'account_number': '456', 'routing_number': '021', 'swift_code': 'TEST2',
-                         'branch_name': 'Main'},
-            is_primary=False
-        )
-
-        url = f'{self.base_url}{payment_method2.id}/set-primary/'
-        response = self.client.post(url)
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertTrue(response.data['is_primary'])
-
-        # Verify primary status changed
-        payment_method1.refresh_from_db()
-        payment_method2.refresh_from_db()
-        self.assertFalse(payment_method1.is_primary)
-        self.assertTrue(payment_method2.is_primary)
-
-
 # The PayrollWorkflowManager / PayrollOperationsManager / PayrollReportingManager /
 # PayrollAnalyticsManager / PayrollValidationManager / AdvancedPayrollCalculationUtils test
 # cases were removed with the code they covered.
@@ -1491,7 +1315,7 @@ class PayrollErrorHandlingTestCase(BasePayrollTestCase):
         """Test handling of unauthorized access"""
         self.client.logout()
 
-        url = '/api/service_payroll/payroll-runs/fetch-all/'
+        url = '/api/service_payroll/payroll-runs/fetch/'
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

@@ -208,48 +208,6 @@ class EmployeeHierarchyUtils(AuditLogMixin):
         )
         return EmployeeReportingHierarchySerializer(queryset, many=True).data
 
-    def fetch_subordinates(self):
-        """Direct reports of one manager."""
-        company_id = self._require_company()
-        manager_id = self.request.query_params.get('manager_id')
-        if not manager_id:
-            raise ValidationError("manager_id is required")
-
-        queryset = self._scoped_queryset(company_id).filter(
-            manager__employee_id=manager_id, is_active=True,
-        ).order_by('employee__employee_id')
-
-        self.log_action(
-            request=self.request, action='READ', model_name=MODEL_NAME,
-            record_id=f'subordinates_{manager_id}',
-        )
-        return EmployeeReportingHierarchyListSerializer(queryset, many=True).data
-
-    def employees_by_level(self):
-        """Reporting lines grouped by hierarchy level."""
-        company_id = self._require_company()
-        level = self.request.query_params.get('level')
-
-        queryset = self._scoped_queryset(company_id).filter(is_active=True)
-        if level:
-            queryset = queryset.filter(hierarchy_level=level)
-
-        grouped = {}
-        for row in queryset.order_by('hierarchy_level', 'employee__employee_id'):
-            grouped.setdefault(row.hierarchy_level, []).append({
-                'employee_id': row.employee.employee_id,
-                'employee_full_name': row.employee.employee_full_name(),
-                'manager_id': row.manager.employee_id if row.manager else None,
-                'manager_full_name': row.manager.employee_full_name() if row.manager else None,
-                'is_primary': row.is_primary,
-            })
-
-        self.log_action(
-            request=self.request, action='READ', model_name=MODEL_NAME,
-            record_id=f'by_level_{level}' if level else 'by_level_all',
-        )
-        return grouped
-
     # ------------------------------------------------------------------
     # writes
 

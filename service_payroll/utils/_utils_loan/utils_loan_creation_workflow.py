@@ -136,10 +136,18 @@ class LoanUtils:
         else:
             raise ValidationError(serializer.errors)
 
+    def _assert_own(self, instance):
+        """Self-service acts on the signed-in employee's requests only; HR uses management."""
+        if instance.employee.employee_id != self.request.user.username:
+            raise ValidationError('Permission Denied')
+
     @transaction.atomic
-    def submit(self,loan_id,all_false=False):
-        instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_id)
+    def submit(self,loan_id,all_false=False,own_only=False):
+        # Locked: a second submit must wait, or it would archive the chain this one creates.
+        instance = EmployeeLoan.objects.select_for_update(of=('self',)).select_related('employee','employee__employee_company').get(pk=loan_id)
         PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+        if own_only:
+            self._assert_own(instance)
         if instance.status != 'DRAFT':
             raise ValidationError('Only draft status can be submitted')
         self._push_erp_signatory(instance.pk)
@@ -171,6 +179,7 @@ class LoanUtils:
         department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
         project_manager_ids = [p.employee_id for p in project_managers if p.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
+            replace_stale=True,
             task_type='employee_loan',
             hrm_object_id=employee_loan.pk,
             company_id=company.id,
@@ -187,9 +196,9 @@ class LoanUtils:
     def update_employee_loan_request(self, loan_pk):
         try:
             data = self.request.data
-            data['employee'] = self.request.user.username
             instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_pk)
             PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+            self._assert_own(instance)
             if instance.status != 'DRAFT':
                 raise ValidationError('Cannot update, as not in draft status')
             serializer = EmployeeLoanSerializer(instance=instance,data=data, partial=True,context={'request':self.request,'all_false':True})
@@ -217,10 +226,12 @@ class LoanUtils:
         except Exception as e:
            raise ValidationError(f'Error updating loan: {str(e)}')
         
-    def delete_loan_request(self,loan_pk):
+    def delete_loan_request(self,loan_pk,own_only=False):
         try:
             instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_pk)
             PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
+            if own_only:
+                self._assert_own(instance)
             if instance.status != 'DRAFT':
                 raise ValidationError('Cannot delete, as not in draft status')
             instance.delete()

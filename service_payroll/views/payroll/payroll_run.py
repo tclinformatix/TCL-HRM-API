@@ -56,7 +56,6 @@ from service_payroll.utils._utils_erp_accounting.utils_lookup_proxy import (
     PayrollERPLookupMixin,
 )
 from ...utils.utils_payroll.utils_payroll_disbursement import DISBURSEMENT_FEATURES
-from ...utils.utils_payroll.utils_payroll_search import PayrollSearch
 from ...utils.utils_payroll.utils_payroll_reversal_workflow import PayrollReversalUtils
 from ...utils.utils_payroll.utils_payroll_status_guard import unwind_if_regressing
 from ...utils.utils_payroll.utils_payroll import PayrollUtils
@@ -903,66 +902,9 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 {"error": f"Failed to fetch payroll runs employees: {flatten_error(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
-    # TODO: REMOVE
-    @require_permission(['analytics','employee-list','payroll-record-management','payroll-run-management'],['view'])
-    @action(detail=False, methods=['get'])
-    def fetch_all(self, request):
-        """Fetch all payroll runs"""
-        from service_payroll.serializers import PayrollRunListSerializer
-        try:
-            queryset = self.get_queryset(request)
 
-            # Filter by company if provided
-            company_id = request.query_params.get('company_id')
-            if company_id:
-                queryset = queryset.filter(company_id=company_id)
-
-            # Filter by location if provided
-            location_id = request.query_params.get('location_id')
-            if location_id:
-                queryset = queryset.filter(location__id=location_id)
-
-            # Filter by status if provided
-            status_filter = request.query_params.get('status')
-            if status_filter:
-                queryset = queryset.filter(status=status_filter)
-
-            month = request.query_params.get('month',None)
-            year = request.query_params.get('year',None)
-            is_approved = request.query_params.get('is_approved',False)
-
-            if month and year:
-                if is_approved:
-                    queryset = queryset.filter(status__in=['APPROVED','PAID','FINALIZED'],pay_period__start_date__month=int(month),pay_period__start_date__year=int(year))
-
-            # A caller that asks for a page gets one, searched fuzzily by run name; every
-            # other caller still gets the whole list, unsearched, exactly as before.
-            if PayrollSearch.wants_page(request):
-                page, paginator = PayrollSearch.paginate(
-                    request, queryset.order_by('-created_at'), PayrollSearch.run(),
-                    request.query_params.get('search', ''), tiebreak=('-created_at', 'pk'))
-                return Response(paginator.get_paginated_response(
-                    PayrollRunListSerializer(page, many=True).data), status=status.HTTP_200_OK)
-
-            serializer = PayrollRunListSerializer(queryset, many=True)
-
-            # Log the read action
-            self.log_action(
-                request=request,
-                action='READ',
-                model_name='PayrollRun',
-                record_id='all'
-            )
-
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response(
-                {"error": f"Failed to fetch payroll runs: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-    #TODO: REMOVE
-    @require_permission(['payroll-approval','payroll-run-management'],['view'])
+    # Only the Payroll Approval page still calls this.
+    @require_permission(['payroll-approval'],['view'])
     @action(detail=True, methods=['get'])
     def fetch_payroll_run(self, request, pk=None):
         """Fetch a single payroll run with details"""
@@ -4115,7 +4057,7 @@ class PayrollRunViewSet(PayrollERPLookupMixin, AuditLogMixin, viewsets.ViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
     
-    @require_permission(['employee-list'],['export','excel_export'])
+    @require_permission(['employee'],['export','excel_export'])
     @action(detail=False, methods=['get'])
     def export_payroll_doc(self, request):
         """Export individual payroll statements as PDF or Excel files"""

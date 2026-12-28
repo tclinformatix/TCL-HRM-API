@@ -17,7 +17,7 @@ ViewSet for managing employee basic information. Handles CRUD operations for emp
   - `overtime-records`, `company-department`, `company-location`, `designation`, `bonus-records`
   - `salary-advance-management`, `employee-permissions`, `employee-role-assign`, `loan-analytics`
   - `loan-calculator`, `hr-leave-requests`, `leave-balance`, `leave-reports`, `signatory-layers`
-  - `investment-signatory`, `employee-list`, `company-termination`, `employee-allowances`
+  - `investment-signatory`, `employee`, `company-termination`, `employee-allowances`
   - `employee-deductions`, `employee-hierarchy`, `employee-investment`, `employee-loans`
   - `employee-salary-management`, `employee-salary-structures`, `termination-signatory`
   - `payment-method-management`, `payroll-record-management`, `payroll-run-management`
@@ -55,7 +55,7 @@ ViewSet for managing employee basic information. Handles CRUD operations for emp
 **Purpose:** Fetch basic information for a single employee by employee ID.
 
 **Permissions Required:**
-- `employee-list` with `view` permission
+- `employee` with `view` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format (e.g., "EMP001")
@@ -83,7 +83,7 @@ ViewSet for managing employee basic information. Handles CRUD operations for emp
 **Purpose:** Fetch comprehensive detailed information for a single employee including related data (contact, bank, salary, etc.).
 
 **Permissions Required:**
-- `employee-list` with `view` permission
+- `employee` with `view` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -208,7 +208,7 @@ ViewSet for managing employee basic information. Handles CRUD operations for emp
 **Purpose:** Update an existing employee's basic information.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -257,7 +257,7 @@ ViewSet for managing employee basic information. Handles CRUD operations for emp
 **Purpose:** Delete an employee record with comprehensive cleanup of related files and data.
 
 **Permissions Required:**
-- `employee-list` with `delete` permission
+- `employee` with `delete` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -498,7 +498,7 @@ ViewSet for managing employee personal information including demographics, famil
 **Purpose:** Create personal information record for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body:**
 ```json
@@ -558,7 +558,7 @@ ViewSet for managing employee personal information including demographics, famil
 **Purpose:** Update personal information for an existing employee.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -633,7 +633,7 @@ ViewSet for managing employee personal information including demographics, famil
 **Purpose:** Download Excel template for bulk personal information upload with instructions and sample data.
 
 **Permissions Required:**
-- `employee-list` with `create` permission
+- `employee` with `create` permission
 
 **Process:**
 - Generates Excel workbook with styled headers
@@ -678,7 +678,7 @@ ViewSet for managing employee personal information including demographics, famil
 **Purpose:** Bulk upload employee personal information from CSV or Excel file with comprehensive validation.
 
 **Permissions Required:**
-- `employee-list` with `create` permission
+- `employee` with `create` permission
 
 **Query Parameters:**
 - `company_id` (required): Company ID for employee filtering
@@ -1058,7 +1058,7 @@ ViewSet for managing employee educational information including academic qualifi
 **Purpose:** Create educational information record for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body (multipart/form-data):**
 ```json
@@ -1162,7 +1162,7 @@ All fields are optional except `employee_id`. The model supports 8 levels of edu
 **Purpose:** Update educational information for an existing employee.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -1492,7 +1492,7 @@ ViewSet for managing employee work experience information including previous emp
 **Purpose:** Create work experience information record for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body (multipart/form-data):**
 ```json
@@ -1562,7 +1562,7 @@ ViewSet for managing employee work experience information including previous emp
 **Purpose:** Update work experience information for an existing employee.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -1996,7 +1996,7 @@ ViewSet for managing employee nationality and identification information includi
 **Purpose:** Create nationality information record for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body (multipart/form-data):**
 ```json
@@ -2080,7 +2080,7 @@ ViewSet for managing employee nationality and identification information includi
 **Purpose:** Update nationality information for an existing employee.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -2627,7 +2627,7 @@ ViewSet for managing employee contact information including phone numbers, email
 **Purpose:** Create contact information record for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body:**
 ```json
@@ -2672,7 +2672,7 @@ ViewSet for managing employee contact information including phone numbers, email
 **Purpose:** Update contact information for an existing employee.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -2731,7 +2731,7 @@ ViewSet for managing employee contact information including phone numbers, email
 **Purpose:** Download Excel template for bulk contact information upload.
 
 **Permissions Required:**
-- `employee-list` with `create` permission
+- `employee` with `create` permission
 
 **Template Structure:**
 
@@ -2764,7 +2764,7 @@ ViewSet for managing employee contact information including phone numbers, email
 **Purpose:** Bulk upload employee contact information from CSV or Excel file.
 
 **Permissions Required:**
-- `employee-list` with `create` permission
+- `employee` with `create` permission
 
 **Query Parameters:**
 - `company_id` (required): Company ID for employee filtering
@@ -2976,7 +2976,7 @@ ViewSet for managing employee medical history information including health condi
 **Purpose:** Create medical history record for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body:**
 ```json
@@ -3047,7 +3047,7 @@ ViewSet for managing employee medical history information including health condi
 **Purpose:** Update medical history for an existing employee.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -3217,7 +3217,7 @@ ViewSet for managing employee police case information including criminal records
 **Purpose:** Create police case information record for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body:**
 ```json
@@ -3274,7 +3274,7 @@ ViewSet for managing employee police case information including criminal records
 **Purpose:** Update police case information for an existing employee.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -3439,7 +3439,7 @@ ViewSet for managing employee bank account information including bank details, a
 **Purpose:** Create bank information record for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body:**
 ```json
@@ -3488,7 +3488,7 @@ ViewSet for managing employee bank account information including bank details, a
 **Purpose:** Update bank information for an existing employee.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Employee ID (required) - String format
@@ -3548,7 +3548,7 @@ ViewSet for managing employee bank account information including bank details, a
 **Purpose:** Download Excel template for bulk bank information upload.
 
 **Permissions Required:**
-- `employee-list` with `create` permission
+- `employee` with `create` permission
 
 **Template Structure:**
 
@@ -3577,7 +3577,7 @@ ViewSet for managing employee bank account information including bank details, a
 **Purpose:** Bulk upload employee bank information from CSV or Excel file.
 
 **Permissions Required:**
-- `employee-list` with `create` permission
+- `employee` with `create` permission
 
 **Query Parameters:**
 - `comapny_id` (required): Company ID for employee filtering (Note: typo in parameter name - "comapny_id")
@@ -3720,7 +3720,7 @@ ViewSet for managing employee emergency contact information. Supports multiple e
 **Purpose:** Fetch all emergency contact information for a specific employee.
 
 **Permissions Required:**
-- `employee-list` with `view` permission
+- `employee` with `view` permission
 
 **Query Parameters:**
 - `employee_id` (required): Employee ID to fetch emergency contacts for
@@ -3771,7 +3771,7 @@ Status: `200 OK`
 **Purpose:** Create emergency contact information for an employee.
 
 **Permissions Required:**
-- `employee-list` or `add-employee` with `create` or `update` permission
+- `employee` or `add-employee` with `create` or `update` permission
 
 **Request Body:**
 ```json
@@ -3824,7 +3824,7 @@ Status: `200 OK`
 **Purpose:** Update an existing emergency contact record.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Emergency Contact ID (required) - Integer format (not employee_id)
@@ -3871,7 +3871,7 @@ Status: `200 OK`
 **Purpose:** Delete an emergency contact record.
 
 **Permissions Required:**
-- `employee-list` with `update` permission
+- `employee` with `update` permission
 
 **URL Parameters:**
 - `pk`: Emergency Contact ID (required) - Integer format (not employee_id)

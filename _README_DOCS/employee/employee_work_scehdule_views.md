@@ -54,7 +54,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 #### 1. `create_employee_schedule(request, employee_code)`
 **Endpoint:** `POST /api/employee/employee-work-schedule/{employee_code}/create`
 
-**Permissions:** `['employee-list', 'add-employee']` with `['create', 'update']`
+**Permissions:** `['employee', 'add-employee']` with `['create', 'update']`
 
 **Purpose:** Create a new work schedule for a specific employee.
 
@@ -73,7 +73,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 #### 2. `update_employee_schedule(request, employee_code)`
 **Endpoint:** `PUT /api/employee/employee-work-schedule/{employee_code}/update`
 
-**Permissions:** `['employee-list']` with `['update']`
+**Permissions:** `['employee']` with `['update']`
 
 **Purpose:** Update existing work schedule for an employee.
 
@@ -111,7 +111,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 #### 4. `get_current_schedule(request, employee_code)`
 **Endpoint:** `GET /api/employee/employee-work-schedule/{employee_code}/current`
 
-**Permissions:** `['analytics', 'employee-list']` with `['view']`
+**Permissions:** `['analytics', 'employee']` with `['view']`
 
 **Purpose:** Retrieve current work schedule for a specific employee.
 

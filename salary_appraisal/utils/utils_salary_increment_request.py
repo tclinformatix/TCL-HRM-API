@@ -224,6 +224,7 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
         salary_increment_request.save(update_fields=['status', 'current_salary'])
 
         ERPSignatoryClient().create_approvals(
+            replace_stale=True,
             task_type=SIGNATORY_TASK_TYPE,
             hrm_object_id=salary_increment_request.pk,
             company_id=company.id,

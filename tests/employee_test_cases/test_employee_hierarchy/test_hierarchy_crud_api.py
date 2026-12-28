@@ -281,32 +281,6 @@ class HierarchyDetailEndpointTest(HierarchyAPITestBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('employee_id is required', str(response.data['error']))
 
-    def test_fetch_subordinates_returns_direct_reports_only(self):
-        response = self.client.get(self.scoped('fetch-subordinates/', manager_id='EMP001'))
-
-        self.assertEqual({row['employee'] for row in response.data}, {'EMP002', 'EMP004'})
-        self.assertNotIn('EMP003', {row['employee'] for row in response.data})
-
-    def test_employees_by_level_groups_correctly(self):
-        self._line(self.engineer, self.ceo, level=2)
-
-        response = self.client.get(self.scoped('employees-by-level/'))
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        grouped = {int(level): rows for level, rows in response.data.items()}
-        self.assertEqual(sorted(grouped), [1, 2])
-        self.assertEqual({row['employee_id'] for row in grouped[1]}, {'EMP002', 'EMP003', 'EMP004'})
-        self.assertEqual([row['employee_id'] for row in grouped[2]], ['EMP003'])
-
-    def test_employees_by_level_filters_to_one_level(self):
-        self._line(self.engineer, self.ceo, level=2)
-
-        response = self.client.get(self.scoped('employees-by-level/', level=2))
-
-        grouped = {int(level): rows for level, rows in response.data.items()}
-        self.assertEqual(sorted(grouped), [2])
-
-
 class HierarchyCreateTest(HierarchyAPITestBase):
 
     def _payload(self, **overrides):

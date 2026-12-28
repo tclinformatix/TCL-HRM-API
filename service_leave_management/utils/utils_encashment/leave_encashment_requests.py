@@ -66,6 +66,7 @@ def push_encashment_to_erp_signatory(encashment_request):
     line_manager_ids = [m.employee_id for m in line_managers if m.pk != employee.pk]
     department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
     ERPSignatoryClient().create_approvals(
+        replace_stale=True,
         task_type=SIGNATORY_TASK_TYPE,
         hrm_object_id=encashment_request.pk,
         company_id=company.id,

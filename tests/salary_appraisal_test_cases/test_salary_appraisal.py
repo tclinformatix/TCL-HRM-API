@@ -179,6 +179,7 @@ class SelfServiceFlowTest(SalaryAppraisalTestBase):
         client = self.submit(salary_increment_request)
         self.assertEqual(salary_increment_request.status, 'pending')
         kwargs = client.return_value.create_approvals.call_args.kwargs
+        self.assertIs(kwargs['replace_stale'], True)
         self.assertEqual(kwargs['task_type'], TASK_TYPE)
         self.assertEqual(kwargs['hrm_object_id'], salary_increment_request.pk)
         self.assertEqual(kwargs['company_id'], self.alpha.id)
