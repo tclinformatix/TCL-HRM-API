@@ -71,6 +71,7 @@ class SubmitTest(ApprovalTestBase):
         appraisal = self.pending(days=-3)
         self.assertEqual(appraisal.approval_status, 'pending')
         kwargs = self.erp.return_value.create_approvals.call_args.kwargs
+        self.assertIs(kwargs['replace_stale'], True)
         self.assertEqual(kwargs['task_type'], 'salary_appraisal')
         self.assertEqual(kwargs['hrm_object_id'], appraisal.pk)
         self.assertEqual(kwargs['company_id'], self.alpha.id)

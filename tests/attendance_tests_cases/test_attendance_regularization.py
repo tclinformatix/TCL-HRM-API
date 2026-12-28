@@ -462,6 +462,7 @@ class MyRegularizationRequestTest(RegularizationTestBase):
 
         client.return_value.create_approvals.assert_called_once()
         kwargs = client.return_value.create_approvals.call_args.kwargs
+        self.assertIs(kwargs['replace_stale'], True)
         self.assertEqual(kwargs['task_type'], 'attendance_regularization_request')
         self.assertEqual(kwargs['hrm_object_id'], request.pk)
         self.assertEqual(kwargs['company_id'], self.company.id)

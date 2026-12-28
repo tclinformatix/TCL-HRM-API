@@ -1,7 +1,10 @@
+from unittest import mock
+
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from decimal import Decimal
 from audit.models import CRUDLog
 from business_company.models import Company
@@ -68,6 +71,31 @@ class BasePayrollTestCase(APITestCase):
         
         # Clear any existing audit logs from setup
         CRUDLog.objects.all().delete()
+
+class CompanyPayrollSettingsReadTestCase(BasePayrollTestCase):
+    URL = '/api/service_payroll/payroll-settings/company-payroll-settings/'
+
+    def test_a_company_without_settings_is_a_404(self):
+        response = self.client.get(self.URL, {'company_id': self.company2.id})
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(response.data, {'error': 'Payroll settings not found'})
+
+    def test_saved_settings_are_returned(self):
+        response = self.client.get(self.URL, {'company_id': self.company1.id})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], self.payroll_settings1.id)
+
+    def test_a_company_out_of_scope_is_refused_before_the_lookup(self):
+        with mock.patch(
+            'service_payroll.views.payroll.payroll_settings.PrivateUserData.can_action',
+            side_effect=ValidationError('No permission for this company'),
+        ):
+            response = self.client.get(self.URL, {'company_id': self.company2.id})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
 
 class PayrollSettingsViewSetTestCase(BasePayrollTestCase):
     """Test cases for PayrollSettingsViewSet"""

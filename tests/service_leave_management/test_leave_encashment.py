@@ -229,6 +229,7 @@ class SelfServiceFlowTest(LeaveEncashmentTestBase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(encashment.status, 'Pending')
         kwargs = erp.return_value.create_approvals.call_args.kwargs
+        self.assertIs(kwargs['replace_stale'], True)
         self.assertEqual(kwargs['task_type'], 'leave_encashment')
         self.assertEqual(kwargs['hrm_object_id'], encashment.pk)
         self.assertEqual(kwargs['company_id'], self.alpha.pk)

@@ -219,7 +219,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             salary_advance_util = SalaryAdvanceUtils(request)
             with transaction.atomic():
-                deleted_data = salary_advance_util.delete_salary_advance_request(pk)
+                deleted_data = salary_advance_util.delete_salary_advance_request(pk,own_only=True)
                 self.log_action(
                     request=request,
                     action='DELETE',
@@ -236,7 +236,7 @@ class EmployeeSalaryAdvanceViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             salary_advance_util = SalaryAdvanceUtils(request)
             with transaction.atomic():
-                data = salary_advance_util.submit(salary_advance_id=pk,all_false=True)
+                data = salary_advance_util.submit(salary_advance_id=pk,all_false=True,own_only=True)
                 # Log the create action
                 self.log_action(
                     request=request,

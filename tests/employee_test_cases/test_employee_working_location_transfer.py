@@ -104,6 +104,7 @@ class SelfServiceFlowTest(WorkingLocationTransferTestBase):
         transfer.refresh_from_db()
         self.assertEqual(transfer.status, 'Pending')
         kwargs = client.return_value.create_approvals.call_args.kwargs
+        self.assertIs(kwargs['replace_stale'], True)
         self.assertEqual(kwargs['task_type'], 'employee_working_location_transfer')
         self.assertEqual(kwargs['hrm_object_id'], transfer.pk)
         self.assertEqual(kwargs['submitter_employee_id'], self.subject.employee_id)
