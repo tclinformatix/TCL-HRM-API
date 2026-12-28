@@ -66,7 +66,7 @@ class SalaryAppraisalTestBase(WorkspaceTestBase):
         self.subject = self.employee(self.alpha, self.alpha_hq)
         self.assign_salary(self.subject)
         self.subject_user = self.user(self.subject.employee_id, self.subject)
-        self.grant(self.subject_user, *[(REQUEST_FEATURE, a) for a in ('view', 'create', 'update', 'cancel', 'submit')])
+        self.grant(self.subject_user, *[(REQUEST_FEATURE, a) for a in ('view', 'create', 'update', 'delete', 'cancel', 'submit')])
 
         self.manager = self.employee(self.alpha, self.alpha_hq)
         EmployeeReportingHierarchy.objects.create(employee=self.subject, manager=self.manager, hierarchy_level=1)
@@ -238,6 +238,31 @@ class SelfServiceFlowTest(SalaryAppraisalTestBase):
         salary_increment_request.refresh_from_db()
         self.assertEqual(salary_increment_request.status, 'cancelled')
         self.create_own()
+
+    def test_only_a_draft_can_be_deleted_and_only_by_its_owner(self):
+        request = self.create_own()
+        stranger = self.employee(self.alpha, self.alpha_hq)
+        stranger_user = self.user(stranger.employee_id, stranger)
+        self.grant(stranger_user, (REQUEST_FEATURE, 'delete'))
+        url = f'{REQUESTS}{request.pk}/delete/'
+        self.assertEqual(self.client_for(stranger_user).delete(url).status_code, 400)
+
+        client = self.client_for(self.subject_user)
+        self.assertTrue(client.get(f'{REQUESTS}{request.pk}/details/').data['can_delete'])
+        self.assertEqual(client.delete(url).status_code, 200)
+        self.assertFalse(SalaryIncrementRequest.objects.exists())
+
+        submitted = self.create_own()
+        self.submit(submitted)
+        self.assertFalse(client.get(f'{REQUESTS}{submitted.pk}/details/').data['can_delete'])
+        self.assertEqual(client.delete(f'{REQUESTS}{submitted.pk}/delete/').status_code, 400)
+        self.assertTrue(SalaryIncrementRequest.objects.filter(pk=submitted.pk).exists())
+
+    def test_deleting_needs_the_delete_permission(self):
+        request = self.create_own()
+        plain = self.user('no-delete')
+        self.grant(plain, (REQUEST_FEATURE, 'view'), (REQUEST_FEATURE, 'update'))
+        self.assertEqual(self.client_for(plain).delete(f'{REQUESTS}{request.pk}/delete/').status_code, 403)
 
     def test_current_salary(self):
         self.subject.employee_designation = self.lead_designation

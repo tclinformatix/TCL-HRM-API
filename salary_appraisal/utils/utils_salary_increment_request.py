@@ -20,6 +20,7 @@ from system_manager.utils.private_user_data import PrivateUserData
 from ..models import SalaryIncrementRequest
 from ..serializers.common import (
     current_salary_assignment,
+    delete_document_on_commit,
     designation_details,
     named_details,
     salary_structure_details,
@@ -215,6 +216,28 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
                 changes=snapshot
             )
             return {'successful': 'Salary Increment Request Cancelled Successfully'}
+        except Exception:
+            raise
+
+    @transaction.atomic
+    def delete(self, pk):
+        """Only a draft can be deleted; a submitted request is on record with the signatories."""
+        try:
+            salary_increment_request = self._get_request(pk, lock=True)
+            if salary_increment_request.status != 'draft':
+                raise ValidationError('Only a draft request can be deleted.')
+            changes = {
+                'employee_id': salary_increment_request.employee.employee_id,
+                **_audit_snapshot(salary_increment_request),
+            }
+            delete_document_on_commit(
+                stored_document_name(salary_increment_request), salary_increment_request.document.storage,
+            )
+            salary_increment_request.delete()
+            self.log_action(
+                request=self.request, action='DELETE', model_name=MODEL_NAME, record_id=pk, changes=changes,
+            )
+            return {'detail': 'Salary increment request deleted successfully.'}
         except Exception:
             raise
 

@@ -76,6 +76,16 @@ class EmployeeSalaryIncrementViewSet(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
+    @require_permission([permission_name],['delete'])
+    @action(detail=True, methods=["DELETE"], url_path="delete")
+    def delete_request(self, request, pk=None):
+        try:
+            return Response(self._utils.delete(pk),status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
     @require_permission([permission_name],['cancel'])
     @action(detail=True, methods=["PATCH"], url_path="cancel")
     def cancel_request(self, request, pk=None):

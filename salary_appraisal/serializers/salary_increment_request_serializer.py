@@ -92,6 +92,7 @@ class SalaryIncrementRequestDetailSerializer(
     can_edit = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
     can_submit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryIncrementRequest
@@ -107,7 +108,7 @@ class SalaryIncrementRequestDetailSerializer(
             'effective_from', 'effective_to', 'remarks', 'document',
             'is_applied', 'applied_at', 'created_at', 'updated_at',
             'signatory_details', 'signatory_history',
-            'can_edit', 'can_cancel', 'can_submit',
+            'can_edit', 'can_cancel', 'can_submit', 'can_delete',
         ]
         read_only_fields = fields
 
@@ -153,6 +154,9 @@ class SalaryIncrementRequestDetailSerializer(
         return False
 
     def get_can_submit(self, obj):
+        return obj.status == 'draft'
+
+    def get_can_delete(self, obj):
         return obj.status == 'draft'
 
 

@@ -106,6 +106,13 @@ class DocumentFlow:
             self.update(record.pk, {'effective_from': str(self.today + dt.timedelta(days=20))}, 'json')
         self.assert_audit_has_no_url(self.model.__name__)
 
+    def test_deleting_a_draft_removes_its_file(self):
+        record, _ = self.created()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client_hr.delete(f'{self.base}{record.pk}/delete/')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(default_storage.exists(record.document.name))
+
 
 class IncrementDocumentTest(DocumentFlow, SupportingDocumentTestBase):
     base, model, folder = MANAGEMENT, SalaryIncrementRequest, 'increment_requests'
@@ -154,10 +161,3 @@ class AppraisalDocumentTest(DocumentFlow, SupportingDocumentTestBase):
         self.update(record.pk, {'document': document('b.pdf'), 'exclude': 'false', 'effective_to': ''})
         record.refresh_from_db()
         self.assertIs(record.exclude_from_policy, False)
-
-    def test_deleting_a_draft_removes_its_file(self):
-        record, _ = self.created()
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client_hr.delete(f'{self.base}{record.pk}/delete/')
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertFalse(default_storage.exists(record.document.name))
