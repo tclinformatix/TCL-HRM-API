@@ -22,6 +22,7 @@ from salary_appraisal.models import (
     SalaryChangeHistory,
     SalaryIncrementRequest,
 )
+from salary_appraisal.serializers.common import current_salary_assignment
 from salary_appraisal.tasks import apply_company_salary_increment_policy, apply_salary_increment
 from salary_appraisal.utils.utils_signatory_handler import TASK_TYPE
 from service_payroll.models import EmployeeSalaryStructure, PayrollSettings, SalaryStructure
@@ -121,14 +122,32 @@ class SelfServiceFlowTest(SalaryAppraisalTestBase):
         self.assertEqual(salary_increment_request.final_salary_structure, self.senior_structure)
 
     def test_create_ignores_server_owned_fields(self):
-        salary_increment_request = self.create_own(status='approved', current_salary='1', final_salary='1')
+        salary_increment_request = self.create_own(status='approved', current_salary='1', final_increment='1')
         self.assertEqual(salary_increment_request.status, 'draft')
         self.assertEqual(salary_increment_request.current_salary, Decimal('10000.00'))
+        self.assertEqual(salary_increment_request.final_increment, Decimal('1000.00'))
+
+    def test_the_final_salary_the_employee_enters_is_kept_exactly(self):
+        payload = self.draft_payload(final_salary='10333.33')
+        payload.pop('increment_percentage')
+        client = self.client_for(self.subject_user)
+        response = client.post(f'{REQUESTS}create/', payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        request = SalaryIncrementRequest.objects.get(pk=response.data['id'])
+        self.assertEqual((request.final_salary, request.increment_percentage), (Decimal('10333.33'), Decimal('3.33')))
+
+        response = client.patch(f'{REQUESTS}{request.pk}/update/', {'final_salary': '10777.77'}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.submit(request)
+        self.assertEqual(request.final_salary, Decimal('10777.77'))
+        response = client.post(f'{REQUESTS}create/', payload, format='json')
+        self.assertEqual(response.status_code, 400)
 
     def test_validation(self):
         client = self.client_for(self.subject_user)
         cases = {
             'zero percentage': self.draft_payload(increment_percentage='0'),
+            'final salary below current': self.draft_payload(final_salary='9000'),
             'past effective from': self.draft_payload(effective_from=str(self.today - dt.timedelta(days=1))),
             'end before start': self.draft_payload(effective_to=str(self.today)),
             "other company's designation": self.draft_payload(final_designation=self.beta_designation.id),
@@ -221,11 +240,35 @@ class SelfServiceFlowTest(SalaryAppraisalTestBase):
         self.create_own()
 
     def test_current_salary(self):
+        self.subject.employee_designation = self.lead_designation
+        self.subject.save(update_fields=['employee_designation'])
         response = self.client_for(self.subject_user).get(f'{REQUESTS}current-salary/')
         self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['current_salary'], Decimal('10000.00'))
+        self.assertEqual(
+            response.data['current_placement']['designation']['id'], self.lead_designation.id
+        )
 
 
 class ManagementFlowTest(SalaryAppraisalTestBase):
+
+    def test_current_salary_carries_the_placement_the_form_defaults_to(self):
+        self.subject.employee_designation = self.lead_designation
+        self.subject.save(update_fields=['employee_designation'])
+        response = self.client_for(self.hr_user).get(
+            f'{MANAGEMENT}current-salary/?employee_id={self.subject.employee_id}'
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        assignment = current_salary_assignment(self.subject)
+        self.assertEqual(response.data['current_salary'], assignment.salary_amount)
+        placement = response.data['current_placement']
+        self.assertEqual(placement['salary_structure']['id'], assignment.salary_structure_id)
+        for key, field in (
+            ('designation', 'employee_designation_id'),
+            ('working_location', 'employee_working_location_id'),
+            ('department', 'employee_department_id'),
+        ):
+            self.assertEqual((placement[key] or {}).get('id'), getattr(self.subject, field))
 
     def test_hr_creates_for_an_employee_and_submits_as_themselves(self):
         client = self.client_for(self.hr_user)
@@ -236,6 +279,61 @@ class ManagementFlowTest(SalaryAppraisalTestBase):
 
         erp = self.submit(salary_increment_request, user=self.hr_user, base=MANAGEMENT)
         self.assertEqual(erp.return_value.create_approvals.call_args.kwargs['submitter_employee_id'], self.hr.employee_id)
+
+    def hr_create(self, final_salary='10333.33'):
+        payload = {**self.draft_payload(), 'employee': self.subject.employee_id, 'final_salary': final_salary}
+        payload.pop('increment_percentage')
+        return self.client_for(self.hr_user).post(f'{MANAGEMENT}create/', payload, format='json')
+
+    def test_the_final_salary_hr_enters_is_applied_exactly(self):
+        EmployeeSalaryStructure.objects.filter(employee=self.subject).update(custom_base_salary=Decimal('75000.00'))
+        response = self.hr_create('80000')
+        self.assertEqual(response.status_code, 201, response.data)
+        request = SalaryIncrementRequest.objects.get(pk=response.data['id'])
+        self.assertEqual(
+            (request.final_salary, request.final_increment, request.increment_percentage),
+            (Decimal('80000.00'), Decimal('5000.00'), Decimal('6.67')),
+        )
+        erp = self.submit(request, user=self.hr_user, base=MANAGEMENT)
+        payload = erp.return_value.create_approvals.call_args.kwargs['payload']
+        self.assertEqual((payload['final_salary'], payload['increment_percentage']), ('80000.00', '6.67'))
+        with mock.patch('salary_appraisal.tasks.apply_salary_increment.delay'):
+            get_task_handler(TASK_TYPE).on_approved(request.pk, {})
+        SalaryIncrementRequest.objects.filter(pk=request.pk).update(effective_from=self.today)
+        self.assertTrue(apply_salary_increment.run(request.pk)['success'])
+        request.refresh_from_db()
+        self.assertEqual(request.final_salary, Decimal('80000.00'))
+        self.assertTrue(EmployeeSalaryStructure.objects.filter(
+            employee=self.subject, custom_base_salary=Decimal('80000.00')).exists())
+
+    def test_final_salary_edits(self):
+        request = SalaryIncrementRequest.objects.get(pk=self.hr_create().data['id'])
+        url = f'{MANAGEMENT}{request.pk}/update/'
+        client = self.client_for(self.hr_user)
+        for payload, expected in (
+            ({'remarks': 'x', 'increment_percentage': '3.33'}, '10333.33'),  # unchanged percentage
+            ({'final_salary': '10777.77'}, '10777.77'),
+            ({'increment_percentage': '20'}, '12000.00'),
+        ):
+            response = client.patch(url, payload, format='json')
+            self.assertEqual(response.status_code, 200, response.data)
+            request.refresh_from_db()
+            self.assertEqual(request.final_salary, Decimal(expected))
+
+    def test_final_salary_must_be_a_valid_raise(self):
+        for final_salary in ('10000', '9000', '200000', None):
+            self.assertEqual(self.hr_create(final_salary).status_code, 400, final_salary)
+
+    def test_submit_keeps_the_final_salary_when_the_current_salary_changed(self):
+        request = SalaryIncrementRequest.objects.get(pk=self.hr_create('12000').data['id'])
+        salaries = EmployeeSalaryStructure.objects.filter(employee=self.subject)
+        salaries.update(custom_base_salary=Decimal('12000.00'))
+        with mock.patch(ERP_CLIENT):
+            response = self.client_for(self.hr_user).post(f'{MANAGEMENT}{request.pk}/submit/')
+        self.assertEqual(response.status_code, 400)
+        salaries.update(custom_base_salary=Decimal('11000.00'))
+        self.submit(request, user=self.hr_user, base=MANAGEMENT)
+        self.assertEqual((request.final_salary, request.increment_percentage), (Decimal('12000.00'), Decimal('9.09')))
 
     def test_hr_sees_every_request_including_drafts(self):
         self.create_own()

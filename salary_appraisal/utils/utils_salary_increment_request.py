@@ -18,7 +18,12 @@ from system_manager.utils.name_search import NameSearch
 from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from ..models import SalaryIncrementRequest
-from ..serializers.common import current_salary_assignment
+from ..serializers.common import (
+    current_salary_assignment,
+    designation_details,
+    named_details,
+    salary_structure_details,
+)
 from ..serializers.salary_increment_request_serializer import (
     SIGNATORY_TASK_TYPE,
     SalaryIncrementRequestCreateSerializer,
@@ -84,6 +89,29 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
 
     def _get_request(self, pk, lock=False):
         raise NotImplementedError
+
+    def _current_salary_data(self, employee):
+        """The salary structure in force today, with what the form defaults the final_* fields to."""
+        from service_payroll.serializers import EmployeeSalaryStructureDetailSerializer
+        assignment = current_salary_assignment(employee)
+        if assignment is None:
+            raise ValidationError("No active salary structure found")
+        data = EmployeeSalaryStructureDetailSerializer(assignment).data
+        data['employee_department'] = (
+            employee.employee_department.name if employee.employee_department else None
+        )
+        data['employee_designation'] = (
+            employee.employee_designation.title if employee.employee_designation else None
+        )
+        # The salary a new request is worked out on, whether the employee is paid monthly or hourly.
+        data['current_salary'] = assignment.salary_amount
+        data['current_placement'] = {
+            'designation': designation_details(employee.employee_designation),
+            'salary_structure': salary_structure_details(assignment.salary_structure),
+            'working_location': named_details(employee.employee_working_location),
+            'department': named_details(employee.employee_department),
+        }
+        return data
 
     def _add_final_options(self, builder):
         """The designation/structure/location/department pickers for the final values."""
@@ -219,6 +247,14 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
         assignment = current_salary_assignment(employee)
         if assignment is None:
             raise ValidationError("Employee has no active salary structure.")
+        if (
+            salary_increment_request.is_final_salary_fixed
+            and salary_increment_request.final_salary <= assignment.salary_amount
+        ):
+            raise ValidationError({
+                'final_salary': "The employee's current salary has changed and is no longer below the final "
+                                "salary. Update the final salary before submitting."
+            })
         salary_increment_request.current_salary = assignment.salary_amount
         salary_increment_request.status = 'pending'
         salary_increment_request.save(update_fields=['status', 'current_salary'])
@@ -279,11 +315,7 @@ class EmployeeSalaryIncrementRequestUtils(_SalaryIncrementRequestUtils):
     def current_salary(self):
         """The employee's salary structure today, which a new request starts from."""
         try:
-            from service_payroll.serializers import EmployeeSalaryStructureDetailSerializer
-            assignment = current_salary_assignment(self._current_employee())
-            if assignment is None:
-                raise ValidationError("No active salary structure found")
-            return EmployeeSalaryStructureDetailSerializer(assignment).data
+            return self._current_salary_data(self._current_employee())
         except Exception:
             raise
 
@@ -330,7 +362,7 @@ class SalaryIncrementManagementUtils(_SalaryIncrementRequestUtils):
         if not employee_id:
             raise ValidationError({'employee': 'Employee is required.'})
         employee = EmployeeBasicInformation.objects.select_related(
-            'employee_company', 'employee_department', 'employee_designation'
+            'employee_company', 'employee_department', 'employee_designation', 'employee_working_location'
         ).filter(
             employee_id=employee_id
         ).first()
@@ -357,19 +389,7 @@ class SalaryIncrementManagementUtils(_SalaryIncrementRequestUtils):
     def current_salary(self):
         """An employee's salary structure today, for the create form."""
         try:
-            from service_payroll.serializers import EmployeeSalaryStructureDetailSerializer
-            employee = self._get_employee(self.request.query_params.get("employee_id"))
-            assignment = current_salary_assignment(employee)
-            if assignment is None:
-                raise ValidationError("No active salary structure found")
-            data = EmployeeSalaryStructureDetailSerializer(assignment).data
-            data['employee_department'] = (
-                employee.employee_department.name if employee.employee_department else None
-            )
-            data['employee_designation'] = (
-                employee.employee_designation.title if employee.employee_designation else None
-            )
-            return data
+            return self._current_salary_data(self._get_employee(self.request.query_params.get("employee_id")))
         except Exception:
             raise
 

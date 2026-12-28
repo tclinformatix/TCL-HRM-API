@@ -5,7 +5,7 @@ from employee.models import EmployeeBasicInformation
 from service_payroll.models import SalaryStructure
 from service_payroll.models import PayrollSettings
 from django.core.validators import MinValueValidator
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 
 # Create your models here.
@@ -155,6 +155,11 @@ class SalaryIncrementRequest(models.Model):
     current_salary = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)],null=True,blank=True)
     increment_percentage = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
+    is_final_salary_fixed = models.BooleanField(
+        default=False,
+        help_text="The final salary was entered directly: keep it exactly and work the percentage out from it",
+    )
+
     final_salary_structure = models.ForeignKey(SalaryStructure,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_request_final_salary_structure')
     final_designation = models.ForeignKey(Designation,on_delete=models.DO_NOTHING,null=True,blank=True,related_name='salary_increment_request_final_designation')
     
@@ -186,19 +191,34 @@ class SalaryIncrementRequest(models.Model):
         self.calculate_final_salary()
         update_fields = kwargs.get('update_fields')
         if update_fields is not None:
-            kwargs['update_fields'] = set(update_fields) | {'final_increment', 'final_salary', 'updated_at'}
+            kwargs['update_fields'] = set(update_fields) | {
+                'increment_percentage', 'final_increment', 'final_salary', 'updated_at',
+            }
         super().save(*args, **kwargs)
 
     def calculate_final_salary(self):
         current_salary = self.current_salary or Decimal('0')
+        if self.is_final_salary_fixed:
+            self.final_increment = self.final_salary - current_salary
+            self.increment_percentage = self.percentage_for(current_salary, self.final_salary)
+            return
         self.final_increment = current_salary * (self.increment_percentage or Decimal('0')) / Decimal('100')
         self.final_salary = current_salary + self.final_increment
+
+    @staticmethod
+    def percentage_for(current_salary, final_salary):
+        if not current_salary:
+            return Decimal('0')
+        percentage = (final_salary - current_salary) * Decimal('100') / current_salary
+        return percentage.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
     class Meta:
         verbose_name = 'Salary Increment Request'
 
     @property
     def employee_requested_final_salary(self): 
+        if self.is_final_salary_fixed:
+            return self.final_salary
         increment_percentage = self.increment_percentage
         final_salary =  self.current_salary + (self.current_salary * Decimal((increment_percentage/100)))
         return final_salary

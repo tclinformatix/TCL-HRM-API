@@ -147,6 +147,7 @@ class SalaryIncrementRequestAdmin(admin.ModelAdmin):
             'fields': (
                 'current_salary',
                 'increment_percentage',
+                'is_final_salary_fixed',
                 'employee_requested_final_salary'
             )
         }),
