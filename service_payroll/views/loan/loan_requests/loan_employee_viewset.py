@@ -234,7 +234,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             loan_util = LoanUtils(request)
             with transaction.atomic():
-                data = loan_util.submit(loan_id=pk,all_false=True)
+                data = loan_util.submit(loan_id=pk,all_false=True,own_only=True)
                 # Log the create action
                 self.log_action(
                     request=request,
@@ -254,7 +254,7 @@ class EmployeeLoanViewSet(AuditLogMixin, viewsets.ViewSet):
         try:
             loan_util = LoanUtils(request)
             with transaction.atomic():
-                deleted_data = loan_util.delete_loan_request(pk)
+                deleted_data = loan_util.delete_loan_request(pk,own_only=True)
                 self.log_action(
                     request=request,
                     action='DELETE',

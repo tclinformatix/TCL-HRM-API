@@ -3049,7 +3049,18 @@ class LoanInstallmentScheduleSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class EmployeeLoanSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
+class OwnerFixedOnEditMixin:
+    """The employee a loan or advance belongs to is chosen when it is created. An edit,
+    whoever makes it, never moves the request to somebody else."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if isinstance(self.instance, self.Meta.model):
+            fields['employee'].read_only = True
+        return fields
+
+
+class EmployeeLoanSerializer(OwnerFixedOnEditMixin, SignatoryBridgeMixin, serializers.ModelSerializer):
     """Serializer for EmployeeLoan model"""
     signatory_task_type = 'employee_loan'
 
@@ -3740,7 +3751,7 @@ def advance_display_balance(advance):
     return f'{advance.advance_amount - advance.total_recovered:.2f}'
 
 
-class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
+class SalaryAdvanceSerializer(OwnerFixedOnEditMixin, SignatoryBridgeMixin, serializers.ModelSerializer):
     """Serializer for SalaryAdvance model with validation"""
     signatory_task_type = 'salary_advance'
 
@@ -4086,6 +4097,10 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
         return {}
 
     def to_internal_value(self, data):
+        if self.instance is not None:
+            # An edit keeps its owner. Falling through would put the signed-in user, HR
+            # included, in place of the employee.
+            return super().to_internal_value(data)
         request = self.context.get('request')
         # The serializer's own data first: an advance raised from an emergency record is
         # built server-side, and the request body there names no employee.
