@@ -17,6 +17,14 @@ APPRAISAL_ACTION_TYPES = [
 ]
 
 
+def salary_appraisal_document_path(instance, filename):
+    return f'salary_appraisal/appraisals/{instance.employee.employee_id}/{filename}'
+
+
+def salary_increment_document_path(instance, filename):
+    return f'salary_appraisal/increment_requests/{instance.employee.employee_id}/{filename}'
+
+
 class CompanySalaryAppraisalSettings(models.Model):
 
     company = models.OneToOneField(Company,on_delete=models.CASCADE,related_name='salary_appraisal_settings')
@@ -79,6 +87,9 @@ class SalaryAppraisal(models.Model):
 
     effective_from = models.DateField(blank=True,null=True)
     effective_to = models.DateField(blank=True,null=True)
+
+    document = models.FileField(upload_to=salary_appraisal_document_path,max_length=255,null=True,blank=True,
+                                help_text="Supporting document HR attached")
 
     is_applied = models.BooleanField(default=False, help_text="Whether the appraisal has been applied when hr approved it")
     applied_at = models.DateTimeField(null=True, blank=True, help_text="When the appraisal was applied, when hr approved it")
@@ -172,6 +183,8 @@ class SalaryIncrementRequest(models.Model):
     effective_from = models.DateField(blank=True,null=True)
     effective_to = models.DateField(blank=True,null=True)
     remarks = models.TextField(blank=True,null=True)
+    document = models.FileField(upload_to=salary_increment_document_path,max_length=255,null=True,blank=True,
+                                help_text="Supporting document HR attached. Never shown to the employee")
 
     is_applied = models.BooleanField( default=False,)
     applied_at = models.DateTimeField(null=True,blank=True)

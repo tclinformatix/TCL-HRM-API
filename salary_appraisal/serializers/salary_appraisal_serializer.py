@@ -10,7 +10,7 @@ from rest_framework import serializers
 
 from business_company.models import CompanyDepartment, CompanyLocation, Designation
 from employee.models import EmployeeBasicInformation
-from employee.serializer.employee_serializer.base_serializer import EmployeeSummaryMixin
+from employee.serializer.employee_serializer.base_serializer import EmployeeSummaryMixin, FileURLMixin
 from service_payroll.models import SalaryStructure
 from ..models import SalaryAppraisal
 from .common import (
@@ -20,6 +20,7 @@ from .common import (
     named_details,
     salary_structure_details,
     validate_final_fields_company,
+    validate_supporting_document,
 )
 
 # Must match TASK_TYPE in utils/utils_appraisal_signatory_handler.py
@@ -147,7 +148,8 @@ class HRSalaryAppraisalListSerializer(SalaryAppraisalListSerializer):
         read_only_fields = fields
 
 
-class HRSalaryAppraisalDetailSerializer(SignatoryReadMixin, SalaryAppraisalDetailSerializer):
+class HRSalaryAppraisalDetailSerializer(SignatoryReadMixin, FileURLMixin, SalaryAppraisalDetailSerializer):
+    document = serializers.SerializerMethodField()
     signatory_task_type = SIGNATORY_TASK_TYPE
     approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
     signatory_details = serializers.SerializerMethodField()
@@ -157,9 +159,12 @@ class HRSalaryAppraisalDetailSerializer(SignatoryReadMixin, SalaryAppraisalDetai
     class Meta(SalaryAppraisalDetailSerializer.Meta):
         fields = SalaryAppraisalDetailSerializer.Meta.fields + [
             'approval_status', 'approval_status_display', 'workflow_status',
-            'signatory_details', 'signatory_history', 'can_submit',
+            'signatory_details', 'signatory_history', 'can_submit', 'document',
         ]
         read_only_fields = fields
+
+    def get_document(self, obj):
+        return self.build_file_url(obj.document)
 
     def signatory_status(self, obj):
         return obj.approval_status
@@ -206,12 +211,15 @@ class SalaryAppraisalWriteSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'employee', 'action_type', 'appraisal_type', 'change_by', 'final_salary',
             'final_designation', 'final_salary_structure', 'final_working_location', 'final_department',
-            'effective_from', 'effective_to', 'exclude',
+            'effective_from', 'effective_to', 'exclude', 'document',
         ]
         read_only_fields = ['id']
 
     def _employee(self, attrs):
         return attrs.get('employee', getattr(self.instance, 'employee', None))
+
+    def validate_document(self, value):
+        return validate_supporting_document(value)
 
     def validate_change_by(self, value):
         if value is None or value <= 0:

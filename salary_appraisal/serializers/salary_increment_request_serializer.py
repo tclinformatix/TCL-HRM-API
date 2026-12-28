@@ -19,16 +19,18 @@ from datetime import date
 from rest_framework import serializers
 
 from business_company.models import CompanyDepartment, CompanyLocation, Designation
-from employee.serializer.employee_serializer.base_serializer import EmployeeSummaryMixin
+from employee.serializer.employee_serializer.base_serializer import EmployeeSummaryMixin, FileURLMixin
 from service_payroll.models import SalaryStructure
 from ..models import OPEN_SALARY_INCREMENT_STATUSES, SalaryIncrementRequest
 from .common import (
     SignatoryReadMixin,
     current_salary_assignment,
+    delete_document_on_commit,
     designation_details,
     named_details,
     salary_structure_details,
     validate_final_fields_company,
+    validate_supporting_document,
 )
 
 # Must match TASK_TYPE in utils/utils_signatory_handler.py
@@ -36,6 +38,16 @@ SIGNATORY_TASK_TYPE = 'salary_increment_request'
 
 EDITABLE_STATUSES = ('draft',)
 MAX_INCREMENT_PERCENTAGE = 1000
+
+
+class HROnlyDocumentMixin:
+    """``document`` is HR's: without ``hr_side`` in the context it is neither shown nor accepted."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if not self.context.get('hr_side'):
+            fields.pop('document', None)
+        return fields
 
 
 class SalaryIncrementRequestListSerializer(EmployeeSummaryMixin, serializers.ModelSerializer):
@@ -60,7 +72,10 @@ class SalaryIncrementRequestListSerializer(EmployeeSummaryMixin, serializers.Mod
         return obj.status in EDITABLE_STATUSES
 
 
-class SalaryIncrementRequestDetailSerializer(SignatoryReadMixin, EmployeeSummaryMixin, serializers.ModelSerializer):
+class SalaryIncrementRequestDetailSerializer(
+    HROnlyDocumentMixin, SignatoryReadMixin, FileURLMixin, EmployeeSummaryMixin, serializers.ModelSerializer,
+):
+    document = serializers.SerializerMethodField()
     employee_details = serializers.SerializerMethodField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     current_designation_details = serializers.SerializerMethodField()
@@ -89,7 +104,7 @@ class SalaryIncrementRequestDetailSerializer(SignatoryReadMixin, EmployeeSummary
             'final_salary_structure', 'final_salary_structure_details',
             'final_working_location', 'final_working_location_details',
             'final_department', 'final_department_details',
-            'effective_from', 'effective_to', 'remarks',
+            'effective_from', 'effective_to', 'remarks', 'document',
             'is_applied', 'applied_at', 'created_at', 'updated_at',
             'signatory_details', 'signatory_history',
             'can_edit', 'can_cancel', 'can_submit',
@@ -98,6 +113,9 @@ class SalaryIncrementRequestDetailSerializer(SignatoryReadMixin, EmployeeSummary
 
     def get_employee_details(self, obj):
         return self.employee_summary(obj.employee)
+
+    def get_document(self, obj):
+        return self.build_file_url(obj.document)
 
     # The employee's present designation, structure, location and department, so the
     # reader can compare them with the finals. They are live, not a snapshot: once the
@@ -138,7 +156,7 @@ class SalaryIncrementRequestDetailSerializer(SignatoryReadMixin, EmployeeSummary
         return obj.status == 'draft'
 
 
-class SalaryIncrementRequestWriteSerializer(serializers.ModelSerializer):
+class SalaryIncrementRequestWriteSerializer(HROnlyDocumentMixin, serializers.ModelSerializer):
     """
     Shared validation for create/update. ``status``, ``current_salary`` and
     ``final_increment`` are server-owned: status moves through
@@ -161,7 +179,7 @@ class SalaryIncrementRequestWriteSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'increment_percentage', 'final_salary',
             'final_designation', 'final_salary_structure', 'final_working_location', 'final_department',
-            'effective_from', 'effective_to', 'remarks',
+            'effective_from', 'effective_to', 'remarks', 'document',
         ]
         read_only_fields = ['id']
 
@@ -206,6 +224,9 @@ class SalaryIncrementRequestWriteSerializer(serializers.ModelSerializer):
         if value and value < date.today() and not unchanged:
             raise serializers.ValidationError("Effective from cannot be in the past.")
         return value
+
+    def validate_document(self, value):
+        return validate_supporting_document(value)
 
     def validate_remarks(self, value):
         if isinstance(value, str):
@@ -272,3 +293,11 @@ class SalaryIncrementRequestUpdateSerializer(SalaryIncrementRequestWriteSerializ
             )
         attrs = super().validate(attrs)
         return self._resolve_salary(attrs, self.instance.current_salary)
+
+    def update(self, instance, validated_data):
+        old_name = instance.document.name if instance.document else None
+        storage = instance.document.storage
+        instance = super().update(instance, validated_data)
+        if 'document' in validated_data:
+            delete_document_on_commit(old_name, storage)
+        return instance

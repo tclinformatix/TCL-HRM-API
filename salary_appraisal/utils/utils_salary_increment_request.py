@@ -23,6 +23,7 @@ from ..serializers.common import (
     designation_details,
     named_details,
     salary_structure_details,
+    stored_document_name,
 )
 from ..serializers.salary_increment_request_serializer import (
     SIGNATORY_TASK_TYPE,
@@ -58,6 +59,7 @@ def _audit_snapshot(salary_increment_request):
     for field in AUDITED_FIELDS:
         value = getattr(salary_increment_request, field)
         snapshot[field] = str(value) if value is not None else None
+    snapshot['document'] = stored_document_name(salary_increment_request)
     return snapshot
 
 
@@ -68,6 +70,8 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
     CANCELLABLE_STATUSES = ('draft',)
     #: ``all_false`` for the ERP signatory read: True hides the approve/reject buttons.
     ALL_FALSE = True
+    #: HR's side sees and sets the supporting document; the employee's never does.
+    HR_SIDE = False
 
     def __init__(self, request):
         self.request = request
@@ -78,6 +82,7 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
             'request': self.request,
             'all_false': self.ALL_FALSE,
             'cancellable_statuses': self.CANCELLABLE_STATUSES,
+            'hr_side': self.HR_SIDE,
         }).data
 
     def _queryset(self):
@@ -140,7 +145,10 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
     def _create(self, employee, created_by_hr):
         serializer = SalaryIncrementRequestCreateSerializer(
             data=self.request.data,
-            context={'request': self.request, 'employee': employee, 'created_by_hr': created_by_hr},
+            context={
+                'request': self.request, 'employee': employee, 'created_by_hr': created_by_hr,
+                'hr_side': self.HR_SIDE,
+            },
         )
         serializer.is_valid(raise_exception=True)
         salary_increment_request = serializer.save()
@@ -164,7 +172,7 @@ class _SalaryIncrementRequestUtils(AuditLogMixin):
             original_data = _audit_snapshot(salary_increment_request)
             serializer = SalaryIncrementRequestUpdateSerializer(
                 salary_increment_request, data=self.request.data, partial=True,
-                context={'request': self.request},
+                context={'request': self.request, 'hr_side': self.HR_SIDE},
             )
             serializer.is_valid(raise_exception=True)
             if not serializer.validated_data:
@@ -345,6 +353,7 @@ class SalaryIncrementManagementUtils(_SalaryIncrementRequestUtils):
     # HR can withdraw a request until a signatory has approved it.
     CANCELLABLE_STATUSES = ('draft', 'pending')
     ALL_FALSE = False
+    HR_SIDE = True
 
     def _get_request(self, pk, lock=False):
         queryset = self._queryset()

@@ -22,7 +22,8 @@ from system_manager.utils.pagination import Pagination
 from system_manager.utils.private_user_data import PrivateUserData
 from ..models import CompanySalaryAppraisalSettings, SalaryAppraisal
 from ..serializers.common import (
-    current_salary_assignment, designation_details, named_details, salary_structure_details,
+    current_salary_assignment, delete_document_on_commit, designation_details, named_details,
+    salary_structure_details, stored_document_name,
 )
 from ..serializers.salary_appraisal_serializer import (
     SIGNATORY_TASK_TYPE,
@@ -155,6 +156,10 @@ class _SalaryAppraisalUtils(AuditLogMixin):
         except Exception:
             raise
 
+    def _audit_data(self, salary_appraisal, data):
+        """The detail as the audit log keeps it."""
+        return data
+
     def _check_deletable(self, salary_appraisal):
         pass
 
@@ -165,8 +170,9 @@ class _SalaryAppraisalUtils(AuditLogMixin):
             if salary_appraisal.is_applied:
                 raise ValidationError("Cannot delete an appraisal that has already been applied.")
             self._check_deletable(salary_appraisal)
-            data = self._detail(salary_appraisal)
+            data = self._audit_data(salary_appraisal, self._detail(salary_appraisal))
             cancel(appraisal_task_name(salary_appraisal))
+            delete_document_on_commit(stored_document_name(salary_appraisal), salary_appraisal.document.storage)
             salary_appraisal.delete()
             self.log_action(request=self.request, action='DELETE', model_name=MODEL_NAME, record_id=pk, changes=data)
             return {"detail": "Salary appraisal deleted successfully."}
@@ -181,6 +187,9 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
 
     def _detail(self, salary_appraisal):
         return HRSalaryAppraisalDetailSerializer(salary_appraisal, context={'request': self.request}).data
+
+    def _audit_data(self, salary_appraisal, data):
+        return {**data, 'document': stored_document_name(salary_appraisal)}
 
     def _check_deletable(self, salary_appraisal):
         # One scheduled before approval existed (no approval status) can still be withdrawn.
@@ -317,7 +326,8 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             salary_appraisal.save()
 
             data = self._detail(salary_appraisal)
-            self.log_action(request=self.request, action='CREATE', model_name=MODEL_NAME, record_id=salary_appraisal.pk, changes=data)
+            self.log_action(request=self.request, action='CREATE', model_name=MODEL_NAME, record_id=salary_appraisal.pk,
+                            changes=self._audit_data(salary_appraisal, data))
             return data
         except Exception:
             raise
@@ -326,7 +336,8 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
     def update(self, pk):
         try:
             salary_appraisal = self._get_appraisal(pk, lock=True)
-            old_data = self._detail(salary_appraisal)
+            old_data = self._audit_data(salary_appraisal, self._detail(salary_appraisal))
+            old_document = stored_document_name(salary_appraisal)
             serializer = SalaryAppraisalUpdateSerializer(salary_appraisal, data=self.request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             validated_data = dict(serializer.validated_data)
@@ -344,11 +355,13 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
             self._validate_action(salary_appraisal)
             self._set_exclusion(salary_appraisal, exclude)
             salary_appraisal.save()
+            if 'document' in validated_data:
+                delete_document_on_commit(old_document, salary_appraisal.document.storage)
 
             new_data = self._detail(salary_appraisal)
             self.log_action(
                 request=self.request, action='UPDATE', model_name=MODEL_NAME, record_id=pk,
-                changes=self._get_changes(old_data, new_data),
+                changes=self._get_changes(old_data, self._audit_data(salary_appraisal, new_data)),
             )
             return new_data
         except Exception:

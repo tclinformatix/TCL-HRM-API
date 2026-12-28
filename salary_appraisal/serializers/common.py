@@ -1,12 +1,16 @@
 """Small helpers shared by the salary appraisal serializers."""
 
 import logging
+import os
+from types import SimpleNamespace
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
 from service_payroll.models import EmployeeSalaryStructure
+from utils.storage_helpers import delete_field_file
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +72,32 @@ def validate_final_fields_company(data, company_id):
             errors[field] = f"Selected {label} does not belong to the employee's company."
     if errors:
         raise serializers.ValidationError(errors)
+
+
+DOCUMENT_EXTENSIONS = ('pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png')
+DOCUMENT_MAX_SIZE = 10 * 1024 * 1024
+
+
+def validate_supporting_document(value):
+    if not value:
+        return None
+    extension = os.path.splitext(value.name)[1][1:].lower()
+    if extension not in DOCUMENT_EXTENSIONS:
+        raise serializers.ValidationError(f"Invalid file type. Allowed: {', '.join(DOCUMENT_EXTENSIONS)}.")
+    if value.size > DOCUMENT_MAX_SIZE:
+        raise serializers.ValidationError("Document cannot be larger than 10MB.")
+    return value
+
+
+def stored_document_name(obj):
+    """What the audit log keeps: on object storage the URL is signed and differs on every read."""
+    return obj.document.name if obj.document else None
+
+
+def delete_document_on_commit(name, storage):
+    """Django never deletes a replaced file; drop it once no committed row points to it."""
+    if name:
+        transaction.on_commit(lambda: delete_field_file(SimpleNamespace(name=name, storage=storage)))
 
 
 class SignatoryReadMixin:
