@@ -1,0 +1,268 @@
+{
+  "/api/core_hr/document-category/": {
+    "reason": "HTTP 500 from the document module",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a JSON list",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": false
+  },
+  "/api/core_hr/document-category/search-document-category/": {
+    "reason": "HTTP 500 from the document module",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a JSON list of matching categories",
+    "actual_result": "HTTP 500: \"Search failed\" - \"Field name `document_description` is not valid for model `DocumentCategory`\"",
+    "strict": false
+  },
+  "/api/core_hr/document-generations/": {
+    "reason": "HTTP 500 from the document module",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a JSON list",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": false
+  },
+  "/api/core_hr/document-recieved/": {
+    "reason": "HTTP 500 from the document module",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a JSON list",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": false
+  },
+  "/api/core_hr/document-request/": {
+    "reason": "HTTP 500 from the document module",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a JSON list",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": false
+  },
+  "/api/core_hr/document-type/": {
+    "reason": "HTTP 500 from the document module",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a JSON list",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": false
+  },
+  "/api/core_hr/document-types/": {
+    "reason": "HTTP 500 from the document module",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a JSON list",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": false
+  },
+  "/api/service_payroll/employee-allowances/fetch-by-employee/": {
+    "reason": "HTTP 500 when employee_id is missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 naming the missing employee_id",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": true
+  },
+  "/api/service_payroll/employee-deductions/fetch-by-employee/": {
+    "reason": "HTTP 500 when employee_id is missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 naming the missing employee_id",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-runs/payroll-employees/": {
+    "reason": "HTTP 500 when payroll_run_id or the fiscal years are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400: Payroll Run ID is required",
+    "actual_result": "HTTP 500: \"Failed to fetch employee in payroll run: Payroll Run ID is required\"",
+    "strict": true
+  },
+  "/api/service_payroll/tax/employee-tax-details/": {
+    "reason": "HTTP 500 when payroll_run_id or the fiscal years are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400: payroll_run_id is required",
+    "actual_result": "HTTP 500: \"Failed to fetch employee tax details: payroll_run_id is required.\"",
+    "strict": true
+  },
+  "/api/service_payroll/tax/employee-with-tax/": {
+    "reason": "HTTP 500 when payroll_run_id or the fiscal years are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400: payroll_run_id is required",
+    "actual_result": "HTTP 500: \"Failed to fetch employees with tax: payroll_run_id is required.\"",
+    "strict": true
+  },
+  "/api/service_payroll/tax/fiscal-year-summary/": {
+    "reason": "HTTP 500 when payroll_run_id or the fiscal years are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400: both fiscal years are required",
+    "actual_result": "HTTP 500: \"Failed to fetch fiscal year summary: Both fiscal_start_year and fiscal_end_year ...\"",
+    "strict": true
+  },
+  "/api/service_payroll/tax/export-employee-tax-details/": {
+    "reason": "HTTP 500 when payroll_run_id or the fiscal years are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 naming the missing values",
+    "actual_result": "HTTP 500: \"Failed to export employee tax details: Both payroll_run_id and employee ... \"",
+    "strict": true
+  },
+  "/api/service_payroll/tax/export-fiscal-year-summary/": {
+    "reason": "HTTP 500 when payroll_run_id or the fiscal years are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400: both fiscal years are required",
+    "actual_result": "HTTP 500: \"Failed to export fiscal year summary: Both fiscal_start_year and fiscal_end_year ...\"",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-runs/verify/": {
+    "reason": "HTTP 500 when the payroll run is not found, should be 404",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 404 (or 400) when there is no payroll run to verify",
+    "actual_result": "HTTP 500: \"Failed to verify payroll run: Requested object was not found.\"",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-runs/verify/excluded/": {
+    "reason": "HTTP 500 when the payroll run is not found, should be 404",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 404 (or 400) when there is no payroll run",
+    "actual_result": "HTTP 500: \"Failed to fetch excluded payroll employees: Requested object was not found.\"",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-runs/get-tax-report-by-location/": {
+    "reason": "HTTP 500: cannot access local variable",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with the tax report, or HTTP 400 naming what is missing",
+    "actual_result": "HTTP 500: \"Failed to generate tax report: cannot access local variable ...\"",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-runs/export-main-report/": {
+    "reason": "HTTP 500: cannot access local variable",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a file, or HTTP 400 naming what is missing",
+    "actual_result": "HTTP 500: \"Failed to retrieve payroll run information: cannot access local variable ...\"",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-runs/export-payroll/": {
+    "reason": "HTTP 500: cannot access local variable",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a file, or HTTP 400 naming what is missing",
+    "actual_result": "HTTP 500: \"Export failed: cannot access local variable 'payroll_run' where it is not associated with a value\"",
+    "strict": true
+  },
+  "/api/service_permission/feature/get-model-history/": {
+    "reason": "HTTP 500 from permission model history",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with the change history",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": true
+  },
+  "/api/service_permission/role/get-model-history/": {
+    "reason": "HTTP 500 from permission model history",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with the change history",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": true
+  },
+  "/api/service_permission/user-permission/get-model-history/": {
+    "reason": "HTTP 500 from permission model history",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with the change history",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": true
+  },
+  "/api/service_permission/user-role/get-model-history/": {
+    "reason": "HTTP 500 from permission model history",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with the change history",
+    "actual_result": "HTTP 500 with an empty response body",
+    "strict": true
+  },
+  "/api/employee/employee/employee-custom-range-excel/": {
+    "reason": "HTTP 500 when the dates or employee are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 naming the missing employee and dates",
+    "actual_result": "HTTP 500: \"Error exporting employee custom range attendance: employee_id, start_date, end_date, ...\"",
+    "strict": true
+  },
+  "/api/employee/employee/employee-custom-range-pdf/": {
+    "reason": "HTTP 500 when the dates or employee are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 naming the missing employee and dates",
+    "actual_result": "HTTP 500: \"Error exporting employee custom range attendance: employee_id, start_date, end_date, ...\"",
+    "strict": true
+  },
+  "/api/service_attendance/attendance-records/employee-custom-range-excel/": {
+    "reason": "HTTP 500 when the dates or employee are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 naming the missing employee and dates",
+    "actual_result": "HTTP 500: \"Error exporting employee custom range attendance: employee_id, start_date, end_date, ...\"",
+    "strict": true
+  },
+  "/api/service_attendance/attendance-records/employee-custom-range-pdf/": {
+    "reason": "HTTP 500 when the dates or employee are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 naming the missing employee and dates",
+    "actual_result": "HTTP 500: \"Error exporting employee custom range attendance: employee_id, start_date, end_date, ...\"",
+    "strict": true
+  },
+  "/api/service_attendance/attendance-records/company-monthly-calendar-pdf/": {
+    "reason": "HTTP 500 when the dates or employee are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400: all parameters are required",
+    "actual_result": "HTTP 500: \"Error exporting company monthly attendance: All parameters are required\"",
+    "strict": true
+  },
+  "/api/service_leave_management/leave-management/download_leave_request_summary/": {
+    "reason": "HTTP 500 when the dates or employee are missing, should be 400",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400: a date or date range is required",
+    "actual_result": "HTTP 500: \"Either selected_date or date range required\"",
+    "strict": true
+  },
+  "/api/service_attendance/attendance-records/company-daily-excel/": {
+    "reason": "HTTP 500: tuple indices must be integers or slices",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a file, or HTTP 400 naming what is missing",
+    "actual_result": "HTTP 500: \"Error exporting company attendance: tuple indices must be integers or slices, not ...\"",
+    "strict": true
+  },
+  "/api/service_attendance/attendance-records/company-daily-pdf/": {
+    "reason": "HTTP 500: tuple indices must be integers or slices",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a file, or HTTP 400 naming what is missing",
+    "actual_result": "HTTP 500: \"Error exporting company attendance: tuple indices must be integers or slices, not ...\"",
+    "strict": true
+  },
+  "/api/service_attendance/attendance-records/company-monthly-summary-excel/": {
+    "reason": "HTTP 500: tuple indices must be integers or slices",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a file, or HTTP 400 naming what is missing",
+    "actual_result": "HTTP 500: \"Error exporting company attendance: tuple indices must be integers or slices, not ...\"",
+    "strict": true
+  },
+  "/api/service_attendance/attendance-records/company-monthly-summary-pdf/": {
+    "reason": "HTTP 500: tuple indices must be integers or slices",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a file, or HTTP 400 naming what is missing",
+    "actual_result": "HTTP 500: \"Error exporting company attendance: tuple indices must be integers or slices, not ...\"",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-records/bulk/template/csv/": {
+    "reason": "HTTP 500 instead of 400 when a bulk template has no payroll run",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 saying a payroll run is required",
+    "actual_result": "HTTP 500: \"Could not build the template: Open the bulk update from a payroll ...\"",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-records/bulk/template/excel/": {
+    "reason": "HTTP 500 instead of 400 when a bulk template has no payroll run",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 saying a payroll run is required",
+    "actual_result": "HTTP 500: \"Could not build the template: Open the bulk update from a payroll ...\"",
+    "strict": true
+  },
+  "/api/service_payroll/payroll-records/bulk/template/json/": {
+    "reason": "HTTP 500 instead of 400 when a bulk template has no payroll run",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 400 saying a payroll run is required",
+    "actual_result": "HTTP 500: \"Could not build the template: Open the bulk update from a payroll ...\"",
+    "strict": true
+  },
+  "/api/service_attendance/attendance-records/": {
+    "reason": "no answer within 30 seconds without filters (depends on the amount of data)",
+    "request": "GET with company_id and page_size only, signed in as HR",
+    "expected_result": "HTTP 200 with a JSON list within 30 seconds",
+    "actual_result": "No answer within 30 seconds (read timeout)",
+    "strict": false
+  }
+}

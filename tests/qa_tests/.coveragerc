@@ -1,0 +1,8 @@
+[run]
+source = core
+omit = core/contract_registry.py
+
+[report]
+# Floor, not a target: most of core/ needs a live backend and is covered by the system tests.
+fail_under = 25
+skip_empty = true

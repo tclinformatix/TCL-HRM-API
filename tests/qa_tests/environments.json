@@ -1,0 +1,17 @@
+{
+  "old": {
+    "frontend": "http://localhost:3000",
+    "backend": "http://127.0.0.1:8000",
+    "erp": "http://127.0.0.1:4000"
+  },
+  "new": {
+    "frontend": "http://localhost:3001",
+    "backend": "http://127.0.0.1:8000",
+    "erp": "http://127.0.0.1:4000"
+  },
+  "staging": {
+    "frontend": "https://staging-hrm.tclinformatix.com",
+    "backend": "https://staging-hrm-api.tclinformatix.com",
+    "erp": "https://staging-erp-api.tclinformatix.com"
+  }
+}

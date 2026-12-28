@@ -1,0 +1,35 @@
+# Secrets: only the example file is committed
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-unit/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+# Coverage
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Test results, written again on every run
+reports/
+full-test-result.md
+test-results/
+*.log
+
+# Records a run could not delete
+.cleanup/
+
+# Editors and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
