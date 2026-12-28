@@ -379,6 +379,7 @@ class HRSalaryAppraisalUtils(_SalaryAppraisalUtils):
     def _push_erp_signatory(self, salary_appraisal):
         employee = salary_appraisal.employee
         ERPSignatoryClient().create_approvals(
+            replace_stale=True,
             task_type=SIGNATORY_TASK_TYPE,
             hrm_object_id=salary_appraisal.pk,
             company_id=salary_appraisal.company_id,

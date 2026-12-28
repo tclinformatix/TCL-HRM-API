@@ -131,15 +131,9 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             PrivateUserData.can_action(self.request,employee.employee_company.pk,employee.employee_working_location_id)
             leave_policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(employee,year,include_details=True,allow_finished_leave_balance=True)
 
-            # One query for every policy's balance instead of one per policy.
-            balance_map = {
-                balance.leave_policy_id: balance
-                for balance in EmployeeLeaveBalance.objects.select_related('leave_policy').filter(
-                    employee=employee,
-                    year=year,
-                    leave_policy__id__in=[policy.get('id') for policy in leave_policies],
-                )
-            }
+            # A policy the employee has not used yet has no row; the page keys its cards by
+            # `id`, so such a policy reports a unique `policy-<policy id>` instead.
+            balance_map = ServiceLeaveManagementUtils.leave_balances_by_policy(employee, year)
 
             data = []
             for policy in leave_policies:
@@ -153,7 +147,7 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                         employee, employee_leave_balance.leave_policy, year
                     )
                     data.append({
-                        'id':employee_leave_balance.id,
+                        'id':employee_leave_balance.id or f"policy-{policy.get('id')}",
                         'year':employee_leave_balance.year,
                         'policy_name':policy.get('leave_type'),
                         'total_used_days':employee_leave_balance.total_used_days,

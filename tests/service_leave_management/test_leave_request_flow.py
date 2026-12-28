@@ -28,6 +28,8 @@ from service_leave_management.models import (
     LeaveRequestApproval,
 )
 
+from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
+
 from ..dashboard_test_cases.test_workspace_foundation import WorkspaceTestBase
 
 API = '/api/service_leave_management/'
@@ -576,6 +578,78 @@ class LeavePolicyRulesTest(LeaveFlowTestBase):
 
         self.assertEqual(response.status_code, 400)
         self.assertTrue(CompanyLeavePolicy.objects.filter(pk=self.casual.pk).exists())
+
+
+class PolicyAddedAfterHiringTest(LeaveFlowTestBase):
+    """Balance rows are made at hiring; a policy created later is still offered."""
+
+    def setUp(self):
+        super().setUp()
+        self.added = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Added Leave', leave_days_per_year=30,
+        )
+        self.layer(self.added, 1, self.first_approver)
+
+    def offered(self, year=None, **options):
+        policies = ServiceLeaveManagementUtils.get_employee_eligible_leave_policies(
+            self.subject, year or self.year, **options,
+        )
+        return {policy['id']: policy['available_leave_days'] for policy in policies}
+
+    def test_it_is_offered_with_its_full_days_and_nothing_is_written(self):
+        before = EmployeeLeaveBalance.objects.count()
+
+        self.assertEqual(self.offered()[self.added.pk], 30)
+        self.assertEqual(EmployeeLeaveBalance.objects.count(), before)
+
+    def test_the_request_form_lists_it(self):
+        response = self.api(self.subject_user).get(
+            f'{SELF}utils/', {'leave': 'true', 'company_id': self.alpha.pk})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertIn('Added Leave', str(response.data))
+
+    def test_it_can_be_requested(self):
+        self.requested(0, 1, policy=self.added)
+
+        self.assertEqual(self.balance(self.added).leave_balance, 30)
+
+    def test_the_balance_tab_shows_it_with_a_unique_id(self):
+        response = self.api(self.subject_user).get(f'{SELF}leave-balance/', {'year': self.year})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        rows = {row['policy_name']: row for row in response.data}
+        self.assertEqual(rows['Added Leave']['usable_leave_days'], 30)
+        self.assertEqual(rows['Added Leave']['id'], f'policy-{self.added.pk}')
+
+    def test_a_used_up_policy_is_not_offered(self):
+        self.seed_balance(used=30, policy=self.added)
+
+        self.assertNotIn(self.added.pk, self.offered())
+
+    def test_a_past_year_without_a_row_is_not_invented(self):
+        past = timezone.localdate().year - 1
+
+        self.assertNotIn(self.added.pk, self.offered(past, allow_finished_leave_balance=True))
+
+    def test_special_leave_waits_until_the_untouched_policy_is_used(self):
+        special = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Special', leave_days_per_year=5, is_special_leave=True,
+        )
+        self.seed_balance(used=10)
+        self.assertNotIn(special.pk, self.offered())
+        self.assertFalse(ServiceLeaveManagementUtils.has_no_regular_leave_balance(self.subject, self.year))
+
+        self.seed_balance(used=30, policy=self.added)
+        self.assertIn(special.pk, self.offered())
+        self.assertTrue(ServiceLeaveManagementUtils.has_no_regular_leave_balance(self.subject, self.year))
+
+    def test_earned_leave_without_a_row_is_not_offered(self):
+        earned = CompanyLeavePolicy.objects.create(
+            company=self.alpha, leave_type='Earned', leave_days_per_year=10, include_earned_leave=True,
+        )
+
+        self.assertNotIn(earned.pk, self.offered(allow_finished_leave_balance=True))
 
 
 class LeaveBalanceRulesTest(LeaveFlowTestBase):

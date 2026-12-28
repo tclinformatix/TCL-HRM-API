@@ -3082,9 +3082,12 @@ class EmployeeLoanSerializer(SignatoryBridgeMixin, serializers.ModelSerializer):
             'reason', 'purpose', 'purpose_display',
             'remarks', 'created_at', 'updated_at','created_by_info','updated_by_info'
         ]
+        # Status, approver and money recovered are set by the signatory callback, the
+        # disbursement and payroll. Writable, they let a request approve itself.
         read_only_fields = [
             'id', 'remaining_balance', 'approved_at', 'created_at', 'updated_at',
-            'employee_name', 'loan_type_name','installment_amount'
+            'employee_name', 'loan_type_name','installment_amount',
+            'status', 'approved_by', 'total_paid',
         ]
 
     def get_updated_by_info(self,obj):
@@ -3786,7 +3789,12 @@ class SalaryAdvanceSerializer(SignatoryBridgeMixin, serializers.ModelSerializer)
             'disbursed_total', 'outstanding_to_disburse', 'conversion',
             'converted_amount', 'converted_at',
         ]
-        read_only_fields = ['installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at']
+        # Status, approver, recovery and conversion are set by the signatory callback, the
+        # disbursement and payroll. Writable, they let a request approve itself.
+        read_only_fields = [
+            'installment_amount', 'remaining_balance', 'approved_at', 'created_at', 'updated_at',
+            'status', 'approved_by', 'total_recovered', 'converted_amount', 'converted_at',
+        ]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

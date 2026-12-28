@@ -483,7 +483,8 @@ class MyRegularizationUtils(AuditLogMixin):
 
     @transaction.atomic
     def submit(self,regularization_id,all_false=False):
-        instance = AttendanceRegularizationRequest.objects.select_related('employee','employee__employee_company').get(pk=regularization_id)
+        # Locked: a second submit must wait, or it would archive the chain this one creates.
+        instance = AttendanceRegularizationRequest.objects.select_for_update(of=('self',)).select_related('employee','employee__employee_company').get(pk=regularization_id)
         if instance.employee.employee_id != self.request.user.username:
             raise ValidationError("Permission Denied")
         PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
@@ -513,6 +514,7 @@ class MyRegularizationUtils(AuditLogMixin):
         department_heads = regularization_request._get_department_heads(employee) or []
         department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
+            replace_stale=True,
             task_type='attendance_regularization_request',
             hrm_object_id=regularization_request.pk,
             company_id=company.id,

@@ -61,7 +61,8 @@ class SalaryAdvanceUtils:
 
     @transaction.atomic
     def submit(self,salary_advance_id,all_false=False):
-        salary_advance = SalaryAdvance.objects.select_related(
+        # Locked: a second submit must wait, or it would archive the chain this one creates.
+        salary_advance = SalaryAdvance.objects.select_for_update(of=('self',)).select_related(
             'employee', 'employee__employee_company'
         ).get(pk=salary_advance_id)
         PrivateUserData.can_action(self.request,salary_advance.employee.employee_company.pk)
@@ -113,6 +114,7 @@ class SalaryAdvanceUtils:
         department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
         project_manager_ids = [p.employee_id for p in project_managers if p.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
+            replace_stale=True,
             task_type='salary_advance',
             hrm_object_id=salary_advance.pk,
             company_id=company.id,

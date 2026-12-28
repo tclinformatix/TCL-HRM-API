@@ -216,7 +216,7 @@ class ERPSignatoryClient:
                           auto_approve_by_submitter=False,
                           line_manager_employee_ids=None, department_head_employee_ids=None,
                           project_manager_employee_ids=None,
-                          status='pending', payload=None):
+                          status='pending', payload=None, replace_stale=False):
         """
         line_manager_employee_ids / department_head_employee_ids /
         project_manager_employee_ids: who HRM resolved as the current line
@@ -229,6 +229,12 @@ class ERPSignatoryClient:
         ERP's side synchronously, in this same call — there's no separate
         "push the snapshot first" step, since that would depend on the async
         outbox delivery landing before this call runs, which isn't guaranteed.
+
+        replace_stale: archive a chain ERP already holds under this id instead of
+        refusing. ERP knows a record only by (task_type, hrm_object_id), so a chain left
+        by an earlier record with the same id, or by a submit HRM rolled back, blocks a
+        new one. Pass True only while holding the row lock on a record that is still a
+        draft: then no chain found can belong to a live submission.
         """
         body = {
             'task_type': task_type,
@@ -241,6 +247,7 @@ class ERPSignatoryClient:
             'project_manager_employee_ids': project_manager_employee_ids or [],
             'status': status,
             'payload': payload or {},
+            'replace_stale': replace_stale,
         }
         return self._call('post', 'sync_consumer/hrm-signatory/create-approvals/', data=body)
 

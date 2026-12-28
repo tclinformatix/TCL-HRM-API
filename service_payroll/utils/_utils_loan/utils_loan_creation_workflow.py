@@ -138,7 +138,8 @@ class LoanUtils:
 
     @transaction.atomic
     def submit(self,loan_id,all_false=False):
-        instance = EmployeeLoan.objects.select_related('employee','employee__employee_company').get(pk=loan_id)
+        # Locked: a second submit must wait, or it would archive the chain this one creates.
+        instance = EmployeeLoan.objects.select_for_update(of=('self',)).select_related('employee','employee__employee_company').get(pk=loan_id)
         PrivateUserData.can_action(self.request,instance.employee.employee_company.pk)
         if instance.status != 'DRAFT':
             raise ValidationError('Only draft status can be submitted')
@@ -171,6 +172,7 @@ class LoanUtils:
         department_head_ids = [h.employee_id for h in department_heads if h.pk != employee.pk]
         project_manager_ids = [p.employee_id for p in project_managers if p.pk != employee.pk]
         ERPSignatoryClient().create_approvals(
+            replace_stale=True,
             task_type='employee_loan',
             hrm_object_id=employee_loan.pk,
             company_id=company.id,

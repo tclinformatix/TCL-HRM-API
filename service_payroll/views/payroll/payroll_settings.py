@@ -48,7 +48,10 @@ class PayrollSettingsViewSet(AuditLogMixin, viewsets.ViewSet):
         if not company_id:
             return Response({'error':"Company ID is required"},status=status.HTTP_400_BAD_REQUEST)
         PrivateUserData.can_action(self.request,company_id)
-        payroll_settings = PayrollSettings.objects.get(company__id=company_id)
+        payroll_settings = PayrollSettings.objects.filter(company__id=company_id).first()
+        if payroll_settings is None:
+            # A new company has none until HR saves them; the page opens an empty form on 404.
+            return Response({"error": "Payroll settings not found"}, status=status.HTTP_404_NOT_FOUND)
         serializer = PayrollSettingsSerializer(payroll_settings)
         self.log_action(
             request=request,

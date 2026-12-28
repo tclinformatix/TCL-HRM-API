@@ -111,6 +111,7 @@ class SelfServiceFlowTest(EmployeeInvestmentTestBase):
         investment.refresh_from_db()
         self.assertEqual(investment.declaration_status, 'Pending')
         kwargs = client.return_value.create_approvals.call_args.kwargs
+        self.assertIs(kwargs['replace_stale'], True)
         self.assertEqual(kwargs['task_type'], 'employee_investment')
         self.assertEqual(kwargs['hrm_object_id'], investment.pk)
         self.assertEqual(kwargs['submitter_employee_id'], self.subject.employee_id)

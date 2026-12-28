@@ -280,6 +280,36 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         return max(0, available - pending_days)
 
     @staticmethod
+    def leave_balances_by_policy(employee, year):
+        """The employee's balance for each active policy in `year`, keyed by policy id.
+
+        Rows are created at hiring, so a policy added later (or a new year) has none
+        until it is first used. For the current year onwards such a regular policy gets
+        an unsaved balance holding its full entitlement, which is what a request against
+        it is checked with. Earned leave (granted by accrual), special leave and past
+        years only report rows that exist. Nothing is written.
+        """
+        from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
+
+        balances = {
+            balance.leave_policy_id: balance
+            for balance in EmployeeLeaveBalance.objects.select_related('leave_policy').filter(
+                employee=employee, year=year, leave_policy__is_active=True,
+            )
+        }
+        if year >= timezone.now().year:
+            untouched = CompanyLeavePolicy.objects.filter(
+                company=employee.employee_company, is_active=True,
+                include_earned_leave=False, is_special_leave=False,
+            ).exclude(pk__in=balances)
+            for policy in untouched:
+                balances[policy.pk] = EmployeeLeaveBalance(
+                    employee=employee, leave_policy=policy, year=year,
+                    leave_balance=policy.leave_days_per_year or 0,
+                )
+        return balances
+
+    @staticmethod
     def has_usable_regular_leave(employee, year=None):
         """Whether the employee can still book regular (non-special) leave in `year`.
 
@@ -290,17 +320,11 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         ignored inactive policies -- so a policy could be hidden from the picker
         while the API would have accepted it, or offered and then rejected.
         """
-        from service_leave_management.models import EmployeeLeaveBalance
-
         year = ServiceLeaveManagementUtils.resolve_year(year)
-        balances = EmployeeLeaveBalance.objects.select_related('leave_policy').filter(
-            employee=employee,
-            year=year,
-            leave_policy__is_special_leave=False,
-            leave_policy__is_active=True,
-        )
-        for balance in balances:
+        for balance in ServiceLeaveManagementUtils.leave_balances_by_policy(employee, year).values():
             policy = balance.leave_policy
+            if policy.is_special_leave:
+                continue
             if policy.include_earned_leave:
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(
                     employee,
@@ -946,17 +970,12 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
             )
 
     def get_employee_eligible_leave_policies(employee,year=None,include_details=False,allow_finished_leave_balance=False):
-        from ..models import EmployeeLeaveBalance,CompanyLeavePolicy
+        from ..models import CompanyLeavePolicy
 
         current_year = ServiceLeaveManagementUtils.resolve_year(year)
 
         policies = CompanyLeavePolicy.objects.filter(company=employee.employee_company,is_active=True)
-        balances = EmployeeLeaveBalance.objects.filter(employee=employee,year=current_year,leave_policy__is_active=True).select_related('leave_policy')
-
-        balance_map = {
-            balance.leave_policy_id: balance
-            for balance in balances
-        }
+        balance_map = ServiceLeaveManagementUtils.leave_balances_by_policy(employee, current_year)
         eligible_policies = []
         # Same rule the creation path gates special leave on, so a policy is never
         # offered here and then refused on submit, or hidden here when it would be
