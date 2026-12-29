@@ -22,7 +22,7 @@ from django.test import TransactionTestCase, override_settings
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
-from business_company.models import Company
+from business_company.models import Company, CompanyLocation
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import (
     ERPVoucherReference, EmployeeLoan, LoanDisbursement, LoanInstallmentSchedule, LoanRepayment,
@@ -961,3 +961,51 @@ class ConcurrentReceiptTests(TransactionTestCase):
         loan.refresh_from_db()
         self.assertEqual((loan.remaining_balance, loan.total_paid), (D(0), D(12000)))
         self.assertEqual(LoanSettlementReceipt.objects.count(), 1)
+
+
+class SubmitCallbackTests(TransactionTestCase):
+    """ERP calls back about a submission before it answers it."""
+
+    def test_the_callback_does_not_wait_for_the_submit_that_caused_it(self):
+        company = Company.objects.create(name='Callback Co', short_name='CB')
+        location = CompanyLocation.objects.create(
+            company=company, name='Site', short_name='S', location_id_prefix='S',
+            address_line1='1 Road', city='Dhaka', country='BD')
+        employee = EmployeeBasicInformation.objects.create(
+            employee_id='CB1', employee_first_name='C', employee_last_name='B',
+            employee_company=company, employee_working_location=location)
+        loan = EmployeeLoan.objects.create(
+            employee=employee, loan_amount=D(12000), remaining_balance=D(12000),
+            loan_type=LoanType.objects.create(company=company, loan_name='P', loan_code='P'),
+            interest_rate=D(0), loan_date=date(2024, 6, 1), repayment_start_date=date(2024, 7, 1),
+            total_installments=12, installment_amount=D(1000), status='DISBURSED')
+        settlement = LoanSettlement.objects.create(
+            loan=loan, amount=D(12000), settlement_date=date(2025, 1, 1), status='DRAFT')
+        client = APIClient()
+        client.force_authenticate(User.objects.create_superuser(
+            username='CB1', password='x', email='cb1@test.com'))
+
+        def callback():
+            try:
+                with connections['default'].cursor() as cursor:
+                    # Fail rather than hang if it needs a lock the submit holds.
+                    cursor.execute("SET lock_timeout = '2s'")
+                LoanSettlementSignatoryHandler().on_layer_advanced(
+                    settlement.pk, [{'employee_id': 'CB2'}], {})
+            finally:
+                connections.close_all()
+
+        def create_approvals(**kwargs):
+            # Another connection, as ERP's request to HRM is, while submit() waits.
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(callback).result()
+
+        with mock.patch(f'{MODULE}.workflow.ERPSignatoryClient') as erp, \
+                mock.patch(f'{MODULE}.notifications.send') as send:
+            erp.return_value.create_approvals.side_effect = create_approvals
+            response = client.post(f'{URL}{settlement.pk}/submit/')
+
+        self.assertEqual(response.status_code, 200, response.data)
+        send.assert_called_once()
+        settlement.refresh_from_db()
+        self.assertEqual(settlement.status, 'PENDING')

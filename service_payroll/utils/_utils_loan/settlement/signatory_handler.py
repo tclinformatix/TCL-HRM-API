@@ -51,17 +51,23 @@ class LoanSettlementSignatoryHandler(SignatoryTaskHandler):
         return None
 
     def on_layer_advanced(self, hrm_object_id, pending_approvers, payload):
-        with transaction.atomic():
-            settlement = self._get(hrm_object_id, lock=True)
-            if not settlement:
-                return
-            if settlement.status == 'REJECTED':
-                if self._blocked(settlement):
-                    self.refuse(TASK_TYPE, hrm_object_id, 'layer', settlement.status,
-                                self._blocked(settlement))
+        # ERP calls this while submit() still holds the row lock and waits for ERP's answer,
+        # so locking here unconditionally deadlocks the two services until they time out.
+        settlement = self._get(hrm_object_id)
+        if not settlement:
+            return
+        if settlement.status == 'REJECTED':
+            with transaction.atomic():
+                settlement = self._get(hrm_object_id, lock=True)
+                if not settlement:
                     return
-                settlement.status = 'PENDING'
-                settlement.save(update_fields=['status', 'updated_at'])
+                if settlement.status == 'REJECTED':
+                    blocked = self._blocked(settlement)
+                    if blocked:
+                        self.refuse(TASK_TYPE, hrm_object_id, 'layer', settlement.status, blocked)
+                        return
+                    settlement.status = 'PENDING'
+                    settlement.save(update_fields=['status', 'updated_at'])
 
         employee = settlement.loan.employee
         for approver in pending_approvers:
