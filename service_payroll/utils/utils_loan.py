@@ -549,7 +549,7 @@ class LoanAnalytics:
         # Only a loan actually in recovery has upcoming payments to project — an approved
         # loan that has not been disbursed is not being deducted from anyone's salary yet.
         if loan.status in EmployeeLoan.RECOVERABLE_STATUSES and loan.remaining_balance > 0:
-            remaining_installments = loan.total_installments - repayments.count()
+            remaining_installments = loan.total_installments - loan.installments_paid
 
             if remaining_installments > 0:
                 last_repayment = repayments.last()
@@ -897,7 +897,7 @@ def get_loans_for_payroll_processing(pay_period_id: int) -> List[Dict]:
 
         # If payment is due within this pay period
         if pay_period.start_date <= next_due_date <= pay_period.end_date:
-            remaining_installments = loan.total_installments - loan.repayments.count()
+            remaining_installments = loan.total_installments - loan.installments_paid
 
             if remaining_installments > 0:
                 installment_amount = loan.remaining_balance / remaining_installments
@@ -909,7 +909,7 @@ def get_loans_for_payroll_processing(pay_period_id: int) -> List[Dict]:
                     'deduction_amount': installment_amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP),
                     'due_date': next_due_date,
                     'remaining_balance': loan.remaining_balance,
-                    'installment_number': loan.repayments.count() + 1
+                    'installment_number': loan.installments_paid + 1
                 })
 
     return loan_deductions
@@ -940,6 +940,7 @@ def create_loan_repayment_from_payroll(
         amount_paid=amount_paid,
         principal_amount=principal_amount,
         interest_amount=interest_amount,
+        source=LoanRepayment.SOURCE_PAYROLL,
         remarks=f'Payroll deduction - Pay Period: {pay_period.period_name}'
     )
 

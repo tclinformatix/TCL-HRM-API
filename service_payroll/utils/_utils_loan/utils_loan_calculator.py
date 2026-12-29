@@ -16,6 +16,30 @@ from ...serializers import (
 from ..utils_loan import LoanCalculator, LoanEligibilityChecker
 
 
+def add_open_loans(builder):
+    """The company's loans that still have a balance to settle, for a picker."""
+    builder.require_company()
+    builder.add_queryset(
+        key="loans",
+        queryset=EmployeeLoan.objects.filter(
+            employee__employee_company_id=builder.company_id,
+            employee__employee_working_location__in=builder.user_locations,
+            status__in=EmployeeLoan.RECOVERABLE_STATUSES,
+            remaining_balance__gt=0,
+        ).order_by('-loan_date', '-pk'),
+        values=[
+            "id", "employee__employee_id", "employee__employee_first_name",
+            "employee__employee_middle_name", "employee__employee_last_name",
+            "loan_type__loan_name", "remaining_balance", "status",
+        ],
+        search=builder.request.query_params.get("loan_search"),
+        search_fields=[
+            "employee__employee_id", "employee__employee_first_name",
+            "employee__employee_last_name", "loan_type__loan_name",
+        ],
+    )
+
+
 class LoanCalculatorUtils:
 
     def __init__(self, request):
@@ -45,26 +69,7 @@ class LoanCalculatorUtils:
         if loan_type == "true":
             builder.add_loan_type(active_only=True)
         if loan == "true":
-            builder.require_company()
-            builder.add_queryset(
-                key="loans",
-                # Only loans that still have a balance to settle.
-                queryset=EmployeeLoan.objects.filter(
-                    employee__employee_company_id=builder.company_id,
-                    employee__employee_working_location__in=builder.user_locations,
-                    status__in=EmployeeLoan.RECOVERABLE_STATUSES,
-                ).order_by('-loan_date'),
-                values=[
-                    "id", "employee__employee_id", "employee__employee_first_name",
-                    "employee__employee_middle_name", "employee__employee_last_name",
-                    "loan_type__loan_name", "remaining_balance", "status",
-                ],
-                search=self.request.query_params.get("loan_search"),
-                search_fields=[
-                    "employee__employee_id", "employee__employee_first_name",
-                    "employee__employee_last_name", "loan_type__loan_name",
-                ],
-            )
+            add_open_loans(builder)
         return builder.build()
 
     def calculate_installment(self):
@@ -141,6 +146,11 @@ class LoanCalculatorUtils:
         if loan.status not in EmployeeLoan.RECOVERABLE_STATUSES:
             raise ValidationError("Only a disbursed or active loan can be settled early.")
 
-        return LoanCalculator.calculate_early_settlement_amount(
-            loan, data['settlement_date'], data['penalty_rate']
-        )
+        from service_payroll.utils._utils_loan.settlement.quote import build_quote
+        return {
+            **LoanCalculator.calculate_early_settlement_amount(
+                loan, data['settlement_date'], data['penalty_rate']
+            ),
+            # What a settlement request would actually be for, under the company's policy.
+            'settlement_quote': build_quote(loan, data['settlement_date']).as_dict(),
+        }

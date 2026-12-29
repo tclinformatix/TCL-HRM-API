@@ -4,10 +4,14 @@ from rest_framework.test import APITestCase
 from rest_framework import status
 from decimal import Decimal
 from datetime import date, timedelta
+from unittest import mock
 from audit.models import CRUDLog
 from business_company.models import Company, CompanyLocation
 from employee.models import EmployeeBasicInformation
 from service_payroll.models import LoanType, EmployeeLoan, LoanRepayment, PayPeriod
+from service_payroll.utils._utils_loan.settlement.signatory_handler import (
+    LoanSettlementSignatoryHandler,
+)
 
 User = get_user_model()
 
@@ -287,134 +291,17 @@ class LoanRepaymentViewSetTestCase(BaseLoanAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
 
-    def test_create_repayment(self):
-        """Test creating a new repayment"""
-        url = '/api/service_payroll/loan-repayments/create/'
-        data = {
-            'loan': self.employee_loan.id,
-            'pay_period': self.pay_period.id,
-            'repayment_date': date.today().isoformat(),
-            'amount_paid': '1000.00',
-            'principal_amount': '900.00',
-            'interest_amount': '100.00',
-            'remarks': 'Monthly payment'
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Decimal(response.data['amount_paid']), Decimal('1000.00'))
-
-        # Verify loan balance is updated
+    def test_a_repayment_cannot_be_written_directly(self):
+        """These routes moved a balance with no approval and no voucher, and found any
+        company's repayment by id. Settlements replaced them: see test_loan_settlement."""
+        for method, path in (('post', 'create/'), ('put', f'{self.repayment.id}/update/'),
+                             ('delete', f'{self.repayment.id}/delete/')):
+            with self.subTest(path):
+                response = getattr(self.client, method)(
+                    f'/api/service_payroll/loan-repayments/{path}', {}, format='json')
+                self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.employee_loan.refresh_from_db()
-        self.assertEqual(self.employee_loan.total_paid, Decimal('2000.00'))
-        self.assertEqual(self.employee_loan.remaining_balance, Decimal('18000.00'))
-
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'CREATE')
-        self.assertEqual(log.model_name, 'LoanRepayment')
-
-    def test_create_repayment_exceeding_balance(self):
-        """Test creating repayment that exceeds remaining balance"""
-        url = '/api/service_payroll/loan-repayments/create/'
-        data = {
-            'loan': self.employee_loan.id,
-            'repayment_date': date.today().isoformat(),
-            'amount_paid': '25000.00',  # Exceeds remaining balance
-            'principal_amount': '25000.00',
-            'interest_amount': '0.00'
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        # Field errors are flattened into one 'error' string by the view layer.
-        self.assertIn('non_field_errors', str(response.data))
-
-    def test_create_repayment_invalid_amounts(self):
-        """Test creating repayment with invalid amount breakdown"""
-        url = '/api/service_payroll/loan-repayments/create/'
-        data = {
-            'loan': self.employee_loan.id,
-            'repayment_date': date.today().isoformat(),
-            'amount_paid': '1000.00',
-            'principal_amount': '800.00',  # Total doesn't match amount_paid
-            'interest_amount': '100.00'  # 800 + 100 = 900, not 1000
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        # Field errors are flattened into one 'error' string by the view layer.
-        self.assertIn('non_field_errors', str(response.data))
-
-    def test_update_repayment(self):
-        """Test updating a repayment"""
-        url = f'/api/service_payroll/loan-repayments/{self.repayment.id}/update/'
-        data = {
-            'loan': self.employee_loan.id,
-            'pay_period': self.pay_period.id,
-            'repayment_date': date.today().isoformat(),
-            'amount_paid': '1200.00',  # Increased amount
-            'principal_amount': '1080.00',
-            'interest_amount': '120.00',
-            'remarks': 'Updated payment amount'
-        }
-
-        response = self.client.put(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(Decimal(response.data['amount_paid']), Decimal('1200.00'))
-
-        # Verify loan balance is updated correctly
-        self.employee_loan.refresh_from_db()
-        self.assertEqual(self.employee_loan.total_paid, Decimal('1200.00'))  # 1000 - 1000 + 1200
-        self.assertEqual(self.employee_loan.remaining_balance, Decimal('18800.00'))
-
-    def test_delete_repayment(self):
-        """Test deleting a repayment"""
-        repayment_id = self.repayment.id
-        url = f'/api/service_payroll/loan-repayments/{repayment_id}/delete/'
-
-        response = self.client.delete(url)
-
-        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
-
-        # Verify deletion
-        self.assertFalse(LoanRepayment.objects.filter(id=repayment_id).exists())
-
-        # Verify loan balance is updated
-        self.employee_loan.refresh_from_db()
-        self.assertEqual(self.employee_loan.total_paid, Decimal('0.00'))
-        self.assertEqual(self.employee_loan.remaining_balance, Decimal('20000.00'))
-
-        # Check audit log
-        log = CRUDLog.objects.last()
-        self.assertEqual(log.action, 'DELETE')
-        self.assertEqual(log.record_id, str(repayment_id))
-
-    def test_complete_loan_via_repayment(self):
-        """Test that loan status changes to COMPLETED when fully paid"""
-        # Create a repayment that pays off the remaining balance
-        url = '/api/service_payroll/loan-repayments/create/'
-        data = {
-            'loan': self.employee_loan.id,
-            'repayment_date': date.today().isoformat(),
-            'amount_paid': '19000.00',  # Remaining balance
-            'principal_amount': '19000.00',
-            'interest_amount': '0.00'
-        }
-
-        response = self.client.post(url, data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-
-        # Verify loan is marked as completed
-        self.employee_loan.refresh_from_db()
-        self.assertEqual(self.employee_loan.status, 'COMPLETED')
-        self.assertEqual(self.employee_loan.remaining_balance, Decimal('0.00'))
-        self.assertEqual(self.employee_loan.total_paid, Decimal('20000.00'))
+        self.assertEqual(LoanRepayment.objects.filter(loan=self.employee_loan).count(), 1)
 
 
 class LoanBusinessLogicTestCase(BaseLoanAPITestCase):
@@ -602,40 +489,30 @@ class LoanIntegrationTestCase(BaseLoanAPITestCase):
         loan.status = 'DISBURSED'
         loan.save()
 
-        # 3. Make five repayments
-        installment = Decimal('1000.00')
-        for index in range(5):
-            url = '/api/service_payroll/loan-repayments/create/'
-            repayment_data = {
-                'loan': loan_id,
-                'pay_period': self.pay_period.id,
-                'repayment_date': (date.today() + timedelta(days=index * 30)).isoformat(),
-                'amount_paid': str(installment),
-                'principal_amount': str(installment),
-                'interest_amount': '0.00',
-            }
+        # 3. The employee pays half in, then the rest, as two settlements
+        module = 'service_payroll.utils._utils_loan.settlement'
+        voucher = {'journal_entry_id': '1', 'voucher_no': 'JV-1', 'status': 'SUBMITTED'}
+        with mock.patch(f'{module}.workflow.ERPSignatoryClient'), \
+                mock.patch(f'{module}.receipts.ERPAccountingClient') as erp:
+            erp.return_value.post_loan_settlement.return_value = voucher
+            for request, left in (({'settlement_type': 'PARTIAL', 'amount': '5000.00'}, '5000.00'),
+                                  ({'settlement_type': 'FULL'}, '0.00')):
+                base = '/api/service_payroll/loan-settlements/'
+                response = self.client.post(f'{base}create/', {
+                    'loan': loan_id, 'settlement_date': date.today().isoformat(), **request,
+                }, format='json')
+                self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=response.data)
+                base = f"{base}{response.data['id']}/"
+                response = self.client.post(f'{base}submit/')
+                self.assertEqual(response.status_code, status.HTTP_200_OK, msg=response.data)
+                LoanSettlementSignatoryHandler().on_approved(response.data['id'], {})
+                response = self.client.post(f'{base}receive/', {
+                    'payment_method': 'CASH', 'erp_cash_account_id': '1'}, format='json')
+                self.assertEqual(response.status_code, status.HTTP_200_OK, msg=response.data)
+                loan.refresh_from_db()
+                self.assertEqual(loan.remaining_balance, Decimal(left))
 
-            response = self.client.post(url, repayment_data, format='json')
-            self.assertEqual(response.status_code, status.HTTP_201_CREATED,
-                             msg=response.data)
-
-        # 4. Verify the loan balance moved by exactly what was repaid
-        loan.refresh_from_db()
-        self.assertEqual(loan.total_paid, Decimal('5000.00'))
-        self.assertEqual(loan.remaining_balance, Decimal('5000.00'))
-        self.assertEqual(loan.repayments.count(), 5)
-
-        # 5. Pay off the rest, and the loan closes itself
-        for index in range(5):
-            self.client.post('/api/service_payroll/loan-repayments/create/', {
-                'loan': loan_id,
-                'pay_period': self.pay_period.id,
-                'repayment_date': (date.today() + timedelta(days=(index + 5) * 30)).isoformat(),
-                'amount_paid': str(installment),
-                'principal_amount': str(installment),
-                'interest_amount': '0.00',
-            }, format='json')
-
-        loan.refresh_from_db()
-        self.assertEqual(loan.remaining_balance, Decimal('0'))
+        # 4. The loan closes itself
+        self.assertEqual(loan.total_paid, Decimal('10000.00'))
+        self.assertEqual(loan.repayments.count(), 2)
         self.assertEqual(loan.status, 'COMPLETED')

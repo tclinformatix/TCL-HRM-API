@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -9,11 +8,17 @@ from system_manager.utils.audit_log import AuditLogMixin
 from service_payroll.serializers import *
 from system_manager.utils.private_user_data import PrivateUserData
 from manage_permissions.manage_permission_decorators import require_permission
+from system_manager.utils.error_handler import flatten_error
+
+from ...utils._utils_loan.settlement.browser import LoanRepaymentBrowser
 
 
 class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
     """
-    ViewSet for managing loan repayments.
+    Reading loan repayments.
+
+    Nothing here writes one. Payroll records its own at approval, and money paid in directly
+    goes through a loan settlement, which is approved and raises a voucher.
     """
     permission_classes = [IsAuthenticated]
 
@@ -85,128 +90,42 @@ class LoanRepaymentViewSet(AuditLogMixin, viewsets.ViewSet):
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
 
-    @require_permission(['loan-repayments'],['create'])
-    @action(detail=False, methods=['post'])
-    def create_repayment(self, request):
-        """Create a new loan repayment"""
-        serializer = LoanRepaymentSerializer(data=request.data)
+    @require_permission(['loan-repayments'], ['view'])
+    @action(detail=False, methods=['get'])
+    def utils(self, request):
+        return self._answer(lambda: LoanRepaymentBrowser(request).utils())
 
-        if serializer.is_valid():
-            with transaction.atomic():
-                repayment = serializer.save()
+    @require_permission(['loan-repayments'], ['view'])
+    @action(detail=False, methods=['get'])
+    def browse(self, request):
+        """Repayments, filtered and paged by the server."""
+        return self._answer(lambda: LoanRepaymentBrowser(request).browse())
 
-                # Update loan's total_paid and remaining_balance
-                loan = repayment.loan
-                loan.total_paid += repayment.amount_paid
-                loan.remaining_balance = loan.loan_amount - loan.total_paid
+    @require_permission(['loan-repayments'], ['view'])
+    @action(detail=False, methods=['get'])
+    def summary(self, request):
+        return self._answer(lambda: LoanRepaymentBrowser(request).summary())
 
-                # Check if loan is fully paid
-                if loan.remaining_balance <= 0:
-                    loan.status = 'COMPLETED'
-                    loan.remaining_balance = Decimal('0')
+    @require_permission(['loan-repayments'], ['view'])
+    @action(detail=False, methods=['get'])
+    def open_loans(self, request):
+        """Loans still owed, with arrears and any settlement under way."""
+        return self._answer(lambda: LoanRepaymentBrowser(request).open_loans())
 
-                loan.save()
-
-                # Log the create action
-                self.log_action(
-                    request=request,
-                    action='CREATE',
-                    model_name='LoanRepayment',
-                    record_id=str(repayment.id),
-                    changes=serializer.data
-                )
-
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    @require_permission(['restricted'],['view'])
-    @action(detail=True, methods=['put'])
-    def update_repayment(self, request, pk=None):
-        """Update a loan repayment"""
+    @require_permission(['loan-repayments'], ['export'])
+    @action(detail=False, methods=['get'])
+    def export(self, request):
         try:
-            repayment = get_object_or_404(LoanRepayment, pk=pk)
-
-            # Get old data for change tracking
-            old_data = LoanRepaymentSerializer(repayment).data
-            old_amount = repayment.amount_paid
-
-            serializer = LoanRepaymentSerializer(repayment, data=request.data)
-            if serializer.is_valid():
-                with transaction.atomic():
-                    # Calculate difference in payment amount
-                    new_amount = serializer.validated_data['amount_paid']
-                    amount_difference = new_amount - old_amount
-
-                    # Update repayment
-                    repayment = serializer.save()
-
-                    # Update loan's total_paid and remaining_balance
-                    loan = repayment.loan
-                    loan.total_paid += amount_difference
-                    loan.remaining_balance = loan.loan_amount - loan.total_paid
-
-                    # Update loan status based on remaining balance
-                    if loan.remaining_balance <= 0:
-                        loan.status = 'COMPLETED'
-                        loan.remaining_balance = Decimal('0')
-                    elif loan.status == 'COMPLETED' and loan.remaining_balance > 0:
-                        loan.status = 'ACTIVE'
-
-                    loan.save()
-
-                    # Get new data and compare for changes
-                    new_data = LoanRepaymentSerializer(repayment).data
-                    changes = self._get_changes(old_data, new_data)
-
-                    # Log the update action
-                    self.log_action(
-                        request=request,
-                        action='UPDATE',
-                        model_name='LoanRepayment',
-                        record_id=pk,
-                        changes=changes
-                    )
-
-                    return Response(serializer.data)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            response = LoanRepaymentBrowser(request).export()
+            self.log_action(request=request, action='READ', model_name='LoanRepayment',
+                            record_id='export', operation='Exported loan repayments')
+            return response
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    @require_permission(['restricted'],['view'])
-    @action(detail=True, methods=['delete'])
-    def delete_repayment(self, request, pk=None):
-        """Delete a loan repayment"""
+    @staticmethod
+    def _answer(read):
         try:
-            repayment = get_object_or_404(LoanRepayment, pk=pk)
-
-            # Get data for logging before deleting
-            repayment_data = LoanRepaymentSerializer(repayment).data
-            amount_paid = repayment.amount_paid
-
-            with transaction.atomic():
-                # Update loan's total_paid and remaining_balance
-                loan = repayment.loan
-                loan.total_paid -= amount_paid
-                loan.remaining_balance = loan.loan_amount - loan.total_paid
-
-                # Update loan status if needed
-                if loan.status == 'COMPLETED' and loan.remaining_balance > 0:
-                    loan.status = 'ACTIVE'
-
-                loan.save()
-
-                # Delete repayment
-                repayment.delete()
-
-                # Log the delete action
-                self.log_action(
-                    request=request,
-                    action='DELETE',
-                    model_name='LoanRepayment',
-                    record_id=pk,
-                    changes=repayment_data
-                )
-
-                return Response(status=status.HTTP_204_NO_CONTENT)
+            return Response(read(), status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'error': flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST)

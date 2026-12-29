@@ -130,7 +130,7 @@ class LoanReportingViewSet(AuditLogMixin, viewsets.ViewSet):
 
             for loan in queryset:
                 # Generate remaining schedule for this loan
-                remaining_installments = loan.total_installments - loan.repayments.count()
+                remaining_installments = loan.total_installments - loan.installments_paid
 
                 if remaining_installments > 0:
                     last_payment = loan.repayments.order_by('-repayment_date').first()
@@ -161,7 +161,7 @@ class LoanReportingViewSet(AuditLogMixin, viewsets.ViewSet):
                             'employee_name': f"{loan.employee.employee_first_name} {loan.employee.employee_last_name}",
                             'loan_type': loan.loan_type.loan_name,
                             'due_date': due_date,
-                            'installment_number': loan.repayments.count() + i + 1,
+                            'installment_number': loan.installments_paid + i + 1,
                             'installment_amount': round(monthly_installment, 2),
                             'principal_amount': round(principal_amount, 2),
                             'interest_amount': round(interest_amount, 2),

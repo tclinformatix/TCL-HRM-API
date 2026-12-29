@@ -36,7 +36,8 @@ def register_all():
     from service_leave_management.models import LeaveRequest
     from service_payroll.models import (
         BonusRecord, EmployeeAllowance, EmployeeDeduction,
-        EmployeeLoan, EmployeeSalaryStructure, EmployeeTax, OvertimeRecord, SalaryAdvance,
+        EmployeeLoan, EmployeeSalaryStructure, EmployeeTax, LoanSettlementReceipt,
+        OvertimeRecord, SalaryAdvance,
     )
 
     # --- borrowing ---------------------------------------------------------------------
@@ -57,6 +58,20 @@ def register_all():
         impacts=lambda l: [Impact(l.employee_id, start=l.repayment_start_date or l.loan_date)],
         describe=lambda l: f'Loan of {_money(l.loan_amount)}, installment '
                            f'{_money(l.installment_amount)}',
+    ))
+    # A payment made directly, or voided. The loan's own balance is saved under `suppressed`;
+    # this says why the installment calculated for it is no longer right. Finalizing a run
+    # with one of these open is refused (`_utils_loan.settlement.conflicts`).
+    register_source(PayrollSource(
+        key='loan_settlement_receipt', label='Loan Payment', model=LoanSettlementReceipt,
+        is_live=lambda r: (r.status == LoanSettlementReceipt.STATUS_RECEIVED
+                           and not r.is_legacy_backfill),
+        tracked_fields=('status',),
+        impacts=lambda r: [Impact(
+            r.settlement.loan.employee_id,
+            start=r.settlement.loan.repayment_start_date or r.settlement.loan.loan_date)],
+        describe=lambda r: f'Loan payment of {_money(r.amount)} on {r.receipt_date}'
+                           + (' (voided)' if r.status == LoanSettlementReceipt.STATUS_VOIDED else ''),
     ))
     # --- earnings and deductions -------------------------------------------------------
     register_source(PayrollSource(

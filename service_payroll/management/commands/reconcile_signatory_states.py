@@ -31,6 +31,10 @@ WORKFLOWS = {
         'service_payroll', 'EmployeeLoan', ('PENDING',),
         ('APPROVED', 'DISBURSED', 'ACTIVE', 'COMPLETED'),
     ),
+    'loan_settlement': (
+        'service_payroll', 'LoanSettlement', ('PENDING',),
+        ('APPROVED', 'PARTIALLY_RECEIVED', 'COMPLETED'),
+    ),
     'salary_advance': (
         'service_payroll', 'SalaryAdvance', ('PENDING',),
         ('APPROVED', 'PARTIALLY_DISBURSED', 'DISBURSED', 'PAID', 'RECOVERED'),

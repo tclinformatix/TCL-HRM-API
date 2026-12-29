@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.db import models
-from django.core.validators import MinValueValidator, MaxValueValidator
+from django.core.validators import FileExtensionValidator, MinValueValidator, MaxValueValidator
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from decimal import Decimal,ROUND_HALF_UP
@@ -1195,6 +1195,21 @@ class LoanSettings(models.Model):
         ),
     )
 
+    # What an employee owes in interest when they settle early. Read only when interest is
+    # on. Installments already overdue owe their interest under every one of these.
+    INTEREST_ACCRUED = 'ACCRUED'
+    INTEREST_SCHEDULED = 'SCHEDULED'
+    INTEREST_NONE = 'NONE'
+    SETTLEMENT_INTEREST_CHOICES = [
+        (INTEREST_ACCRUED, 'Interest accrued to the settlement date'),
+        (INTEREST_SCHEDULED, 'All interest left on the schedule'),
+        (INTEREST_NONE, 'No further interest'),
+    ]
+    settlement_interest_method = models.CharField(
+        max_length=20, choices=SETTLEMENT_INTEREST_CHOICES, default=INTEREST_ACCRUED,
+        help_text='How much interest is due when a loan is settled early.',
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     class Meta:
@@ -1211,6 +1226,15 @@ class LoanSettings(models.Model):
         if company is None:
             return False
         return cls.objects.filter(company=company, enable_interest=True).exists()
+
+    @classmethod
+    def settlement_interest_method_for(cls, company):
+        """The company's early-settlement interest method; accrued when nothing is set."""
+        if company is None:
+            return cls.INTEREST_ACCRUED
+        return (cls.objects.filter(company=company).order_by('pk')
+                .values_list('settlement_interest_method', flat=True).first()
+                or cls.INTEREST_ACCRUED)
 
 class LoanType(models.Model):
     """Types of loans that can be given to employees"""
@@ -1457,6 +1481,12 @@ class EmployeeLoan(models.Model):
         failure mode that is hardest to notice and worst to unpick in a money model.
         """
         return self.remaining_balance
+
+    @property
+    def installments_paid(self):
+        """Installments collected so far. A payment made directly is not one of them: it can
+        cover several, or part of one."""
+        return self.repayments.exclude(source='SETTLEMENT').count()
 
     def save(self, *args, **kwargs):
         # Calculate remaining balance
@@ -2784,6 +2814,16 @@ class PayrollRecordHold(models.Model):
 
 class LoanRepayment(models.Model):
     """Loan repayment records"""
+    SOURCE_PAYROLL = 'PAYROLL'
+    SOURCE_SETTLEMENT = 'SETTLEMENT'
+    # Typed in by hand, in the admin or on the old Loan Repayments page. No voucher.
+    SOURCE_MANUAL = 'MANUAL'
+    SOURCE_CHOICES = [
+        (SOURCE_PAYROLL, 'Payroll'),
+        (SOURCE_SETTLEMENT, 'Settlement'),
+        (SOURCE_MANUAL, 'Manual'),
+    ]
+
     loan = models.ForeignKey(EmployeeLoan, on_delete=models.CASCADE, related_name='repayments')
     pay_period = models.ForeignKey(PayPeriod, on_delete=models.SET_NULL, null=True, blank=True)
     payroll_record = models.ForeignKey(PayrollRecord, on_delete=models.CASCADE, null=True, blank=True)
@@ -2793,6 +2833,7 @@ class LoanRepayment(models.Model):
     
     principal_amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
     interest_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0, validators=[MinValueValidator(0)]) # type: ignore
+    source = models.CharField(max_length=12, choices=SOURCE_CHOICES, default=SOURCE_MANUAL, db_index=True)
     
     remarks = models.TextField(blank=True)
     
@@ -2806,6 +2847,231 @@ class LoanRepayment(models.Model):
     
     def __str__(self):
         return f"{self.loan.employee.employee_id} - {self.repayment_date} - {self.amount_paid}"
+
+
+class LoanSettlement(models.Model):
+    """
+    A request to pay off all or part of a loan outside payroll.
+
+    Approved through ERP's signatory engine like a loan is, but **approval moves nothing**:
+    the balance falls and the voucher is raised only when Finance confirms money has
+    arrived, which is what a :class:`LoanSettlementReceipt` records. One settlement may be
+    met by several receipts. Payroll keeps deducting in the meantime, so what is still owed
+    is always worked out on the day money arrives rather than trusted from the request.
+    """
+
+    TYPE_FULL = 'FULL'
+    TYPE_PARTIAL = 'PARTIAL'
+    TYPE_CHOICES = [
+        (TYPE_FULL, 'Settle in Full'),
+        (TYPE_PARTIAL, 'Part Payment'),
+    ]
+
+    STATUS_DRAFT = 'DRAFT'
+    STATUS_PENDING = 'PENDING'
+    STATUS_APPROVED = 'APPROVED'
+    STATUS_PARTIALLY_RECEIVED = 'PARTIALLY_RECEIVED'
+    STATUS_COMPLETED = 'COMPLETED'
+    STATUS_REJECTED = 'REJECTED'
+    STATUS_CANCELLED = 'CANCELLED'
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, 'Draft'),
+        (STATUS_PENDING, 'Pending Approval'),
+        (STATUS_APPROVED, 'Awaiting Payment'),
+        (STATUS_PARTIALLY_RECEIVED, 'Partly Received'),
+        (STATUS_COMPLETED, 'Completed'),
+        (STATUS_REJECTED, 'Rejected'),
+        (STATUS_CANCELLED, 'Cancelled'),
+    ]
+    #: Still in play. A loan may have only one of these at a time.
+    OPEN_STATUSES = (STATUS_DRAFT, STATUS_PENDING, STATUS_APPROVED, STATUS_PARTIALLY_RECEIVED)
+    #: Finance may record money against these.
+    RECEIVABLE_STATUSES = (STATUS_APPROVED, STATUS_PARTIALLY_RECEIVED)
+
+    # What a part payment does to the installments that are left.
+    FINISH_SOONER = 'FINISH_SOONER'
+    PAY_LESS = 'PAY_LESS'
+    RESCHEDULE_CHOICES = [
+        (FINISH_SOONER, 'Finish sooner, same installment'),
+        (PAY_LESS, 'Same end date, smaller installment'),
+    ]
+
+    PAYMENT_METHOD_CHOICES = [
+        ('BANK', 'Bank Transfer'),
+        ('CASH', 'Cash'),
+        ('CHEQUE', 'Cheque'),
+    ]
+
+    loan = models.ForeignKey(EmployeeLoan, on_delete=models.CASCADE, related_name='settlements')
+    settlement_type = models.CharField(max_length=10, choices=TYPE_CHOICES, default=TYPE_FULL)
+    # What was asked for. For FULL this is the payoff quoted at submission, for the record:
+    # what is collected is the payoff on the day the money arrives.
+    amount = models.DecimalField(max_digits=15, decimal_places=2, default=0,
+                                 validators=[MinValueValidator(0)])
+    settlement_date = models.DateField(help_text='When the employee intends to pay')
+    preferred_payment_method = models.CharField(
+        max_length=10, choices=PAYMENT_METHOD_CHOICES, blank=True, default='')
+    reschedule_option = models.CharField(
+        max_length=20, choices=RESCHEDULE_CHOICES, default=FINISH_SOONER)
+
+    # The company's method when this was submitted, so a later change of policy does not
+    # re-price a settlement already approved.
+    interest_method = models.CharField(
+        max_length=20, choices=LoanSettings.SETTLEMENT_INTEREST_CHOICES,
+        default=LoanSettings.INTEREST_ACCRUED)
+    waive_interest = models.BooleanField(default=False)
+    waiver_reason = models.TextField(blank=True, default='')
+
+    reason = models.TextField(blank=True, default='')
+    remarks = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+
+    # Sums of the live receipts, kept here so lists do not have to aggregate.
+    amount_received = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    principal_received = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    interest_received = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+
+    # Closed with less than was asked for: the rest stays with payroll.
+    closed_short = models.BooleanField(default=False)
+    close_reason = models.TextField(blank=True, default='')
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                  null=True, blank=True, related_name='+')
+    # Set when payroll cleared the loan first and that closed this. Holds the status it was
+    # closed from, so reversing the payroll run can put it back.
+    auto_closed_from = models.CharField(max_length=20, blank=True, default='')
+
+    approved_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                    null=True, blank=True, related_name='+')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='loan_settlements_created')
+    updated_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Loan Settlement'
+        verbose_name_plural = 'Loan Settlements'
+        ordering = ['-created_at', '-pk']
+        indexes = [models.Index(fields=['status', 'settlement_date'])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['loan'],
+                condition=models.Q(status__in=[
+                    'DRAFT', 'PENDING', 'APPROVED', 'PARTIALLY_RECEIVED']),
+                name='uniq_open_settlement_per_loan',
+            ),
+        ]
+
+    def __str__(self):
+        return f'Settlement #{self.pk} of loan {self.loan_id} ({self.status})'
+
+    @property
+    def employee(self):
+        return self.loan.employee
+
+    @property
+    def is_full(self):
+        return self.settlement_type == self.TYPE_FULL
+
+
+class LoanSettlementReceipt(models.Model):
+    """
+    Money that arrived against a settlement: the balance, the schedule and the ledger all
+    moved when this was written.
+
+    Never edited. A wrong or bounced payment is voided, which reverses the voucher and puts
+    everything back from what is recorded here.
+    """
+
+    STATUS_RECEIVED = 'RECEIVED'
+    STATUS_VOIDED = 'VOIDED'
+    STATUS_CHOICES = [(STATUS_RECEIVED, 'Received'), (STATUS_VOIDED, 'Voided')]
+
+    settlement = models.ForeignKey(LoanSettlement, on_delete=models.PROTECT, related_name='receipts')
+    # Gone once voided, so every report that sums repayments is right without knowing about
+    # settlements. This row is what remembers it.
+    repayment = models.OneToOneField(LoanRepayment, on_delete=models.SET_NULL,
+                                     null=True, blank=True, related_name='settlement_receipt')
+
+    amount = models.DecimalField(max_digits=15, decimal_places=2, validators=[MinValueValidator(0)])
+    principal_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    interest_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    receipt_date = models.DateField()
+
+    payment_method = models.CharField(max_length=10, choices=LoanSettlement.PAYMENT_METHOD_CHOICES)
+    erp_bank_account_id = models.CharField(max_length=64, blank=True, default='')
+    erp_cash_account_id = models.CharField(max_length=64, blank=True, default='')
+    erp_cost_center_id = models.CharField(max_length=64, blank=True, default='')
+    cheque_number = models.CharField(max_length=50, blank=True, default='')
+    reference_no = models.CharField(max_length=100, blank=True, default='')
+    remarks = models.TextField(blank=True, default='')
+    erp_bank_transaction_id = models.CharField(max_length=64, blank=True, default='')
+
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_RECEIVED)
+
+    # What this receipt changed, so a void can undo exactly that.
+    arrears_applied = models.JSONField(default=list, blank=True)
+    schedule_change = models.JSONField(default=dict, blank=True)
+    previous_installment = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+    new_installment = models.DecimalField(max_digits=15, decimal_places=2, null=True, blank=True)
+
+    received_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                    null=True, blank=True, related_name='+')
+    void_reason = models.TextField(blank=True, default='')
+    voided_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                  null=True, blank=True, related_name='+')
+    voided_at = models.DateTimeField(null=True, blank=True)
+    # Raised by ``backfill_loan_settlement_vouchers`` for a repayment recorded by hand before
+    # settlements existed. Its balance had already moved, so voiding it is refused.
+    is_legacy_backfill = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Loan Settlement Receipt'
+        verbose_name_plural = 'Loan Settlement Receipts'
+        ordering = ['-pk']
+
+    def __str__(self):
+        return f'Receipt #{self.pk} of {self.amount} on settlement {self.settlement_id}'
+
+
+def loan_settlement_attachment_path(instance, filename):
+    loan = instance.settlement.loan
+    return (f'loan_settlement/{loan.employee.employee_company_id}/'
+            f'{instance.settlement_id}/{filename}')
+
+
+class LoanSettlementAttachment(models.Model):
+    """Proof of payment: a deposit slip, a transfer screenshot, a cheque copy."""
+
+    ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png']
+    MAX_BYTES = 10 * 1024 * 1024
+    MAX_FILES = 10
+
+    settlement = models.ForeignKey(LoanSettlement, on_delete=models.CASCADE, related_name='attachments')
+    file = models.FileField(
+        upload_to=loan_settlement_attachment_path, max_length=255,
+        validators=[FileExtensionValidator(allowed_extensions=ALLOWED_EXTENSIONS)])
+    original_filename = models.CharField(max_length=255)
+    file_size = models.PositiveBigIntegerField(default=0)
+    uploaded_by = models.ForeignKey(EmployeeBasicInformation, on_delete=models.SET_NULL,
+                                    null=True, blank=True, related_name='+')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Loan Settlement Attachment'
+        verbose_name_plural = 'Loan Settlement Attachments'
+        ordering = ['uploaded_at', 'pk']
+
+    def __str__(self):
+        return f'{self.original_filename} on settlement {self.settlement_id}'
+
 
 class PayrollLineItemSystemGenerated(models.Model):
     """Detailed line items for payroll records"""
@@ -3813,6 +4079,8 @@ class ERPVoucherReference(models.Model):
     # voucher that moves that employee's lines between cost centres. Keyed
     # "<run_id>:<record_id>:<change_id>", one per PayrollRecordLocationChange.
     SOURCE_PAYROLL_CC_RECLASS = 'PAYROLL_CC_RECLASS'
+    # Money an employee paid in against their loan. Keyed on the LoanSettlementReceipt.
+    SOURCE_EMP_LOAN_SETTLE = 'EMP_LOAN_SETTLE'
 
     SOURCE_TYPE_CHOICES = [
         (SOURCE_PAYROLL_ACCRUAL, 'Payroll Accrual'),
@@ -3822,6 +4090,7 @@ class ERPVoucherReference(models.Model):
         (SOURCE_EMP_LOAN_OPENING, 'Employee Loan Opening Balance'),
         (SOURCE_EMP_ADV_OPENING, 'Employee Advance Opening Balance'),
         (SOURCE_PAYROLL_CC_RECLASS, 'Payroll Cost Centre Reclass'),
+        (SOURCE_EMP_LOAN_SETTLE, 'Employee Loan Settlement'),
     ]
 
     # Raised in ERP and balanced, but outside ERP's BALANCE_STATUSES until a human posts

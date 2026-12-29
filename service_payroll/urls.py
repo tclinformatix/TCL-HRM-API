@@ -298,9 +298,46 @@ loan_repayment_routes = [
     path('fetch-all/', LoanRepaymentViewSet.as_view({'get': 'fetch_all'}), name='loan-repayment-fetch-all'),
     path('<int:pk>/fetch-repayment/', LoanRepaymentViewSet.as_view({'get': 'fetch_repayment'}), name='loan-repayment-fetch'),
     path('fetch-by-loan/', LoanRepaymentViewSet.as_view({'get': 'fetch_by_loan'}), name='loan-repayment-fetch-by-loan'),
-    path('create/', LoanRepaymentViewSet.as_view({'post': 'create_repayment'}), name='loan-repayment-create'),
-    path('<int:pk>/update/', LoanRepaymentViewSet.as_view({'put': 'update_repayment'}), name='loan-repayment-update'),
-    path('<int:pk>/delete/', LoanRepaymentViewSet.as_view({'delete': 'delete_repayment'}), name='loan-repayment-delete'),
+    path('utils/', LoanRepaymentViewSet.as_view({'get': 'utils'}), name='loan-repayment-utils'),
+    path('browse/', LoanRepaymentViewSet.as_view({'get': 'browse'}), name='loan-repayment-browse'),
+    path('summary/', LoanRepaymentViewSet.as_view({'get': 'summary'}), name='loan-repayment-summary'),
+    path('open-loans/', LoanRepaymentViewSet.as_view({'get': 'open_loans'}), name='loan-repayment-open-loans'),
+    path('export/', LoanRepaymentViewSet.as_view({'get': 'export'}), name='loan-repayment-export'),
+]
+
+# Loan Settlement routes: the management side, and an employee's own.
+from service_payroll.views.loan.loan_settlement import (
+    LoanSettlementViewSet, MyLoanSettlementViewSet,
+)
+
+
+def _loan_settlement_routes(viewset, prefix):
+    detail = {
+        'details': {'get': 'fetch'}, 'update': {'patch': 'update_settlement'},
+        'delete': {'delete': 'delete_settlement'}, 'submit': {'post': 'submit'},
+        'cancel': {'post': 'cancel'},
+    }
+    return [
+        path('fetch-all/', viewset.as_view({'get': 'fetch_all'}), name=f'{prefix}-fetch-all'),
+        path('quote/', viewset.as_view({'get': 'quote'}), name=f'{prefix}-quote'),
+        path('create/', viewset.as_view({'post': 'create_settlement'}), name=f'{prefix}-create'),
+        *[path(f'<int:pk>/{name}/', viewset.as_view(methods), name=f'{prefix}-{name}')
+          for name, methods in detail.items()],
+        path('<int:pk>/attachments/', viewset.as_view({'post': 'add_attachments'}), name=f'{prefix}-attachments'),
+        path('<int:pk>/attachments/<int:attachment_id>/', viewset.as_view({'get': 'download_attachment', 'delete': 'delete_attachment'}), name=f'{prefix}-attachment'),
+    ]
+
+
+my_loan_settlement_routes = _loan_settlement_routes(MyLoanSettlementViewSet, 'my-loan-settlement')
+loan_settlement_routes = _loan_settlement_routes(LoanSettlementViewSet, 'loan-settlement') + [
+    path('<int:pk>/receive/', LoanSettlementViewSet.as_view({'post': 'receive'}), name='loan-settlement-receive'),
+    path('<int:pk>/receipts/<int:receipt_id>/void/', LoanSettlementViewSet.as_view({'post': 'void_receipt'}), name='loan-settlement-void-receipt'),
+    path('<int:pk>/close-short/', LoanSettlementViewSet.as_view({'post': 'close_short'}), name='loan-settlement-close-short'),
+    path('<int:pk>/history/', LoanSettlementViewSet.as_view({'get': 'history'}), name='loan-settlement-history'),
+    path('erp-bank-accounts/', LoanSettlementViewSet.as_view({'get': 'erp_bank_accounts'}), name='loan-settlement-erp-bank-accounts'),
+    path('erp-cash-accounts/', LoanSettlementViewSet.as_view({'get': 'erp_cash_accounts'}), name='loan-settlement-erp-cash-accounts'),
+    path('erp-cost-centers/', LoanSettlementViewSet.as_view({'get': 'erp_cost_centers'}), name='loan-settlement-erp-cost-centers'),
+    path('erp-config-status/', LoanSettlementViewSet.as_view({'get': 'erp_config_status'}), name='loan-settlement-erp-config-status'),
 ]
 
 # Loan Analytics routes
@@ -803,6 +840,8 @@ urlpatterns = [
     path('loan-types/', include(loan_type_routes)),
     # path('loan-approvals/',include(loan_approval_routes)),
     path('loan-repayments/', include(loan_repayment_routes)),
+    path('loan-settlements/', include(loan_settlement_routes)),
+    path('loan/employee/settlements/', include(my_loan_settlement_routes)),
     path('analytics/', include(loan_analytics_routes)),
     path('calculator/', include(loan_calculator_routes)),
     path('reports/', include(loan_reporting_routes)),

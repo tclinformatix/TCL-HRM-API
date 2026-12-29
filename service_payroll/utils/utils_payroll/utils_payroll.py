@@ -52,6 +52,8 @@ from system_manager.utils.audit_log import AuditLogMixin
 from utils.services.email.inline_images import add_inline_stored_image
 from service_payroll.utils.utils_payroll.deductions import mess_fooding
 from service_payroll import payroll_sync
+from service_payroll.utils._utils_loan.settlement.conflicts import assert_run_is_current
+from service_payroll.utils._utils_loan.utils_loan_schedule import unsettle_installment
 from service_payroll.utils.utils_payroll import calculation_skips
 from service_payroll.utils.utils_payroll import attendance_rules
 from service_payroll.utils.utils_payroll.payroll_location import (
@@ -1005,13 +1007,15 @@ class PayrollUtils(AuditLogMixin):
         reversed_loan_ids = set()
         for repayment in loan_repayments:
             loan = repayment.loan
-            loan.total_paid -= repayment.amount_paid
-            loan.remaining_balance += repayment.amount_paid
+            # Principal only, which is what approval moved. Interest is given back below.
+            loan.total_paid -= repayment.principal_amount
+            loan.remaining_balance += repayment.principal_amount
             loan.interest_outstanding = (
                 (loan.interest_outstanding or Decimal('0.00')) + repayment.interest_amount
             )
             reversed_loan_ids.add(loan.pk)
             loan.save()
+            unsettle_installment(loan, repayment.amount_paid, repayment.pay_period)
         loan_repayments.delete()
 
         for loan in EmployeeLoan.objects.filter(pk__in=reversed_loan_ids):
@@ -1323,6 +1327,7 @@ class PayrollUtils(AuditLogMixin):
                 raise ValidationError("Payroll run must be calculated before finalization")
 
             self._validate_no_duplicate_employees_in_pay_period(payroll_run)
+            assert_run_is_current(payroll_run)
 
             payroll_run.status = 'FINALIZED'
             payroll_run.finalized_at = timezone.now()
@@ -4835,6 +4840,7 @@ class PayrollUtils(AuditLogMixin):
                 amount_paid=deduction_amount,
                 principal_amount=deduction_amount,
                 interest_amount=Decimal('0.00'),   
+                source=LoanRepayment.SOURCE_PAYROLL,
                 remarks=f"Payroll deduction for {pay_period.period_name}"
             )
             

@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.db.models import Sum, Count
 from ...models import EmployeeLoan, LoanRepayment, PayPeriod, PayrollRun, EmployeeBasicInformation, PayrollSettings
 from system_manager.utils.private_user_data import PrivateUserData
+from service_payroll.utils._utils_loan.utils_loan_schedule import installments_left
 from service_payroll.utils._utils_erp_accounting.utils_voucher_reference import (
     attach_period_vouchers,
 )
@@ -103,10 +104,14 @@ class EmployeeLoanStatistics:
         paid_in_past_periods = Decimal('0.00')
         paid_in_current_period = Decimal('0.00')
         installments_paid = 0
+        has_direct_payment = False
         past_periods_by_id = {}
 
         for repayment in loan.repayments.select_related('pay_period').order_by('repayment_date'):
-            installments_paid += 1
+            paid_directly = repayment.source == 'SETTLEMENT'
+            has_direct_payment = has_direct_payment or paid_directly
+            if not paid_directly:
+                installments_paid += 1
             if current_pay_period and repayment.pay_period_id == current_pay_period.id:
                 paid_in_current_period += repayment.amount_paid
             else:
@@ -115,7 +120,8 @@ class EmployeeLoanStatistics:
                 if key not in past_periods_by_id:
                     past_periods_by_id[key] = {
                         'id': repayment.pay_period_id,
-                        'name': repayment.pay_period.period_name if repayment.pay_period else 'Manual',
+                        'name': (repayment.pay_period.period_name if repayment.pay_period
+                                 else 'Direct payment' if paid_directly else 'Manual'),
                         'amount_paid': Decimal('0.00'),
                         'skipped': False,
                         'sort_date': repayment.pay_period.start_date if repayment.pay_period else repayment.repayment_date,
@@ -147,7 +153,11 @@ class EmployeeLoanStatistics:
         for entry in past_periods_breakdown:
             entry.pop('sort_date', None)
 
-        installments_remaining = max(loan.total_installments - installments_paid, 0)
+        if has_direct_payment:
+            # Paying directly changes how many are left, so count what is actually owed.
+            installments_remaining = installments_left(loan)
+        else:
+            installments_remaining = max(loan.total_installments - installments_paid, 0)
 
         is_current_period_skipped = False
         if current_pay_period:

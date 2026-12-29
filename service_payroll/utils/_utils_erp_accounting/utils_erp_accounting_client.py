@@ -175,6 +175,11 @@ class ERPAccountingClient:
         """Pay out an approved employee loan. Idempotent on ``loan_disbursement_id``."""
         return self._call('post', 'post-loan-disbursement/', data=payload)
 
+    def post_loan_settlement(self, payload):
+        """Money an employee paid in against a loan. Idempotent on
+        ``loan_settlement_receipt_id``."""
+        return self._call('post', 'post-loan-settlement/', data=payload)
+
     def post_advance_disbursement(self, payload):
         """Pay out an approved salary advance. Idempotent on ``advance_disbursement_id``."""
         return self._call('post', 'post-advance-disbursement/', data=payload)

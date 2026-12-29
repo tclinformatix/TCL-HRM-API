@@ -32,7 +32,7 @@ from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBal
 from service_leave_management.utils.utils_service_leavel_management import (
     ServiceLeaveManagementUtils,
 )
-from service_payroll.models import EmployeeLoan, PayrollRecord, SalaryAdvance
+from service_payroll.models import EmployeeLoan, LoanSettlement, PayrollRecord, SalaryAdvance
 from service_payroll.utils.utils_payroll.record_browser import employee_records
 
 from . import calendar_events
@@ -563,6 +563,7 @@ class MyRequestsProvider(SelfServiceProvider):
         rows.extend(self._leave(employee))
         rows.extend(self._regularizations(employee))
         rows.extend(self._loans(employee))
+        rows.extend(self._loan_settlements(employee))
         rows.extend(self._advances(employee))
         rows.sort(key=lambda row: row['submitted_at'] or '', reverse=True)
 
@@ -644,6 +645,22 @@ class MyRequestsProvider(SelfServiceProvider):
         } for loan in EmployeeLoan.objects.filter(
             employee=employee, status='PENDING',
         ).select_related('loan_type').order_by('-pk')[:50]]
+
+    @staticmethod
+    def _loan_settlements(employee):
+        return [{
+            'module': 'Payroll',
+            'kind': 'loan_settlement',
+            'label': 'Loan settlement',
+            'record_id': settlement.pk,
+            'title': f"{settlement.get_settlement_type_display()} - {settlement.loan.loan_type.loan_name}",
+            'subtitle': f"Payment of {settlement.amount} on {settlement.settlement_date:%d %b %Y}",
+            'state': settlement.get_status_display(),
+            'submitted_at': settlement.submitted_at.isoformat() if settlement.submitted_at else None,
+            'deep_link': f'/loan/my-loans/settlements/{settlement.pk}',
+        } for settlement in LoanSettlement.objects.filter(
+            loan__employee=employee, status='PENDING',
+        ).select_related('loan__loan_type').order_by('-pk')[:50]]
 
     @staticmethod
     def _advances(employee):
