@@ -280,6 +280,36 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         return max(0, available - pending_days)
 
     @staticmethod
+    def leave_balances_by_policy(employee, year):
+        """The employee's balance for each active policy in `year`, keyed by policy id.
+
+        Rows are created at hiring, so a policy added later (or a new year) has none
+        until it is first used. For the current year onwards such a regular policy gets
+        an unsaved balance holding its full entitlement, which is what a request against
+        it is checked with. Earned leave (granted by accrual), special leave and past
+        years only report rows that exist. Nothing is written.
+        """
+        from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
+
+        balances = {
+            balance.leave_policy_id: balance
+            for balance in EmployeeLeaveBalance.objects.select_related('leave_policy').filter(
+                employee=employee, year=year, leave_policy__is_active=True,
+            )
+        }
+        if year >= timezone.now().year:
+            untouched = CompanyLeavePolicy.objects.filter(
+                company=employee.employee_company, is_active=True,
+                include_earned_leave=False, is_special_leave=False,
+            ).exclude(pk__in=balances)
+            for policy in untouched:
+                balances[policy.pk] = EmployeeLeaveBalance(
+                    employee=employee, leave_policy=policy, year=year,
+                    leave_balance=policy.leave_days_per_year or 0,
+                )
+        return balances
+
+    @staticmethod
     def has_usable_regular_leave(employee, year=None, exclude_pk=None):
         """Whether the employee can still book regular (non-special) leave in `year`.
 
@@ -1022,9 +1052,6 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
         for policy in policies:
             balance = balance_map.get(policy.id)
-            if balance is None and not policy.is_special_leave:
-                # Never used this year: no row yet, but the entitlement is there.
-                balance = EmployeeLeaveBalance.balance_or_default(employee, policy, current_year)
             # Days this year a new request could still draw on (pending requests
             # already deducted). Special leave has no balance row, so it reports None.
             available_leave_days = (
