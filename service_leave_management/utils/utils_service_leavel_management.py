@@ -262,7 +262,7 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         return getattr(value, 'year', timezone.now().year)
 
     @staticmethod
-    def usable_leave_days(employee, balance, year):
+    def usable_leave_days(employee, balance, year, exclude_pk=None):
         """Days on this balance a new request could actually draw on.
 
         The available balance less the days already reserved by still-pending
@@ -275,42 +275,12 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         if available <= 0:
             return 0
         pending_days = LeaveRequest.get_pending_days(
-            employee, balance.leave_policy, year
+            employee, balance.leave_policy, year, exclude_pk=exclude_pk,
         )
         return max(0, available - pending_days)
 
     @staticmethod
-    def leave_balances_by_policy(employee, year):
-        """The employee's balance for each active policy in `year`, keyed by policy id.
-
-        Rows are created at hiring, so a policy added later (or a new year) has none
-        until it is first used. For the current year onwards such a regular policy gets
-        an unsaved balance holding its full entitlement, which is what a request against
-        it is checked with. Earned leave (granted by accrual), special leave and past
-        years only report rows that exist. Nothing is written.
-        """
-        from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
-
-        balances = {
-            balance.leave_policy_id: balance
-            for balance in EmployeeLeaveBalance.objects.select_related('leave_policy').filter(
-                employee=employee, year=year, leave_policy__is_active=True,
-            )
-        }
-        if year >= timezone.now().year:
-            untouched = CompanyLeavePolicy.objects.filter(
-                company=employee.employee_company, is_active=True,
-                include_earned_leave=False, is_special_leave=False,
-            ).exclude(pk__in=balances)
-            for policy in untouched:
-                balances[policy.pk] = EmployeeLeaveBalance(
-                    employee=employee, leave_policy=policy, year=year,
-                    leave_balance=policy.leave_days_per_year or 0,
-                )
-        return balances
-
-    @staticmethod
-    def has_usable_regular_leave(employee, year=None):
+    def has_usable_regular_leave(employee, year=None, exclude_pk=None):
         """Whether the employee can still book regular (non-special) leave in `year`.
 
         This is the single answer behind both special-leave gates: whether the
@@ -319,28 +289,94 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
         differently -- the listing ignored pending days and the creation check
         ignored inactive policies -- so a policy could be hidden from the picker
         while the API would have accepted it, or offered and then rejected.
+
+        A policy with no balance row for the year has never been touched, so it counts
+        at its full entitlement: rows are only created on first use, and next year's
+        usually do not exist yet.
+
+        `exclude_pk` leaves a request being edited out of the pending days.
         """
+        from service_leave_management.models import CompanyLeavePolicy, EmployeeLeaveBalance
+
         year = ServiceLeaveManagementUtils.resolve_year(year)
-        for balance in ServiceLeaveManagementUtils.leave_balances_by_policy(employee, year).values():
-            policy = balance.leave_policy
-            if policy.is_special_leave:
-                continue
+        policies = CompanyLeavePolicy.objects.filter(
+            company=employee.employee_company, is_active=True, is_special_leave=False,
+        )
+        for policy in policies:
             if policy.include_earned_leave:
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(
                     employee,
                     policy
                 ):
                     continue
-            if ServiceLeaveManagementUtils.usable_leave_days(employee, balance, year) > 0:
+            balance = EmployeeLeaveBalance.balance_or_default(employee, policy, year)
+            if ServiceLeaveManagementUtils.usable_leave_days(employee, balance, year, exclude_pk) > 0:
                 return True
 
         return False
 
     @staticmethod
     def has_no_regular_leave_balance(employee, year=None):
-        """Inverse of has_usable_regular_leave -- the name the leave creation and
-        update paths use when gating special leave."""
+        """Inverse of has_usable_regular_leave, for a single day (manual attendance).
+        Leave requests cover a range: see special_leave_blocking_reason."""
         return not ServiceLeaveManagementUtils.has_usable_regular_leave(employee, year)
+
+    @staticmethod
+    def special_leave_blocking_reason(employee, leave_policy, start_date, end_date, exclude_pk=None):
+        """Why this special leave cannot be taken, or None.
+
+        Special leave is the last resort, so regular leave has to be used up in every
+        balance year the range charges: a December-to-January special leave is refused
+        while next year's regular leave is available. Years charged nothing (only
+        holidays fall in them) do not count.
+
+        Dates may be raw 'YYYY-MM-DD' payload values. Missing, malformed or inverted
+        ones return None: the serializer and clean() report those.
+
+        `exclude_pk` is the request being edited. If its policy and dates stay as they
+        are it is not checked again, so an unrelated edit (the reason, a document) is
+        never refused.
+        """
+        from service_leave_management.models import LeaveRequest
+
+        if not leave_policy.is_special_leave:
+            return None
+        try:
+            start_date, end_date = (
+                datetime.strptime(value, '%Y-%m-%d').date() if isinstance(value, str) else value
+                for value in (start_date, end_date)
+            )
+        except ValueError:
+            return None
+        if not start_date or not end_date or end_date < start_date:
+            return None
+        if exclude_pk is not None and LeaveRequest.objects.filter(
+            pk=exclude_pk, employee=employee, leave_policy=leave_policy,
+            leave_start_date=start_date, leave_end_date=end_date,
+        ).exists():
+            return None
+
+        breakdown = LeaveRequest(
+            employee=employee, leave_policy=leave_policy,
+            leave_start_date=start_date, leave_end_date=end_date,
+        ).get_days_breakdown_for_year_interval()
+        for year, days in sorted(breakdown.items()):
+            if days and ServiceLeaveManagementUtils.has_usable_regular_leave(employee, year, exclude_pk):
+                year_label = f" in {year}" if len(breakdown) > 1 else ""
+                return f"Cannot take special leave, as other leave is available{year_label}"
+        return None
+
+    @staticmethod
+    def check_special_leave_edit(leave_request, leave_policy, start_date, end_date):
+        """Raise if an edit makes `leave_request` a special leave that is not allowed.
+        A date left out of the payload stays as it was."""
+        start_date = start_date or leave_request.leave_start_date
+        end_date = end_date or leave_request.leave_end_date
+        blocking_reason = ServiceLeaveManagementUtils.special_leave_blocking_reason(
+            leave_request.employee, leave_policy, start_date, end_date, exclude_pk=leave_request.pk,
+        )
+        if blocking_reason:
+            raise ValidationError(blocking_reason)
 
     @staticmethod
     def can_take_earned_leave(employee,leave_policy):
@@ -986,6 +1022,9 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
 
         for policy in policies:
             balance = balance_map.get(policy.id)
+            if balance is None and not policy.is_special_leave:
+                # Never used this year: no row yet, but the entitlement is there.
+                balance = EmployeeLeaveBalance.balance_or_default(employee, policy, current_year)
             # Days this year a new request could still draw on (pending requests
             # already deducted). Special leave has no balance row, so it reports None.
             available_leave_days = (
@@ -1075,6 +1114,10 @@ class ServiceLeaveManagementUtils(AuditLogMixin):
                 f"with id: {overlapping_request.pk}"
             )
         else:
+            blocking_reason = ServiceLeaveManagementUtils.special_leave_blocking_reason(
+                employee, leave_policy, start_date, end_date, exclude_pk=exclude_pk,
+            )
+        if blocking_reason is None:
             short = [row for row in charged_rows if not row['fits']]
             if short:
                 # clean() names the year whenever the range touches more than one,
