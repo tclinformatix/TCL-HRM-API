@@ -376,9 +376,11 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
             if leave_policy.include_earned_leave:
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,leave_policy):
                     raise ValidationError("You are not eligible for this leave policy")
-            elif leave_policy.is_special_leave:
-                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee,leave_start_date):
-                    raise ValidationError("Cannot take special leave, as other leave is available")
+            blocking_reason = ServiceLeaveManagementUtils.special_leave_blocking_reason(
+                employee, leave_policy, leave_start_date, data.get('leave_end_date'),
+            )
+            if blocking_reason:
+                raise ValidationError(blocking_reason)
 
             serializer = EmployeeLeaveRequestSerializer(data=data,context={'request': self.request})
 
@@ -445,9 +447,9 @@ class EmployeeLeaveRequestUtils(AuditLogMixin):
                 if leave_policy.include_earned_leave:
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         raise ValidationError("You are not eligible for this leave policy")
-                elif leave_policy.is_special_leave:
-                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee,leave_start_date):
-                        raise ValidationError("Cannot take special leave, as other leave is available")
+            ServiceLeaveManagementUtils.check_special_leave_edit(
+                leave_request, leave_policy, leave_start_date, data.get('leave_end_date'),
+            )
             
             serializer = EmployeeLeaveRequestSerializer(leave_request, data=data, partial=True,context={'request': self.request})
             serializer.is_valid(raise_exception=True)

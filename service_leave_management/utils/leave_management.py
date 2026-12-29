@@ -431,9 +431,11 @@ class LeaveManagement(AuditLogMixin):
             if company_leave_policy.include_earned_leave:
                 if not ServiceLeaveManagementUtils.can_take_earned_leave(employee,company_leave_policy):
                     raise ValidationError("You are not eligible for this leave policy")
-            elif company_leave_policy.is_special_leave:
-                if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(employee,data.get('leave_start_date')):
-                    raise ValidationError("Cannot take special leave, as other leave is available")
+            blocking_reason = ServiceLeaveManagementUtils.special_leave_blocking_reason(
+                employee, company_leave_policy, data.get('leave_start_date'), data.get('leave_end_date'),
+            )
+            if blocking_reason:
+                raise ValidationError(blocking_reason)
     
             service_leave_management.create_leave_balance(employee,data['leave_start_date'],company_leave_policy)
             service_leave_management.create_leave_balance(employee,data['leave_end_date'],company_leave_policy)
@@ -488,9 +490,10 @@ class LeaveManagement(AuditLogMixin):
                 if leave_policy.include_earned_leave:
                     if not ServiceLeaveManagementUtils.can_take_earned_leave(leave_request.employee,leave_policy):
                         raise ValidationError("You are not eligible for this leave policy.")
-                elif leave_policy.is_special_leave:
-                    if not ServiceLeaveManagementUtils.has_no_regular_leave_balance(leave_request.employee,self.request.data.get('leave_start_date') or leave_request.leave_start_date):
-                        raise ValidationError("Cannot take special leave, as other leave is available.")
+            ServiceLeaveManagementUtils.check_special_leave_edit(
+                leave_request, leave_policy,
+                self.request.data.get('leave_start_date'), self.request.data.get('leave_end_date'),
+            )
             
             old_data = LeaveRequestDetailSerializer(leave_request,context={'request': self.request}).data
             serializer = LeaveRequestSerializer(leave_request, data=self.request.data,context={'request': self.request})

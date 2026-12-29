@@ -118,10 +118,39 @@ class YearEndTaskTest(CarryForwardTestBase):
         balance.refresh_from_db()                       # 7 unused -> 1.4 -> 1
         self.assertEqual(balance.carry_forward_amount(), 1)
 
-    def test_a_policy_without_carry_forward_is_left_alone(self):
+    def test_a_policy_without_carry_forward_opens_next_year_at_its_entitlement(self):
         self.policy.max_carry_forward_percentage = 0
         self.policy.save()
         self._balance(YEAR, used=2)
+
+        self.assertEqual(self.run_task()['opened'], 1)
+
+        next_year = self.balance(YEAR + 1)
+        self.assertEqual((next_year.carry_forward_balance, next_year.total_used_days), (0, 0))
+        self.assertEqual((next_year.leave_balance, next_year.get_available_balance()), (20, 20))
+
+    def test_an_existing_next_year_row_is_not_reset_without_carry_forward(self):
+        self.policy.max_carry_forward_percentage = 0
+        self.policy.save()
+        self._balance(YEAR + 1, used=3)
+
+        self.assertEqual(self.run_task()['opened'], 0)
+
+        next_year = self.balance(YEAR + 1)
+        self.assertEqual((next_year.total_used_days, next_year.leave_balance), (3, 17))
+
+    def test_someone_joining_next_year_gets_a_row_but_no_carry(self):
+        self.employee.employee_joining_date = dt.date(YEAR + 1, 1, 1)
+        self.employee.save()
+
+        self.run_task()
+
+        self.assertEqual(self.balance(YEAR + 1).carry_forward_balance, 0)
+        self.assertEqual(self.balance(YEAR + 1).leave_balance, 20)
+
+    def test_an_inactive_policy_is_not_opened(self):
+        self.policy.is_active = False
+        self.policy.save()
 
         self.run_task()
 
@@ -135,7 +164,8 @@ class YearEndTaskTest(CarryForwardTestBase):
 
         self.assertEqual(self.policy.max_carry_forward_percentage, 0)
         self.run_task()
-        self.assertIsNone(self.balance(YEAR + 1))
+        next_year = self.balance(YEAR + 1)
+        self.assertEqual((next_year.carry_forward_balance, next_year.leave_balance), (0, 20))
 
     def test_an_untouched_year_carries_its_full_entitlement(self):
         self.run_task()

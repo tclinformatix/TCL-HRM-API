@@ -183,52 +183,66 @@ def process_monthly_earned_leave_accrual(company_id):
 
 
 def carry_forward_year(year):
-    """Year `year`'s regular (non-earned) carry forward into `year + 1`, for every
-    company. Earned leave carries in process_monthly_earned_leave_accrual instead:
+    """Open `year + 1`'s balances for every company, carrying `year`'s unused days
+    where the policy allows it.
+
+    Every active employee gets a row for every active non-earned policy: the policy's
+    entitlement, plus the carry if it has one. A policy that carries nothing (0%, or
+    special leave) only has its missing rows created; existing ones are not touched.
+
+    Earned leave opens and carries in process_monthly_earned_leave_accrual instead:
     that run credits December's last days first, then carries."""
     from service_leave_management.utils.utils_service_leavel_management import ServiceLeaveManagementUtils
 
     service = ServiceLeaveManagementUtils()
     policies = CompanyLeavePolicy.objects.filter(
-        is_active=True, include_earned_leave=False, is_special_leave=False,
-        max_carry_forward_percentage__gt=0,
+        is_active=True, include_earned_leave=False,
     ).select_related('company')
 
-    processed, failed = 0, 0
+    processed, created_rows, failed = 0, 0, 0
     for policy in policies:
         employees = EmployeeBasicInformation.objects.filter(
             employee_company=policy.company, employee_status='Active',
-            employee_joining_date__year__lte=year,
+            employee_joining_date__year__lte=year + 1,
         )
         for employee in employees:
             try:
                 # A transaction per employee: one failure does not undo the rest, and
                 # the row lock makes a leave approved mid-run wait for this one.
                 with transaction.atomic():
-                    # An untouched year is a full entitlement -- the most unused days.
-                    service.create_leave_balance(employee, year, policy)
-                    balance = EmployeeLeaveBalance.objects.select_for_update().get(
-                        employee=employee, leave_policy=policy, year=year,
-                    )
-                    next_balance = balance.carry_forward_to_next_year()
-                logger.info(
-                    f"Carry forward {next_balance.carry_forward_balance} {policy.leave_type} days "
-                    f"from {year} -> {year + 1} for {employee.employee_id}"
-                )
+                    # Someone joining next year has no closing year to carry from.
+                    if policy.carries_forward and employee.employee_joining_date.year <= year:
+                        # An untouched year is a full entitlement -- the most unused days.
+                        service.create_leave_balance(employee, year, policy)
+                        balance = EmployeeLeaveBalance.objects.select_for_update().get(
+                            employee=employee, leave_policy=policy, year=year,
+                        )
+                        next_balance = balance.carry_forward_to_next_year()
+                        logger.info(
+                            f"Carry forward {next_balance.carry_forward_balance} {policy.leave_type} days "
+                            f"from {year} -> {year + 1} for {employee.employee_id}"
+                        )
+                    else:
+                        # save() works out leave_balance from the policy's entitlement.
+                        _, created = EmployeeLeaveBalance.objects.get_or_create(
+                            employee=employee, leave_policy=policy, year=year + 1,
+                            defaults={'total_used_days': 0, 'carry_forward_balance': 0},
+                        )
+                        created_rows += created
                 processed += 1
             except Exception as e:
                 failed += 1
                 logger.error(
-                    f"Carry forward of {policy.leave_type} for {employee.employee_id} failed: {e}",
+                    f"Year-end {policy.leave_type} balance for {employee.employee_id} failed: {e}",
                     exc_info=True,
                 )
-    return {'success': True, 'year': year, 'processed': processed, 'failed': failed}
+    return {'success': True, 'year': year, 'processed': processed, 'opened': created_rows, 'failed': failed}
 
 
 @shared_task
 def carry_forward_leave_balances(year=None):
     """
-    Year-end carry forward, scheduled at 23:59 on 31 December (Asia/Dhaka) and
+    Year-end carry forward and opening of next year's balances, scheduled at 23:59 on 31 December (Asia/Dhaka) and
     again at 00:30 on 1 January as a catch-up for a missed run or a request decided
     in the last minute. Without `year` it carries the year closing now: the current
     year on 31 December, otherwise the previous one. Safe to repeat.
