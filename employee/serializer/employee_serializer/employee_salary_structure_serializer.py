@@ -12,11 +12,14 @@ from rest_framework import serializers
 from django.utils.translation import gettext_lazy as _
 
 from service_payroll.models import EmployeeSalaryStructure
-from .base_serializer import EmployeeSummaryMixin, WriteValidationMixin
+from utils.storage_helpers import validate_supporting_document
+from .base_serializer import EmployeeSummaryMixin, FileURLMixin, WriteValidationMixin
 
 
 BASE_SALARY = 'BASE_SALARY'
 HOURLY_RATE = 'HOURLY_RATE'
+
+FILE_FIELDS = ('salary_document',)
 
 # Dates arrive from several front-end pickers.
 DATE_INPUT_FORMATS = ['%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y']
@@ -102,7 +105,8 @@ class EmployeeSalaryStructureListSerializer(SalaryStructureMixin,
         return self.is_overridden(obj)
 
 
-class EmployeeSalaryStructureDetailSerializer(EmployeeSummaryMixin,
+class EmployeeSalaryStructureDetailSerializer(FileURLMixin,
+                                              EmployeeSummaryMixin,
                                               SalaryStructureMixin,
                                               serializers.ModelSerializer):
     """Everything about the assignment, plus what it resolves to."""
@@ -115,6 +119,7 @@ class EmployeeSalaryStructureDetailSerializer(EmployeeSummaryMixin,
     hourly_rate = serializers.SerializerMethodField()
     is_overridden = serializers.SerializerMethodField()
     monthly_salary_amount = serializers.SerializerMethodField()
+    salary_document_url = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeSalaryStructure
@@ -135,9 +140,14 @@ class EmployeeSalaryStructureDetailSerializer(EmployeeSummaryMixin,
             'effective_to',
             'is_active',
             'remarks',
+            'salary_document',
+            'salary_document_url',
             'created_at',
             'updated_at',
         ]
+
+    def get_salary_document_url(self, obj):
+        return self.file_url_of(obj, 'salary_document')
 
     def get_employee_details(self, obj):
         return self.employee_summary(obj.employee)
@@ -199,7 +209,11 @@ class EmployeeSalaryStructureWriteSerializer(WriteValidationMixin,
             'effective_to',
             'is_active',
             'remarks',
+            'salary_document',
         ]
+
+    def validate_salary_document(self, value):
+        return validate_supporting_document(value)
 
     def to_internal_value(self, data):
         # Front-end pickers send '' for a cleared date or a cleared override.

@@ -54,6 +54,12 @@ class AuditLogMixin:
             if changes:
                 changes = self._convert_decimals_to_strings(changes)
 
+            # A request that carries its own headline (a change applied from an approved
+            # onboarding request) stamps it on every entry it causes.
+            headline = getattr(request, 'audit_operation', None)
+            if operation is None and isinstance(headline, str):
+                operation = headline
+
             # Savepoint: see the docstring. Without it a failed INSERT takes the caller's
             # transaction down with it.
             with transaction.atomic():
@@ -83,7 +89,7 @@ class AuditLogMixin:
             )
 
     def _convert_decimals_to_strings(self, data):
-        """Convert Decimal values to strings for JSON serialization"""
+        """Convert Decimal, date and time values to strings for JSON serialization"""
         if isinstance(data, dict):
             return {key: self._convert_decimals_to_strings(value) for key, value in data.items()}
         elif isinstance(data, list):
@@ -92,9 +98,12 @@ class AuditLogMixin:
             # Handle Decimal fields in Django model instances
             return str(data)
         else:
+            from datetime import date, time
             from decimal import Decimal
             if isinstance(data, Decimal):
                 return str(data)
+            if isinstance(data, (date, time)):
+                return data.isoformat()
             return data
     
     def _get_changes(self, old_data, new_data):

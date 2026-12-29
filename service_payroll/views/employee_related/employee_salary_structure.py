@@ -9,12 +9,16 @@ from system_manager.utils.audit_history_utils import (
     get_model_history,
 )
 from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
+from employee.utils.utils_employee_onboarding.submission import OnboardingSubmission
 from service_payroll.utils.utils_employee_salary_structure.utils_employee_salary_structure import EmployeeSalaryStructureUtils
 
 
 class EmployeeSalaryStructureViewSet(viewsets.ViewSet):
     """
     ViewSet for managing employee salary structure assignments.
+
+    Create, update and delete file an onboarding request; the assignment changes when the
+    "Employee Onboarding" signatories approve it.
     """
     permission_classes = [IsAuthenticated]
     permission_name = "employee-salary-structures"
@@ -67,7 +71,7 @@ class EmployeeSalaryStructureViewSet(viewsets.ViewSet):
     def create_salary_structure(self, request):
         try:
             return Response(
-                self._employee_salary_structure_utils.create_salary_structure(),
+                OnboardingSubmission(request).change_salary_assignment('create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -80,7 +84,7 @@ class EmployeeSalaryStructureViewSet(viewsets.ViewSet):
     def update_salary_structure(self, request, pk=None):
         try:
             return Response(
-                self._employee_salary_structure_utils.update_salary_structure(pk),
+                OnboardingSubmission(request).change_salary_assignment('update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -93,7 +97,7 @@ class EmployeeSalaryStructureViewSet(viewsets.ViewSet):
     def delete_salary_structure(self, request, pk=None):
         try:
             return Response(
-                self._employee_salary_structure_utils.delete_salary_structure(pk),
+                OnboardingSubmission(request).change_salary_assignment('delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:

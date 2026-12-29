@@ -9,7 +9,11 @@ instead -- they behave the same on both backends.
 """
 
 import logging
+import os
 from io import BytesIO
+
+from django.db import transaction
+from rest_framework import serializers
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +42,46 @@ def delete_field_file(field_file):
         field_file.storage.delete(name)
     except Exception:
         logger.warning('Could not delete stored file %s', name, exc_info=True)
+
+
+def delete_stored_file_on_commit(name, storage):
+    """Remove a stored object once the transaction commits.
+
+    Storage is not transactional: deleting straight away loses the file even when the
+    change that made it redundant is rolled back.
+    """
+    if not name:
+        return
+
+    def remove():
+        try:
+            storage.delete(name)
+        except Exception:
+            logger.warning('Could not delete stored file %s', name, exc_info=True)
+
+    transaction.on_commit(remove)
+
+
+def delete_field_file_on_commit(field_file):
+    """:func:`delete_field_file`, but only once the transaction commits."""
+    name = getattr(field_file, 'name', None) if field_file else None
+    if name:
+        delete_stored_file_on_commit(name, field_file.storage)
+
+
+DOCUMENT_EXTENSIONS = ('pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png')
+DOCUMENT_MAX_SIZE = 10 * 1024 * 1024
+
+
+def validate_supporting_document(value):
+    if not value:
+        return None
+    extension = os.path.splitext(value.name)[1][1:].lower()
+    if extension not in DOCUMENT_EXTENSIONS:
+        raise serializers.ValidationError(f"Invalid file type. Allowed: {', '.join(DOCUMENT_EXTENSIONS)}.")
+    if value.size > DOCUMENT_MAX_SIZE:
+        raise serializers.ValidationError("Document cannot be larger than 10MB.")
+    return value
 
 
 def read_field_file(field_file):

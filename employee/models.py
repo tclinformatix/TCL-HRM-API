@@ -439,6 +439,9 @@ class EmployeePoliceCaseInformation(models.Model):
     def __str__(self):
         return str(self.employee_id.employee_id)
 
+def getEmployeeBankDocumentPath(instance, filename):
+    return f'employee_documents/{instance.employee_id_id}/bank/{filename}'
+
 class EmployeeBankInformation(models.Model):
     
     ACCOUNT_TYPE=(
@@ -464,6 +467,8 @@ class EmployeeBankInformation(models.Model):
     account_holder_name=models.CharField(max_length=100,null=True,blank=True,verbose_name="Account Holder Name")
     account_number=models.CharField(max_length=50,null=True,blank=True,verbose_name="Account Number")
     account_type=models.CharField(max_length=20,choices=ACCOUNT_TYPE,default='Salary',verbose_name="Account Type")
+    # Optional; uploaded with the Add Employee form.
+    bank_document=models.FileField(upload_to=getEmployeeBankDocumentPath,null=True,blank=True,max_length=255,verbose_name="Bank Document")
     
     class Meta:
         verbose_name = 'Employee Bank Information'
@@ -1288,3 +1293,149 @@ class EmployeeStatusChangeAudit(models.Model):
             f"{self.employee_id}: {self.old_status or 'N/A'} -> {self.new_status} "
             f"by {self.changed_by_name or 'System'}"
         )
+
+
+def getEmployeeOnboardingDocumentPath(instance, filename):
+    return f'employee_onboarding/{instance.request_id}/{filename}'
+
+
+class EmployeeOnboardingRequest(models.Model):
+    """
+    A new employee, or a change to an existing one, waiting for the "Employee
+    Onboarding" signatories.
+
+    The employee tables are only touched on approval: a pending row there would be
+    paid, rostered, synced to ERP and given a login. Until then everything entered
+    lives here:
+
+    * ``operations`` -- what to do, in order: ``{index, section, handler, action,
+      object_id, data}``. Uploaded files are ``EmployeeOnboardingDocument`` rows.
+    * ``changes`` -- what that does to each field, for the approver:
+      ``{index, section, label, action, fields: [{name, label, old, new}]}``.
+    """
+
+    TYPE_NEW = 'New'
+    TYPE_UPDATE = 'Update'
+    TYPE_CHOICES = (
+        (TYPE_NEW, 'New'),
+        (TYPE_UPDATE, 'Update'),
+    )
+
+    SOURCE_ADD_EMPLOYEE = 'add_employee'
+    SOURCE_BULK_UPLOAD = 'bulk_upload'
+    SOURCE_EMPLOYEE_PROFILE = 'employee_profile'
+    SOURCE_SALARY_STRUCTURES = 'salary_structures'
+    SOURCE_CHOICES = (
+        (SOURCE_ADD_EMPLOYEE, 'Add Employee'),
+        (SOURCE_BULK_UPLOAD, 'Bulk Upload'),
+        (SOURCE_EMPLOYEE_PROFILE, 'Employee Profile'),
+        (SOURCE_SALARY_STRUCTURES, 'Employee Salary Structures'),
+    )
+
+    STATUS_PENDING = 'Pending'
+    STATUS_APPROVED = 'Approved'
+    STATUS_REJECTED = 'Rejected'
+    STATUS_CHOICES = (
+        (STATUS_PENDING, 'Pending'),
+        (STATUS_APPROVED, 'Approved'),
+        (STATUS_REJECTED, 'Rejected'),
+    )
+
+    request_type = models.CharField(max_length=10, choices=TYPE_CHOICES)
+    source = models.CharField(max_length=30, choices=SOURCE_CHOICES)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING)
+
+    # The code and name are kept as text: a New request has no employee yet, and an
+    # Update must still read correctly after the employee is deleted.
+    employee_code = models.CharField(max_length=20, db_index=True, verbose_name="Employee ID")
+    employee_name = models.CharField(max_length=310, blank=True, default='')
+    employee = models.ForeignKey(
+        EmployeeBasicInformation, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='onboarding_requests',
+    )
+    company = models.ForeignKey(
+        Company, on_delete=models.CASCADE, related_name='employee_onboarding_requests')
+    working_location = models.ForeignKey(
+        CompanyLocation, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='employee_onboarding_requests',
+    )
+
+    operations = models.JSONField(default=list)
+    changes = models.JSONField(default=list)
+
+    submitted_by = models.ForeignKey(
+        'authentication.HRMUser', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='submitted_onboarding_requests',
+    )
+    submitted_by_name = models.CharField(max_length=310, blank=True, default='')
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    resubmitted_at = models.DateTimeField(null=True, blank=True)
+    bulk_job = models.ForeignKey(
+        'bulk_operations.BulkUploadJob', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='employee_onboarding_requests',
+    )
+
+    # When ERP accepted the approval chain, or why it did not.
+    routed_at = models.DateTimeField(null=True, blank=True)
+    routing_error = models.TextField(blank=True, default='')
+
+    decided_by_code = models.CharField(max_length=20, blank=True, default='')
+    decided_by_name = models.CharField(max_length=310, blank=True, default='')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_comment = models.TextField(blank=True, default='')
+    # Set when the signatories approved but the change could not be written; the
+    # request then stays Pending until it is applied.
+    apply_error = models.TextField(blank=True, default='')
+    # Signatory decisions already written to the audit log, so a repeated ERP
+    # callback adds nothing: {'seen': [...], 'bulk_by': '<employee id>'}.
+    signatory_log = models.JSONField(default=dict, blank=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Employee Onboarding Request'
+        verbose_name_plural = 'Employee Onboarding Requests'
+        ordering = ['-submitted_at', '-id']
+        indexes = [
+            models.Index(fields=['company', 'status', '-submitted_at']),
+            models.Index(fields=['employee', 'status']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['employee_code'],
+                condition=models.Q(status='Pending', request_type='New'),
+                name='unique_pending_new_employee_code',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.request_type} request #{self.pk} - {self.employee_code} ({self.status})'
+
+    @classmethod
+    def reserved_employee_codes(cls, company):
+        """Employee IDs held by requests that may still become employees."""
+        return cls.objects.filter(
+            company=company, request_type=cls.TYPE_NEW,
+            status__in=(cls.STATUS_PENDING, cls.STATUS_REJECTED),
+        ).values_list('employee_code', flat=True)
+
+
+class EmployeeOnboardingDocument(models.Model):
+    """A file submitted with an onboarding request, for one field of one operation."""
+
+    request = models.ForeignKey(
+        EmployeeOnboardingRequest, on_delete=models.CASCADE, related_name='documents')
+    operation_index = models.PositiveIntegerField(default=0)
+    field_name = models.CharField(max_length=80)
+    file = models.FileField(upload_to=getEmployeeOnboardingDocumentPath, max_length=255)
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=120, blank=True, default='')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Employee Onboarding Document'
+        verbose_name_plural = 'Employee Onboarding Documents'
+        ordering = ['operation_index', 'id']
+
+    def __str__(self):
+        return f'{self.request_id}: {self.field_name}'

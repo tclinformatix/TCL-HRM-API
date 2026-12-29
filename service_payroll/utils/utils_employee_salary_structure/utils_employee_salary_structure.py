@@ -71,7 +71,7 @@ class EmployeeSalaryStructureUtils(AuditLogMixin):
     def _detail_data(self,employee_salary_structure,calculation_date=None):
         return EmployeeSalaryStructureAssignmentDetailSerializer(
             employee_salary_structure,
-            context={'calculation_date':calculation_date}
+            context={'request':self.request,'calculation_date':calculation_date}
         ).data
 
     def fetch_salary_structure(self):

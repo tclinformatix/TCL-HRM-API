@@ -1,8 +1,8 @@
 """
 Bulk upload endpoints for Employee.
 
-Every action is gated with the same umbrella `'bulk_upload'` action on the
-`employee` feature that the retired one-off bulk-add endpoints used — see
+The upload lives on the Add Employee page, so every action is gated with the
+`bulk-upload-excel` action of `add-employee` — see
 `bulk_operations/viewsets.py` for why this port doesn't adopt ERP's
 per-format permission taxonomy.
 """
@@ -16,7 +16,7 @@ from manage_permissions.manage_permission_decorators import require_permission
 
 from ..bulk_upload.specs.employee_basic import employee_bulk_spec
 
-FEATURE = 'employee'
+FEATURE = 'add-employee'
 
 
 class EmployeeBulkUploadViewSet(BulkJobActionsMixin, viewsets.ViewSet):

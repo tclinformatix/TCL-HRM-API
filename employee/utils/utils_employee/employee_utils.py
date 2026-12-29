@@ -68,17 +68,22 @@ from employee.serializer.employee_serializer.employee_work_experience_serializer
 from employee.serializer.employee_serializer.employee_nationality_information_serializer import (
     FILE_FIELDS as NATIONALITY_FILE_FIELDS,
 )
+from employee.serializer.employee_serializer.employee_bank_information_serializer import (
+    FILE_FIELDS as BANK_FILE_FIELDS,
+)
+from employee.serializer.employee_serializer.employee_salary_structure_serializer import (
+    FILE_FIELDS as SALARY_FILE_FIELDS,
+)
 from django.contrib.auth import get_user_model
 from service_leave_management.models import CompanyLeavePolicy,EmployeeLeaveBalance
 from django.utils import timezone
 from django.db import transaction
-import os
 from authentication.models import HRMUser
 from django.db.models import Q
 from system_manager.utils.fuzzy_search import FuzzySearch
 from system_manager.utils.pagination import Pagination
 from authentication.session_security import set_default_password
-from utils.storage_helpers import delete_field_file
+from utils.storage_helpers import delete_field_file_on_commit
 
 class EmployeeUtils(AuditLogMixin):
 
@@ -402,139 +407,6 @@ class EmployeeUtils(AuditLogMixin):
                 leave_balance=policy.leave_days_per_year
             )
 
-    def _run_creation_step(self, section, func, *args):
-        """
-        Run one sub-create of ``create_employee``, tagging any failure with the
-        section it came from so the caller gets a message that says *what*
-        failed, not just a bare DRF error blob.
-        """
-        try:
-            return func(*args)
-        except ValidationError as e:
-            raise ValidationError({"section": section, "errors": e.detail})
-
-    def _cleanup_orphaned_files(self, tracked_instances):
-        """
-        Delete files written to disk by steps that succeeded before a later
-        step failed. DB changes already roll back via ``transaction.atomic``,
-        but ``FileField.save()`` writes to storage outside that transaction,
-        so those files would otherwise be left orphaned on disk.
-        """
-        for instance, file_fields in tracked_instances:
-            self._remove_stored_files(instance, *file_fields)
-
-    def _ensure_employee_reference(self, employee):
-        """
-        Work schedule and salary structure name their FK field ``employee``
-        instead of ``employee_id`` (unlike every other block), so the shared
-        request payload doesn't satisfy them automatically. Fill it in from
-        the employee ``create_employee_basic_information`` just created,
-        without touching the serializers themselves.
-        """
-        data = self.request.data
-        if data.get('employee'):
-            return
-        if hasattr(data, '_mutable'):
-            data._mutable = True
-        data['employee'] = employee.employee_id
-        if hasattr(data, '_mutable'):
-            data._mutable = False
-
-    def create_employee(self):
-        tracked_file_instances = []
-        company_id = self.request.data.get('employee_company')
-        location_id = self.request.data.get('employee_working_location')
-        PrivateUserData.can_action(self.request,company_id,location_id)
-        try:
-            with transaction.atomic():
-                
-                basic_info = self._run_creation_step(
-                    "basic_information", self.create_employee_basic_information
-                )
-                employee = EmployeeBasicInformation.objects.get(
-                    employee_id=basic_info["employee_id"]
-                )
-                tracked_file_instances.append((employee, ('employee_photo',)))
-
-                self._run_creation_step(
-                    "personal_information", self.create_employee_personal_information
-                )
-                self._run_creation_step(
-                    "contact_information", self.create_employee_contact_information
-                )
-                self._run_creation_step(
-                    "emergency_contact_information",
-                    self.create_employee_emergency_contact_information,
-                )
-
-                self._run_creation_step(
-                    "educational_information", self.create_employee_educational_information
-                )
-                educational_info = EmployeeEducationalInformation.objects.filter(
-                    employee_id=employee
-                ).first()
-                tracked_file_instances.append((educational_info, CERTIFICATE_FIELDS))
-
-                self._run_creation_step(
-                    "work_experience", self.create_employee_work_experience
-                )
-                work_experience = EmployeeWorkExperience.objects.filter(
-                    employee_id=employee
-                ).first()
-                tracked_file_instances.append((work_experience, WORK_EXPERIENCE_FILE_FIELDS))
-
-                self._run_creation_step(
-                    "nationality_information", self.create_employee_nationality_information
-                )
-                nationality_info = EmployeeNationalityInformation.objects.filter(
-                    employee_id=employee
-                ).first()
-                tracked_file_instances.append((nationality_info, NATIONALITY_FILE_FIELDS))
-
-                self._run_creation_step(
-                    "medical_history", self.create_employee_medical_history
-                )
-                self._run_creation_step(
-                    "police_case_information", self.create_employee_police_case_information
-                )
-                self._run_creation_step(
-                    "bank_information", self.create_employee_bank_information
-                )
-                self._ensure_employee_reference(employee)
-                self._run_creation_step(
-                    "work_schedule", self.create_employee_work_schedule
-                )
-                self._run_creation_step(
-                    "salary_structure", self.create_employee_salary_structure
-                )
-
-                return {
-                    "success": True,
-                    "message": "Employee created successfully",
-                    "employee_id": basic_info["employee_id"],
-                }
-
-        except ValidationError as e:
-            self._cleanup_orphaned_files(tracked_file_instances)
-            detail = e.detail
-            if isinstance(detail, dict) and "section" in detail and "errors" in detail:
-                raise ValidationError({
-                    "message": f"Employee creation failed at step '{detail['section']}'. All changes have been rolled back.",
-                    "section": detail["section"],
-                    "errors": detail["errors"],
-                })
-            raise ValidationError({
-                "message": "Employee creation failed. All changes have been rolled back.",
-                "errors": detail,
-            })
-
-        except Exception as e:
-            self._cleanup_orphaned_files(tracked_file_instances)
-            raise ValidationError({
-                "message": "Employee creation failed. All changes have been rolled back.",
-                "error": str(e),
-            })
-
     @transaction.atomic
     def create_employee_basic_information(self):
         try:
@@ -720,11 +592,15 @@ class EmployeeUtils(AuditLogMixin):
 
     @staticmethod
     def _remove_stored_files(instance, *field_names):
-        """Delete the files behind the given file fields, ignoring missing ones."""
+        """
+        Delete the files behind the given file fields once the change commits,
+        ignoring missing ones. An onboarding request tries a change out and rolls it
+        back, so nothing may leave storage before then.
+        """
         if not instance:
             return
         for field_name in field_names:
-            delete_field_file(getattr(instance, field_name, None))
+            delete_field_file_on_commit(getattr(instance, field_name, None))
 
     @staticmethod
     def _snapshot_file_paths(instance, field_names):
@@ -775,6 +651,12 @@ class EmployeeUtils(AuditLogMixin):
 
             nationality_info = EmployeeNationalityInformation.objects.filter(employee_id = employee).first()
             self._remove_stored_files(nationality_info, *NATIONALITY_FILE_FIELDS)
+
+            bank_info = EmployeeBankInformation.objects.filter(employee_id=employee).first()
+            self._remove_stored_files(bank_info, *BANK_FILE_FIELDS)
+
+            salary_structure = EmployeeSalaryStructure.objects.filter(employee=employee).first()
+            self._remove_stored_files(salary_structure, *SALARY_FILE_FIELDS)
 
             try:
                 hrm_user = HRMUser.objects.get(employee_profile=employee)
@@ -1382,12 +1264,14 @@ class EmployeeUtils(AuditLogMixin):
             EmployeeBankInformationUpdateSerializer,
             EmployeeBankInformationDetailSerializer,
             pk,
+            file_fields=BANK_FILE_FIELDS,
         )
 
     @transaction.atomic
     def delete_employee_bank_information(self,pk):
         return self._block_delete(
-            EmployeeBankInformation, EmployeeBankInformationDetailSerializer, pk
+            EmployeeBankInformation, EmployeeBankInformationDetailSerializer, pk,
+            file_fields=BANK_FILE_FIELDS,
         )
 
     # -------------------------------- Work Schedule ---------------------------------
@@ -1600,6 +1484,7 @@ class EmployeeUtils(AuditLogMixin):
             old_data = EmployeeSalaryStructureDetailSerializer(
                 salary_structure,context={'request': self.request}
             ).data
+            previous_file_paths = self._snapshot_file_paths(salary_structure, SALARY_FILE_FIELDS)
 
             serializer = EmployeeSalaryStructureUpdateSerializer(
                 salary_structure,
@@ -1609,6 +1494,10 @@ class EmployeeUtils(AuditLogMixin):
             )
             serializer.is_valid(raise_exception=True)
             salary_structure = serializer.save()
+            if previous_file_paths:
+                transaction.on_commit(
+                    lambda: self._remove_replaced_files(salary_structure, previous_file_paths)
+                )
 
             new_data = EmployeeSalaryStructureDetailSerializer(
                 salary_structure,context={'request': self.request}

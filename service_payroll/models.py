@@ -603,6 +603,9 @@ class SalaryStructure(models.Model):
     def __str__(self):
         return f"{self.company.name} - {self.structure_name}"
 
+def get_salary_structure_document_path(instance, filename):
+    return f'employee_documents/{instance.employee_id}/salary/{filename}'
+
 class EmployeeSalaryStructure(models.Model):
     """Assigns salary structure to an employee with effective dates"""
     employee = models.ForeignKey(EmployeeBasicInformation, on_delete=models.CASCADE, related_name='salary_assignments')
@@ -619,6 +622,8 @@ class EmployeeSalaryStructure(models.Model):
     
     is_active = models.BooleanField(default=True)
     remarks = models.TextField(blank=True)
+    # Optional; uploaded with the Add Employee form.
+    salary_document = models.FileField(upload_to=get_salary_structure_document_path, null=True, blank=True, max_length=255)
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

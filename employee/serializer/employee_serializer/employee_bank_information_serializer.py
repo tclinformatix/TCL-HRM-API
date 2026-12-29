@@ -4,12 +4,16 @@ from rest_framework import serializers
 from django.utils.translation import gettext_lazy as _
 
 from ...models import EmployeeBankInformation
+from utils.storage_helpers import validate_supporting_document
 from .base_serializer import (
     EmployeeRelatedFieldsMixin,
+    FileURLMixin,
     WriteValidationMixin,
     blank_to_none,
 )
 
+
+FILE_FIELDS = ('bank_document',)
 
 # Digit groups separated by single hyphens, e.g. "0016-23243434".
 ACCOUNT_NUMBER_REGEX = re.compile(r'^[0-9]+(-[0-9]+)*$')
@@ -54,11 +58,13 @@ class EmployeeBankInformationListSerializer(EmployeeRelatedFieldsMixin,
         ]
 
 
-class EmployeeBankInformationDetailSerializer(EmployeeRelatedFieldsMixin,
+class EmployeeBankInformationDetailSerializer(FileURLMixin,
+                                              EmployeeRelatedFieldsMixin,
                                               serializers.ModelSerializer):
 
     employee_details = serializers.SerializerMethodField()
     account_type_display = serializers.CharField(source='get_account_type_display', read_only=True)
+    bank_document_url = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeBankInformation
@@ -73,7 +79,12 @@ class EmployeeBankInformationDetailSerializer(EmployeeRelatedFieldsMixin,
             'account_number',
             'account_type',
             'account_type_display',
+            'bank_document',
+            'bank_document_url',
         ]
+
+    def get_bank_document_url(self, obj):
+        return self.file_url_of(obj, 'bank_document')
 
 
 class EmployeeBankInformationWriteSerializer(WriteValidationMixin,
@@ -90,7 +101,11 @@ class EmployeeBankInformationWriteSerializer(WriteValidationMixin,
             'account_holder_name',
             'account_number',
             'account_type',
+            'bank_document',
         ]
+
+    def validate_bank_document(self, value):
+        return validate_supporting_document(value)
 
     def validate_account_number(self, value):
         value = blank_to_none(value)

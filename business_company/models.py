@@ -1169,23 +1169,26 @@ class EmployeeIDCreationSettings(models.Model):
         Returns:
             dict: Analysis results including max number found and matching IDs
         """
-        from employee.models import EmployeeBasicInformation
+        from employee.models import EmployeeBasicInformation, EmployeeOnboardingRequest
         
         # Get expected prefix pattern for this specific combination
         expected_prefix = self.build_expected_prefix(location, department)
         
         # Get all employees from this company
-        existing_employees = EmployeeBasicInformation.objects.filter(
-            employee_company=self.company
-        )
+        # IDs held by onboarding requests count too, or the next one generated would
+        # collide with an employee who is only waiting for approval.
+        existing_ids = [
+            *EmployeeBasicInformation.objects.filter(
+                employee_company=self.company
+            ).values_list('employee_id', flat=True),
+            *EmployeeOnboardingRequest.reserved_employee_codes(self.company),
+        ]
         
         max_number = 0
         matching_ids = []
         analyzed_ids = []
         
-        for employee in existing_employees:
-            employee_id = employee.employee_id
-            
+        for employee_id in existing_ids:
             # FIXED: Only analyze IDs that START with the expected prefix
             if expected_prefix and not employee_id.startswith(expected_prefix):
                 continue  # Skip IDs that don't match the prefix pattern

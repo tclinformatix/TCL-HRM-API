@@ -48,6 +48,9 @@ WORKFLOWS = {
     'salary_appraisal': (
         'salary_appraisal', 'SalaryAppraisal', ('pending',), ('approved',),
     ),
+    'employee_onboarding': (
+        'employee', 'EmployeeOnboardingRequest', ('Pending',), ('Approved',),
+    ),
 }
 
 #: Workflows whose status is not held in a field called ``status``.

@@ -1,7 +1,9 @@
 """
 Employee bulk upload: the company Employee ID prefix rule and the audit trail
-each committed row leaves behind.
+each row leaves behind once its onboarding request is approved.
 """
+from unittest import mock
+
 from django.test import TestCase
 
 from audit.models import CRUDLog
@@ -11,7 +13,10 @@ from bulk_operations.models import BulkUploadJob
 from bulk_operations.spec import RowErrors
 from business_company.models import Company, CompanyDepartment, CompanyLocation, Designation
 from employee.bulk_upload.specs.employee_basic import employee_bulk_spec
-from employee.models import EmployeeBasicInformation, EmployeeNationalityInformation
+from employee.models import (
+    EmployeeBasicInformation, EmployeeNationalityInformation, EmployeeOnboardingRequest,
+)
+from employee.utils.utils_employee_onboarding.utils_signatory_handler import handler
 
 
 class EmployeeBulkUploadTest(TestCase):
@@ -24,7 +29,7 @@ class EmployeeBulkUploadTest(TestCase):
         self.department = CompanyDepartment.objects.create(company=self.company, name='IT', location=self.location)
         self.designation = Designation.objects.create(company=self.company, title='Engineer')
         self.job = BulkUploadJob.objects.create(
-            feature='employee', spec_key=employee_bulk_spec.key, kind=BulkJobKind.UPLOAD,
+            feature='add-employee', spec_key=employee_bulk_spec.key, kind=BulkJobKind.UPLOAD,
             upload_format='xlsx', company=self.company, original_filename='staff.xlsx',
             status=BulkJobStatus.COMMITTING,
         )
@@ -44,6 +49,17 @@ class EmployeeBulkUploadTest(TestCase):
         }
         row.update(overrides)
         return row
+
+    def upload(self, row):
+        """Commit a row and approve the request it files, if it files one."""
+        result, _label = employee_bulk_spec.commit_row(self.ctx, row)
+        if isinstance(result, EmployeeOnboardingRequest):
+            with mock.patch(
+                'signatory_bridge.client.ERPSignatoryClient.get_signatory_details',
+                return_value={'success': True, 'data': {}},
+            ):
+                handler.on_approved(str(result.pk), {})
+        return result
 
     def validate(self, row):
         errors = RowErrors()
@@ -130,16 +146,19 @@ class EmployeeBulkUploadTest(TestCase):
         )
 
     def test_create_is_audited_with_bulk_job(self):
-        employee_bulk_spec.commit_row(self.ctx, self.row())
+        request_obj = self.upload(self.row())
 
+        submitted = CRUDLog.objects.get(
+            model_name='EmployeeOnboardingRequest', record_id=str(request_obj.pk), action='CREATE')
+        self.assertIn('staff.xlsx', submitted.operation)
+        self.assertEqual(request_obj.bulk_job, self.job)
         log = self.basic_logs('CREATE').get()
-        self.assertIn(str(self.job.pk), log.operation)
-        self.assertIn('staff.xlsx', log.operation)
+        self.assertIn(f'onboarding request #{request_obj.pk}', log.operation)
         self.assertEqual(log.changes['employee_id'], 'BLK001')
 
     def test_update_is_audited_with_field_diff(self):
-        employee_bulk_spec.commit_row(self.ctx, self.row())
-        employee_bulk_spec.commit_row(self.ctx, self.row(first_name='Janet'))
+        self.upload(self.row())
+        self.upload(self.row(first_name='Janet'))
 
         log = self.basic_logs('UPDATE').get()
         self.assertEqual(
@@ -147,12 +166,12 @@ class EmployeeBulkUploadTest(TestCase):
         )
 
     def test_unchanged_reupload_writes_no_update_entry(self):
-        employee_bulk_spec.commit_row(self.ctx, self.row())
-        employee_bulk_spec.commit_row(self.ctx, self.row())
+        self.upload(self.row())
+        self.upload(self.row())
         self.assertFalse(self.basic_logs('UPDATE').exists())
 
     def test_contact_block_is_audited_under_employee_id(self):
-        employee_bulk_spec.commit_row(self.ctx, self.row(
+        self.upload(self.row(
             personal_contact='01700000000', personal_email='jane@example.com',
             present_address='Dhaka', permanent_address='Dhaka',
         ))
@@ -163,12 +182,12 @@ class EmployeeBulkUploadTest(TestCase):
     # ── Nationality ──────────────────────────────────────────────────────────
 
     def test_nationality_block_is_created_and_updated(self):
-        employee_bulk_spec.commit_row(self.ctx, self.row(nationality='indian', passport_number='a1234567'))
+        self.upload(self.row(nationality='indian', passport_number='a1234567'))
         info = EmployeeNationalityInformation.objects.get(employee_id__employee_id='BLK001')
         self.assertEqual(info.employee_nationality, 'Indian')
         self.assertEqual(info.employee_passport_number, 'A1234567')
 
-        employee_bulk_spec.commit_row(self.ctx, self.row(national_id='1234567890'))
+        self.upload(self.row(national_id='1234567890'))
         info.refresh_from_db()
         self.assertEqual(info.employee_national_id, '1234567890')
         self.assertEqual(info.employee_nationality, 'Indian')
@@ -177,11 +196,11 @@ class EmployeeBulkUploadTest(TestCase):
         ).exists())
 
     def test_blank_nationality_section_creates_nothing(self):
-        employee_bulk_spec.commit_row(self.ctx, self.row())
+        self.upload(self.row())
         self.assertFalse(EmployeeNationalityInformation.objects.exists())
 
     def test_nationality_without_identity_document_is_rejected(self):
-        employee_bulk_spec.commit_row(self.ctx, self.row())
+        self.upload(self.row())
         errors = self.validate(self.row(nationality='Bangladeshi'))
         self.assertIn('employee_national_id', [e['field'] for e in errors], errors)
 

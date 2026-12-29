@@ -1,25 +1,18 @@
 """
 Bulk upload spec: Employee.
 
-Unlike a simple one-serializer-per-row spec, an employee row fans out to up
-to six conditional sub-blocks — Basic Info (always), then Personal /
-Nationality / Contact / Bank Info (each only if any of its fields are filled), then a
-Salary Structure assignment (only if one is named). This mirrors what the
-retired `EmployeeUtils._process_bulk_employee_row` used to do in one pass;
-here the same logic is split across `validate_row` (checks every serializer
-with `.is_valid()`, saves nothing) and `commit_row` (re-runs the same
-branching and actually saves), which is what the two-phase upload/commit
-flow requires.
+An employee row fans out to up to six conditional blocks — Basic Info (always), then
+Personal / Nationality / Contact / Bank Info (each only if any of its fields are filled),
+then a Salary Structure assignment (only if one is named).
 
-Re-uploading a file whose Employee ID already exists updates that employee
-instead of creating a duplicate — existing vs. new is decided per row by
-looking the ID up in the database, exactly as before.
+`commit_row` writes no employee. It files an onboarding request per row — New for an
+Employee ID that does not exist yet, Update for one that does — and the employee is
+created or changed when the "Employee Onboarding" signatories approve it.
 """
 import logging
 
 from business_company.models import CompanyDepartment, CompanyLocation, Designation
 from bulk_operations.registry import register_spec
-from bulk_operations.utils.audit import bulk_changes, log_bulk_action
 from bulk_operations.spec import (
     KIND_CHOICE,
     KIND_DATE,
@@ -37,6 +30,7 @@ from employee.models import (
     EmployeeBasicInformation,
     EmployeeContactInformation,
     EmployeeNationalityInformation,
+    EmployeeOnboardingRequest,
     EmployeePersonalInformation,
 )
 from employee.serializer import (
@@ -53,11 +47,13 @@ from employee.serializer import (
     EmployeeSalaryStructureCreateSerializer,
     EmployeeSalaryStructureUpdateSerializer,
 )
+from employee.utils.utils_employee_onboarding.sections import CREATE, SECTIONS, UPDATE, operation
+from employee.utils.utils_employee_onboarding.service import NoChanges, send_bulk_job, submit
 from service_payroll.models import EmployeeSalaryStructure, SalaryStructure
 
 logger = logging.getLogger(__name__)
 
-FEATURE = 'employee'
+FEATURE = 'add-employee'
 
 
 def _reverse_choice_map(choices):
@@ -69,15 +65,15 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
     key = 'employee'
     feature = FEATURE
     label = 'Employee'
-    description = 'Create or update employees — one row per employee.'
+    description = 'Submit new employees and employee updates for approval — one row per employee.'
 
     instructions = (
         'Employee ID, Names, Department, Designation, both Locations and '
         'Hiring/Joining Date are required.',
         "Employee ID must start with the company's Employee ID prefix "
         '(see the sample row).',
-        'If Employee ID already exists it will be UPDATED; otherwise a new '
-        'employee is CREATED.',
+        'Every row is sent for approval. If the Employee ID already exists it '
+        'becomes an UPDATE request; otherwise a NEW employee request.',
         "Personal Information: leave the whole section blank, or fill any of "
         "its fields.",
         "Nationality Information: leave the whole section blank, or fill it "
@@ -460,6 +456,22 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
             return row
 
         existing_employee = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
+        if existing_employee is None:
+            pending = EmployeeOnboardingRequest.objects.filter(
+                employee_code__iexact=employee_id,
+                request_type=EmployeeOnboardingRequest.TYPE_NEW,
+                status=EmployeeOnboardingRequest.STATUS_PENDING,
+            ).first()
+            if pending:
+                errors.add(
+                    f'Employee ID "{employee_id}" is already waiting for approval in '
+                    f'onboarding request #{pending.pk}.', 'employee_id',
+                )
+                return row
+        elif existing_employee.employee_company_id != ctx.company_id:
+            errors.add(
+                f'Employee ID "{employee_id}" belongs to another company.', 'employee_id')
+            return row
 
         basic_payload = self._basic_payload(ctx, row, resolved, employee_id)
         if existing_employee is None:
@@ -539,31 +551,32 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
 
         return row
 
-    # ── Commit (re-runs the same branching, this time saving) ───────────────
+    # ── Commit (files an onboarding request) ─────────────────────────────────
 
-    @staticmethod
-    def _save_with_audit(ctx, serializer, existing, record_id=None):
-        """
-        Save a validated serializer and write the matching CREATE/UPDATE audit
-        entry, tagged with the bulk job. Record IDs follow the single-employee
-        endpoints (the Employee ID) so bulk changes show up in the same history.
-        An update that changed nothing is not logged.
-        """
-        old_data = type(serializer)(existing).data if existing is not None else None
-        obj = serializer.save()
-        if ctx.job is None:
-            return obj
-        if existing is None:
-            log_bulk_action(ctx.job, 'CREATE', obj, changes=dict(serializer.data), record_id=record_id)
-        else:
-            changes = bulk_changes(old_data, serializer.data)
-            if changes:
-                log_bulk_action(ctx.job, 'UPDATE', obj, changes=changes, record_id=record_id)
-        return obj
+    def _operations(self, ctx, normalized, resolved, employee_id, existing_employee):
+        """The filled blocks of the row, each creating or updating what is stored."""
+        blocks = (
+            ('basic_information', self._basic_payload(ctx, normalized, resolved, employee_id)),
+            ('personal_information', self._personal_payload(employee_id, normalized, resolved)),
+            ('nationality_information', self._nationality_payload(employee_id, normalized, resolved)),
+            ('contact_information', self._contact_payload(employee_id, normalized)),
+            ('bank_information', self._bank_payload(employee_id, normalized, resolved)),
+            ('salary_structure', self._salary_payload(employee_id, normalized, resolved)),
+        )
+        operations = []
+        for key, payload in blocks:
+            if not payload:
+                continue
+            section = SECTIONS[key]
+            exists = existing_employee is not None and section.find(employee_id) is not None
+            data, _files = section.clean(payload)
+            if not exists:
+                # Blank cells take the model's defaults.
+                data = {name: value for name, value in data.items() if value is not None}
+            operations.append(operation(key, UPDATE if exists else CREATE, data))
+        return operations
 
     def commit_row(self, ctx, normalized):
-        from employee.utils.utils_employee.employee_utils import EmployeeUtils
-
         employee_id = normalized.get('employee_id')
         resolution_errors = RowErrors()
         self._check_employee_id_prefix(ctx, employee_id, resolution_errors)
@@ -572,86 +585,27 @@ class EmployeeBulkUploadSpec(BulkUploadSpec):
             raise ValueError('; '.join(entry['message'] for entry in resolution_errors))
 
         existing_employee = EmployeeBasicInformation.objects.filter(employee_id=employee_id).first()
-        is_create = existing_employee is None
-
-        basic_payload = self._basic_payload(ctx, normalized, resolved, employee_id)
-        if is_create:
-            basic_serializer = EmployeeBasicInformationCreateSerializer(data=basic_payload)
-        else:
-            basic_serializer = EmployeeBasicInformationUpdateSerializer(
-                existing_employee, data=basic_payload, partial=True,
+        try:
+            request_obj = submit(
+                user=ctx.request_stub.user,
+                actor_request=ctx.request_stub,
+                source=EmployeeOnboardingRequest.SOURCE_BULK_UPLOAD,
+                operations=self._operations(ctx, normalized, resolved, employee_id, existing_employee),
+                employee=existing_employee,
+                employee_code=employee_id,
+                bulk_job=ctx.job,
+                # The row is not committed yet; after_commit sends the whole file.
+                route=False,
             )
-        basic_serializer.is_valid(raise_exception=True)
-        employee = self._save_with_audit(ctx, basic_serializer, existing_employee, employee_id)
+        except NoChanges:
+            return existing_employee, (
+                f'No changes — {existing_employee.employee_full_name()} ({employee_id})')
+        return request_obj, (
+            f'{request_obj.request_type} request #{request_obj.pk} — '
+            f'{request_obj.employee_name} ({employee_id})')
 
-        if is_create:
-            EmployeeUtils._provision_new_employee(employee)
-
-        personal_payload = self._personal_payload(employee_id, normalized, resolved)
-        if personal_payload:
-            existing_personal = EmployeePersonalInformation.objects.filter(employee_id=employee).first()
-            if existing_personal is None:
-                personal_serializer = EmployeePersonalInformationCreateSerializer(data=personal_payload)
-            else:
-                personal_serializer = EmployeePersonalInformationUpdateSerializer(
-                    existing_personal, data=personal_payload, partial=True,
-                )
-            personal_serializer.is_valid(raise_exception=True)
-            self._save_with_audit(ctx, personal_serializer, existing_personal, employee_id)
-
-        nationality_payload = self._nationality_payload(employee_id, normalized, resolved)
-        if nationality_payload:
-            existing_nationality = EmployeeNationalityInformation.objects.filter(employee_id=employee).first()
-            if existing_nationality is None:
-                nationality_serializer = EmployeeNationalityInformationCreateSerializer(data=nationality_payload)
-            else:
-                nationality_serializer = EmployeeNationalityInformationUpdateSerializer(
-                    existing_nationality, data=nationality_payload, partial=True,
-                )
-            nationality_serializer.is_valid(raise_exception=True)
-            self._save_with_audit(ctx, nationality_serializer, existing_nationality, employee_id)
-
-        contact_payload = self._contact_payload(employee_id, normalized)
-        if contact_payload:
-            existing_contact = EmployeeContactInformation.objects.filter(employee_id=employee).first()
-            if existing_contact is None:
-                contact_serializer = EmployeeContactInformationCreateSerializer(data=contact_payload)
-            else:
-                contact_serializer = EmployeeContactInformationUpdateSerializer(
-                    existing_contact, data=contact_payload, partial=True,
-                )
-            contact_serializer.is_valid(raise_exception=True)
-            self._save_with_audit(ctx, contact_serializer, existing_contact, employee_id)
-
-        bank_payload = self._bank_payload(employee_id, normalized, resolved)
-        if bank_payload:
-            existing_bank = EmployeeBankInformation.objects.filter(employee_id=employee).first()
-            if existing_bank is None:
-                bank_serializer = EmployeeBankInformationCreateSerializer(data=bank_payload)
-            else:
-                bank_serializer = EmployeeBankInformationUpdateSerializer(
-                    existing_bank, data=bank_payload, partial=True,
-                )
-            bank_serializer.is_valid(raise_exception=True)
-            self._save_with_audit(ctx, bank_serializer, existing_bank, employee_id)
-
-        salary_payload = self._salary_payload(employee.pk, normalized, resolved)
-        if salary_payload:
-            existing_salary = EmployeeSalaryStructure.objects.filter(employee=employee).first()
-            if existing_salary is None:
-                salary_serializer = EmployeeSalaryStructureCreateSerializer(data=salary_payload)
-            else:
-                salary_serializer = EmployeeSalaryStructureUpdateSerializer(
-                    existing_salary, data=salary_payload, partial=True,
-                )
-            salary_serializer.is_valid(raise_exception=True)
-            self._save_with_audit(ctx, salary_serializer, existing_salary)
-
-        label = (
-            employee.employee_full_name()
-            if hasattr(employee, 'employee_full_name') else employee.employee_id
-        )
-        return employee, f'{label} ({employee.employee_id})'
+    def after_commit(self, ctx, created):
+        send_bulk_job(ctx.job, ctx.request_stub)
 
 
 employee_bulk_spec = register_spec(EmployeeBulkUploadSpec())

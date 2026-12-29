@@ -1,4 +1,3 @@
-import os
 from decimal import Decimal
 
 from rest_framework import serializers
@@ -7,7 +6,7 @@ from django.utils.translation import gettext_lazy as _
 from ...models import EmployeeBasicInformation, EmployeeContactInformation, EmployeeEmergencyContactInformation
 from .base_serializer import FileURLMixin, WriteValidationMixin
 from .employee_emergency_contact_information_serializer import EmployeeEmergencyContactInformationListSerializer
-from utils.storage_helpers import delete_field_file
+from utils.storage_helpers import delete_field_file_on_commit
 
 
 # Exit statuses and the date field each one requires.
@@ -267,6 +266,6 @@ class EmployeeBasicInformationUpdateSerializer(EmployeeBasicInformationWriteSeri
         # Replacing the photo removes the file the old one pointed at.
         new_photo = validated_data.get('employee_photo')
         if new_photo and instance.employee_photo:
-            delete_field_file(instance.employee_photo)
+            delete_field_file_on_commit(instance.employee_photo)
 
         return super().update(instance, validated_data)

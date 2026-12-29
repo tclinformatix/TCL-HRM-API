@@ -4,8 +4,8 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from ..utils.utils_employee.employee_utils import EmployeeUtils
+from ..utils.utils_employee_onboarding.submission import OnboardingSubmission
 from manage_permissions.manage_permission_decorators import require_permission
-from manage_permissions.registry import register_requirement
 from system_manager.utils.error_handler import flatten_error
 from system_manager.utils.audit_history_utils import (
     get_instance_history,
@@ -13,9 +13,9 @@ from system_manager.utils.audit_history_utils import (
 )
 from system_manager.utils.audit_history_utils import HistoryNotFound, scoped_instance_history
 
-# The Add Employee page shows its save button on this pair, but the endpoints it calls are
-# guarded by 'employee', so nothing else would register it.
-register_requirement('add-employee', 'create', source='ui.add_employee_page')
+# Every create, update and delete below files an onboarding request instead of writing the
+# employee: the change is applied when the "Employee Onboarding" signatories approve it.
+# Deleting a whole employee is the one exception.
 
 
 class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
@@ -61,7 +61,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
             )
 
 
-    @require_permission([permission_name],['create'])
+    @require_permission(['add-employee', permission_name],['create'])
     @action(detail=False, methods=["get"], url_path="auto-generate-id")
     def fetch_next_employee_id(self, request):
         try:
@@ -83,12 +83,12 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['create'])
+    @require_permission(['add-employee'],['create'])
     @action(detail=False, methods=["post"], url_path="create-employee")
     def create_employee(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee(),
+                OnboardingSubmission(request).create_employee(),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -96,12 +96,12 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
                 {"error": flatten_error(e)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-    @require_permission([permission_name],['create'])
+    @require_permission(['add-employee'],['create'])
     @action(detail=False, methods=["post"], url_path="create-basic-information")
     def create_employee_basic_information(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_basic_information(),
+                OnboardingSubmission(request).create_basic_information(),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -114,7 +114,7 @@ class EmployeeBasicInformationViewSet_(viewsets.ViewSet):
     def update_employee_basic_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_basic_information(pk),
+                OnboardingSubmission(request).change('basic_information', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -343,7 +343,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
     def create_employee_personal_information(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_personal_information(),
+                OnboardingSubmission(request).change('personal_information', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -356,7 +356,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
     def update_employee_personal_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_personal_information(pk),
+                OnboardingSubmission(request).change('personal_information', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -369,7 +369,7 @@ class EmployeePersonalInformationViewSet_(viewsets.ViewSet):
     def delete_employee_personal_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_personal_information(pk),
+                OnboardingSubmission(request).change('personal_information', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -440,7 +440,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
     def create_employee_contact_information(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_contact_information(),
+                OnboardingSubmission(request).change('contact_information', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -453,7 +453,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
     def update_employee_contact_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_contact_information(pk),
+                OnboardingSubmission(request).change('contact_information', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -466,7 +466,7 @@ class EmployeeContactInformationViewSet_(viewsets.ViewSet):
     def delete_employee_contact_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_contact_information(pk),
+                OnboardingSubmission(request).change('contact_information', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -550,7 +550,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
     def create_employee_educational_information(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_educational_information(),
+                OnboardingSubmission(request).change('educational_information', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -563,7 +563,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
     def update_employee_educational_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_educational_information(pk),
+                OnboardingSubmission(request).change('educational_information', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -576,7 +576,7 @@ class EmployeeEducationalInformationViewSet_(viewsets.ViewSet):
     def delete_employee_educational_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_educational_information(pk),
+                OnboardingSubmission(request).change('educational_information', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -647,7 +647,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
     def create_employee_work_experience(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_work_experience(),
+                OnboardingSubmission(request).change('work_experience', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -660,7 +660,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
     def update_employee_work_experience(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_work_experience(pk),
+                OnboardingSubmission(request).change('work_experience', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -673,7 +673,7 @@ class EmployeeWorkExperienceViewSet_(viewsets.ViewSet):
     def delete_employee_work_experience(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_work_experience(pk),
+                OnboardingSubmission(request).change('work_experience', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -757,7 +757,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
     def create_employee_nationality_information(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_nationality_information(),
+                OnboardingSubmission(request).change('nationality_information', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -770,7 +770,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
     def update_employee_nationality_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_nationality_information(pk),
+                OnboardingSubmission(request).change('nationality_information', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -783,7 +783,7 @@ class EmployeeNationalityInformationViewSet_(viewsets.ViewSet):
     def delete_employee_nationality_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_nationality_information(pk),
+                OnboardingSubmission(request).change('nationality_information', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -854,7 +854,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
     def create_employee_medical_history(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_medical_history(),
+                OnboardingSubmission(request).change('medical_history', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -867,7 +867,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
     def update_employee_medical_history(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_medical_history(pk),
+                OnboardingSubmission(request).change('medical_history', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -880,7 +880,7 @@ class EmployeeMedicalHistoryViewSet_(viewsets.ViewSet):
     def delete_employee_medical_history(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_medical_history(pk),
+                OnboardingSubmission(request).change('medical_history', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -951,7 +951,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
     def create_employee_police_case_information(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_police_case_information(),
+                OnboardingSubmission(request).change('police_case_information', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -964,7 +964,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
     def update_employee_police_case_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_police_case_information(pk),
+                OnboardingSubmission(request).change('police_case_information', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -977,7 +977,7 @@ class EmployeePoliceCaseInformationViewSet_(viewsets.ViewSet):
     def delete_employee_police_case_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_police_case_information(pk),
+                OnboardingSubmission(request).change('police_case_information', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -1061,7 +1061,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
     def create_employee_bank_information(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_bank_information(),
+                OnboardingSubmission(request).change('bank_information', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -1074,7 +1074,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
     def update_employee_bank_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_bank_information(pk),
+                OnboardingSubmission(request).change('bank_information', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -1087,7 +1087,7 @@ class EmployeeBankInformationViewSet_(viewsets.ViewSet):
     def delete_employee_bank_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_bank_information(pk),
+                OnboardingSubmission(request).change('bank_information', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -1176,7 +1176,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     def create_employee_work_schedule(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_work_schedule(),
+                OnboardingSubmission(request).change('work_schedule', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -1189,7 +1189,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     def update_employee_work_schedule(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_work_schedule(pk),
+                OnboardingSubmission(request).change('work_schedule', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -1202,7 +1202,7 @@ class EmployeeWorkScheduleViewSet_(viewsets.ViewSet):
     def delete_employee_work_schedule(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_work_schedule(pk),
+                OnboardingSubmission(request).change('work_schedule', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -1304,7 +1304,7 @@ class EmployeeEmergencyContactInformationViewSet_(viewsets.ViewSet):
     def create_employee_emergency_contact_information(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_emergency_contact_information(),
+                OnboardingSubmission(request).change('emergency_contact', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -1317,7 +1317,7 @@ class EmployeeEmergencyContactInformationViewSet_(viewsets.ViewSet):
     def update_employee_emergency_contact_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_emergency_contact_information(pk),
+                OnboardingSubmission(request).change('emergency_contact', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -1330,7 +1330,7 @@ class EmployeeEmergencyContactInformationViewSet_(viewsets.ViewSet):
     def delete_employee_emergency_contact_information(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.delete_employee_emergency_contact_information(pk),
+                OnboardingSubmission(request).change('emergency_contact', 'delete', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
@@ -1419,7 +1419,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
     def create_employee_salary_structure(self, request):
         try:
             return Response(
-                self.employee_utils.create_employee_salary_structure(),
+                OnboardingSubmission(request).change('salary_structure', 'create'),
                 status=status.HTTP_201_CREATED,
             )
         except Exception as e:
@@ -1432,7 +1432,7 @@ class EmployeeSalaryStructureViewSet_(viewsets.ViewSet):
     def update_employee_salary_structure(self, request, pk=None):
         try:
             return Response(
-                self.employee_utils.update_employee_salary_structure(pk),
+                OnboardingSubmission(request).change('salary_structure', 'update', pk),
                 status=status.HTTP_200_OK,
             )
         except Exception as e:

@@ -75,6 +75,7 @@ from .views.employee_termination_management_viewset import EmployeeTerminationMa
 from .views.company_termination_policy_settings_viewset import CompanyTerminationPolicySettingsViewSet_
 from .views.employee_working_location_transfer_request_viewset import EmployeeWorkingLocationTransferRequestViewSet_
 from .views.employee_working_location_transfer_management_viewset import EmployeeWorkingLocationTransferManagementViewSet_
+from .views.employee_onboarding_request_viewset import EmployeeOnboardingRequestViewSet_
 
 router = DefaultRouter()
 router.register('employee/bulk', EmployeeBulkUploadViewSet, basename='employee-bulk')
@@ -99,6 +100,7 @@ router.register('employee/employee-termination-management',EmployeeTerminationMa
 router.register('employee/company-termination-policy-settings',CompanyTerminationPolicySettingsViewSet_,basename='company-termination-policy-settings')
 router.register('employee/employee-working-location-transfer-requests',EmployeeWorkingLocationTransferRequestViewSet_,basename='employee-working-location-transfer-request')
 router.register('employee/employee-working-location-transfer-management',EmployeeWorkingLocationTransferManagementViewSet_,basename='employee-working-location-transfer-management')
+router.register('employee/employee-onboarding-requests',EmployeeOnboardingRequestViewSet_,basename='employee-onboarding-request')
 
 # Combine all routes under their respective paths
 from .reports.urls import employee_report_routes

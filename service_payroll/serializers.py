@@ -4,6 +4,7 @@ from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 from rest_framework import serializers
 from business_company.serializers import CompanySerializer
+from employee.serializer.employee_serializer.base_serializer import FileURLMixin
 from .models import *
 from business_company.models import Company
 from datetime import date
@@ -1376,7 +1377,9 @@ class EmployeeSalaryStructureListSerializer(EffectiveSalaryMixin, serializers.Mo
         read_only_fields = fields
 
 
-class EmployeeSalaryStructureAssignmentDetailSerializer(EffectiveSalaryMixin, serializers.ModelSerializer):
+class EmployeeSalaryStructureAssignmentDetailSerializer(
+    FileURLMixin, EffectiveSalaryMixin, serializers.ModelSerializer,
+):
     """Full serializer for one employee salary structure assignment, with the
     monthly salary breakdown.
 
@@ -1393,6 +1396,7 @@ class EmployeeSalaryStructureAssignmentDetailSerializer(EffectiveSalaryMixin, se
     base_salary = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True, default=None)
     hourly_rate = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True, default=None)
     salary_breakdown = serializers.SerializerMethodField()
+    salary_document_url = serializers.SerializerMethodField()
 
     class Meta:
         model = EmployeeSalaryStructure
@@ -1402,12 +1406,15 @@ class EmployeeSalaryStructureAssignmentDetailSerializer(EffectiveSalaryMixin, se
             'salary_type', 'base_salary', 'hourly_rate',
             'custom_base_salary', 'custom_hourly_rate',
             'effective_from', 'effective_to', 'is_active', 'remarks',
-            'salary_breakdown', 'created_at', 'updated_at',
+            'salary_document_url', 'salary_breakdown', 'created_at', 'updated_at',
         ]
         read_only_fields = fields
 
     def get_employee_details(self, obj):
         return employee_details(obj.employee)
+
+    def get_salary_document_url(self, obj):
+        return self.file_url_of(obj, 'salary_document')
 
     def get_salary_structure_details(self, obj):
         structure = obj.salary_structure
