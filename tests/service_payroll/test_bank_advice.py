@@ -863,6 +863,124 @@ class BankAccountSourceTests(_AdviceFixture):
         self.assertIn('NON_BANK_METHOD', row['flags'])
 
 
+class AdviceFollowsApprovalTests(_AdviceFixture):
+    """
+    With ``bank_advice_follows_approval`` on, an advice keeps to the approved bank/cash
+    split, so a bank account added after approval cannot push it past the bank total on
+    the approved statement.
+    """
+
+    def setUp(self):
+        super().setUp()
+        # Approved: ADV001 and ADV002 as bank, ADV003 as cash.
+        for employee, kind, account in (
+                (self.ho_employee, 'BANK', '0021021000123456'),
+                (self.site_employee, 'BANK', '0021021000998877'),
+                (self.no_account, 'CASH', '')):
+            self._approved(employee, kind, account)
+        # ... and only then does ADV003 hand in an account.
+        EmployeeBankInformation.objects.create(
+            employee_id=self.no_account, bank_name='Trust Bank Ltd',
+            account_number='0021021000555444')
+
+    def _approved(self, employee, kind, account=''):
+        PayrollRecord.objects.filter(payroll_run=self.run, employee=employee).update(
+            approved_payment_type=kind, approved_account_number=account,
+            approved_bank_name='Trust Bank Ltd' if kind == 'BANK' else '')
+
+    def _switch(self, on=True):
+        PayrollDisbursementSettings.objects.update_or_create(
+            company=self.company, defaults={'bank_advice_follows_approval': on})
+
+    def _row(self, code):
+        return {row['employee_id']: row
+                for row in generation.selection_options(self.run)[0]}[code]
+
+    def _accounts(self, advice):
+        return dict(advice.lines.values_list('employee_code', 'account_number'))
+
+    def test_off_still_covers_a_later_account(self):
+        self.assertTrue(self._row('ADV003')['selectable'])
+        self.assertIn('ADV003', self._accounts(self._generate()))
+
+    def test_on_locks_out_someone_approved_as_cash(self):
+        self._switch()
+        row = self._row('ADV003')
+        self.assertEqual(row['flags'], ['APPROVED_AS_CASH'])
+        self.assertFalse(row['eligible'])
+
+    def test_on_a_location_totals_the_approved_bank_amount(self):
+        self._switch()
+        _, locations, _ = generation.selection_options(self.run)
+        site = next(entry for entry in locations if entry['id'] == self.site.pk)
+        self.assertEqual(site['selectable_total'], '92500.00')
+
+        advice = self._generate(location_ids=[self.site.pk])
+        self.assertEqual(advice.total_amount, Decimal('92500.00'))
+        self.assertEqual(set(self._accounts(advice)), {'ADV002'})
+
+    def test_on_naming_someone_approved_as_cash_is_refused(self):
+        self._switch()
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(location_ids=None, employee_ids=['ADV002', 'ADV003'])
+        self.assertIn('approved as cash', str(caught.exception))
+        self.assertIn('ADV003', str(caught.exception))
+        self.assertFalse(BankAdvice.objects.exists())
+
+    def test_on_a_selection_of_only_cash_says_why(self):
+        self._switch()
+        self._approved(self.site_employee, 'CASH')
+        with self.assertRaises(ValidationError) as caught:
+            self._generate(location_ids=[self.site.pk])
+        self.assertIn('approved as cash', str(caught.exception))
+
+    def test_on_a_corrected_number_reaches_the_letter(self):
+        self._switch()
+        method = self.ho_employee.payment_methods.get()
+        method.credentials = {**method.credentials, 'account_number': '777'}
+        method.save()
+        self.assertEqual(self._accounts(self._generate())['ADV001'], '777')
+
+    def test_on_the_approved_number_stands_in_for_a_missing_one(self):
+        self._switch()
+        self.ho_employee.payment_methods.all().delete()
+        self.assertTrue(self._row('ADV001')['selectable'])
+        self.assertEqual(self._accounts(self._generate())['ADV001'], '0021021000123456')
+
+    def test_on_the_no_number_placeholder_is_not_an_account(self):
+        self._switch()
+        self.ho_employee.payment_methods.all().delete()
+        self._approved(self.ho_employee, 'BANK', 'Not Available')
+        self.assertIn('NO_ACCOUNT', self._row('ADV001')['flags'])
+        self.assertNotIn('ADV001', self._accounts(self._generate()))
+
+    def test_on_approved_as_bank_outranks_a_cash_payment_method(self):
+        PaymentMethod.objects.create(
+            employee=self.no_account, method_type=PaymentMethod.MethodType.CASH,
+            is_primary=True, credentials={})
+        self._approved(self.no_account, 'BANK', '0021021000555444')
+        self.assertIn('NON_BANK_METHOD', self._row('ADV003')['flags'])
+        self._switch()
+        self.assertTrue(self._row('ADV003')['selectable'])
+
+    def test_on_a_record_with_no_frozen_split_is_judged_as_before(self):
+        self._switch()
+        self._approved(self.no_account, '')
+        self.assertTrue(self._row('ADV003')['selectable'])
+        self.assertIn('ADV003', self._accounts(self._generate()))
+
+    def test_the_setting_defaults_off_and_round_trips(self):
+        base = '/api/service_payroll/payroll/disbursement-settings/'
+        url = f'{base}?company_id={self.company.pk}'
+        self.assertIs(self.client.get(url).data['bank_advice_follows_approval'], False)
+        saved = self.client.post(
+            f'{base}create/',
+            {'company': self.company.pk, 'bank_advice_follows_approval': True},
+            format='json')
+        self.assertEqual(saved.status_code, 201, saved.data)
+        self.assertIs(self.client.get(url).data['bank_advice_follows_approval'], True)
+
+
 class AdviceGenerationWithAmountsTests(_AdviceFixture):
     """A letter raised for a part-payment batch advises the part, not the whole salary."""
 
