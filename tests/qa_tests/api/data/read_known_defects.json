@@ -1,47 +1,5 @@
 {
-  "/api/core_hr/document-category/": {
-    "reason": "HTTP 500 from the document module",
-    "request": "GET with company_id and page_size only, signed in as HR",
-    "expected_result": "HTTP 200 with a JSON list",
-    "actual_result": "HTTP 500 with an empty response body",
-    "strict": false
-  },
-  "/api/core_hr/document-category/search-document-category/": {
-    "reason": "HTTP 500 from the document module",
-    "request": "GET with company_id and page_size only, signed in as HR",
-    "expected_result": "HTTP 200 with a JSON list of matching categories",
-    "actual_result": "HTTP 500: \"Search failed\" - \"Field name `document_description` is not valid for model `DocumentCategory`\"",
-    "strict": false
-  },
   "/api/core_hr/document-generations/": {
-    "reason": "HTTP 500 from the document module",
-    "request": "GET with company_id and page_size only, signed in as HR",
-    "expected_result": "HTTP 200 with a JSON list",
-    "actual_result": "HTTP 500 with an empty response body",
-    "strict": false
-  },
-  "/api/core_hr/document-recieved/": {
-    "reason": "HTTP 500 from the document module",
-    "request": "GET with company_id and page_size only, signed in as HR",
-    "expected_result": "HTTP 200 with a JSON list",
-    "actual_result": "HTTP 500 with an empty response body",
-    "strict": false
-  },
-  "/api/core_hr/document-request/": {
-    "reason": "HTTP 500 from the document module",
-    "request": "GET with company_id and page_size only, signed in as HR",
-    "expected_result": "HTTP 200 with a JSON list",
-    "actual_result": "HTTP 500 with an empty response body",
-    "strict": false
-  },
-  "/api/core_hr/document-type/": {
-    "reason": "HTTP 500 from the document module",
-    "request": "GET with company_id and page_size only, signed in as HR",
-    "expected_result": "HTTP 200 with a JSON list",
-    "actual_result": "HTTP 500 with an empty response body",
-    "strict": false
-  },
-  "/api/core_hr/document-types/": {
     "reason": "HTTP 500 from the document module",
     "request": "GET with company_id and page_size only, signed in as HR",
     "expected_result": "HTTP 200 with a JSON list",

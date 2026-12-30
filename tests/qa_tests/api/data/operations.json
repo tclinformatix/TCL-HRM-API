@@ -165,11 +165,6 @@
 "view": "business_company.views.company_department_viewset"
 },
 {
-"method": "GET",
-"path": "/api/business_company/company-department/bulk-options/",
-"view": "business_company.views.company_department_viewset"
-},
-{
 "method": "POST",
 "path": "/api/business_company/company-department/create/",
 "view": "business_company.views.company_department_viewset"
@@ -270,31 +265,6 @@
 "view": "business_company.views.company_department_viewset"
 },
 {
-"method": "POST",
-"path": "/api/business_company/company-department/{}/job-cancel/",
-"view": "business_company.views.company_department_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-department/{}/job-commit/",
-"view": "business_company.views.company_department_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-department/{}/job-error-report/",
-"view": "business_company.views.company_department_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-department/{}/job-rows/",
-"view": "business_company.views.company_department_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-department/{}/job-status/",
-"view": "business_company.views.company_department_viewset"
-},
-{
 "method": "GET",
 "path": "/api/business_company/company-department/{}/rows/",
 "view": "business_company.views.company_department_viewset"
@@ -311,17 +281,7 @@
 },
 {
 "method": "POST",
-"path": "/api/business_company/company-designation/assign-employee-designation/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "POST",
 "path": "/api/business_company/company-designation/assign-employee/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-designation/bulk-assign-employees/",
 "view": "business_company.views.company_designation_viewset"
 },
 {
@@ -332,11 +292,6 @@
 {
 "method": "POST",
 "path": "/api/business_company/company-designation/bulk-create/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-designation/bulk-options/",
 "view": "business_company.views.company_designation_viewset"
 },
 {
@@ -451,37 +406,7 @@
 },
 {
 "method": "GET",
-"path": "/api/business_company/company-designation/{}/get-employees-designation/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "GET",
 "path": "/api/business_company/company-designation/{}/history/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-designation/{}/job-cancel/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-designation/{}/job-commit/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-designation/{}/job-error-report/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-designation/{}/job-rows/",
-"view": "business_company.views.company_designation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-designation/{}/job-status/",
 "view": "business_company.views.company_designation_viewset"
 },
 {
@@ -612,116 +537,6 @@
 {
 "method": "POST",
 "path": "/api/business_company/company-employee-id-settings/{}/validate-settings/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-employeeID-settings/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-employeeID-settings/analyze-specific-combination/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-employeeID-settings/create/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/fetch-all/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-employeeID-settings/generate-employee-id/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/model-history/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-employeeID-settings/preview/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/usage-statistics/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/utils/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-employeeID-settings/validate-employee-id/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/business_company/company-employeeID-settings/{}/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/{}/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/business_company/company-employeeID-settings/{}/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/business_company/company-employeeID-settings/{}/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/{}/analyze-existing-ids/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/business_company/company-employeeID-settings/{}/delete/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/{}/details/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "GET",
-"path": "/api/business_company/company-employeeID-settings/{}/history/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-employeeID-settings/{}/sync-with-existing-data/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/business_company/company-employeeID-settings/{}/update/",
-"view": "business_company.views.employee_id_settings_viewset"
-},
-{
-"method": "POST",
-"path": "/api/business_company/company-employeeID-settings/{}/validate-settings/",
 "view": "business_company.views.employee_id_settings_viewset"
 },
 {
@@ -956,101 +771,6 @@
 },
 {
 "method": "GET",
-"path": "/api/core_hr/document-category/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-category/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-category/create-document-category/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-category/fetch-all-document-category/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-category/search-document-category/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-category/update-document-category/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-category/{}/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-category/{}/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-category/{}/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/core_hr/document-category/{}/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-category/{}/delete-document-category/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-category/{}/fetch-individual-document-category/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-file/",
-"view": "core_hr.views.document_file_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-file/",
-"view": "core_hr.views.document_file_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-file/{}/",
-"view": "core_hr.views.document_file_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-file/{}/",
-"view": "core_hr.views.document_file_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-file/{}/",
-"view": "core_hr.views.document_file_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/core_hr/document-file/{}/",
-"view": "core_hr.views.document_file_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-file/{}/download/",
-"view": "core_hr.views.document_file_viewset"
-},
-{
-"method": "GET",
 "path": "/api/core_hr/document-generations/",
 "view": "core_hr.views.document_generation_viewset"
 },
@@ -1075,16 +795,6 @@
 "view": "core_hr.views.document_generation_viewset"
 },
 {
-"method": "GET",
-"path": "/api/core_hr/document-generations/download-appointment-letter-template/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-generations/get_all_generated_documents/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
 "method": "DELETE",
 "path": "/api/core_hr/document-generations/{}/",
 "view": "core_hr.views.document_generation_viewset"
@@ -1103,176 +813,6 @@
 "method": "PUT",
 "path": "/api/core_hr/document-generations/{}/",
 "view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-generations/{}/delete_generated_document/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-generations/{}/download-agreement-letter/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-generations/{}/generate_document/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-generations/{}/preview/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-recieved/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-recieved/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-recieved/fetch-all-documents-recieved/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-recieved/{}/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-recieved/{}/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-recieved/{}/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/core_hr/document-recieved/{}/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-recieved/{}/approve/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-recieved/{}/reject/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-recieved/{}/reverse/",
-"view": "core_hr.views.document_recieved_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-request/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-request/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-request/create-document-request/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-request/fetch-all-document-request/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-request/{}/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-request/{}/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-request/{}/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/core_hr/document-request/{}/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-request/{}/delete-document-request/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-request/{}/fetch-individual-document-request/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-request/{}/update-document-request/",
-"view": "core_hr.views.document_request_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-tag/",
-"view": "core_hr.views.document_tag_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-tag/",
-"view": "core_hr.views.document_tag_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-tag/tag-to-additional-documents/",
-"view": "core_hr.views.document_tag_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-tag/tag-to-educational-info/",
-"view": "core_hr.views.document_tag_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-tag/tag-to-work-experience/",
-"view": "core_hr.views.document_tag_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-tag/{}/",
-"view": "core_hr.views.document_tag_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-tag/{}/",
-"view": "core_hr.views.document_tag_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-tag/{}/",
-"view": "core_hr.views.document_tag_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/core_hr/document-tag/{}/",
-"view": "core_hr.views.document_tag_viewset"
 },
 {
 "method": "GET",
@@ -1285,11 +825,6 @@
 "view": "core_hr.views.document_generation_viewset"
 },
 {
-"method": "GET",
-"path": "/api/core_hr/document-templates/by_document_type/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
 "method": "DELETE",
 "path": "/api/core_hr/document-templates/{}/",
 "view": "core_hr.views.document_generation_viewset"
@@ -1307,91 +842,6 @@
 {
 "method": "PUT",
 "path": "/api/core_hr/document-templates/{}/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-type/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-type/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-type/create-document-type/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-type/fetch-all-document-type/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-type/update-document-type/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-type/{}/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-type/{}/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-type/{}/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/core_hr/document-type/{}/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-type/{}/delete-document-type/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-type/{}/fetch-individual-document-type/",
-"view": "core_hr.views.document_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-types/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "POST",
-"path": "/api/core_hr/document-types/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/core_hr/document-types/{}/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/document-types/{}/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "PATCH",
-"path": "/api/core_hr/document-types/{}/",
-"view": "core_hr.views.document_generation_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/core_hr/document-types/{}/",
 "view": "core_hr.views.document_generation_viewset"
 },
 {
@@ -1418,11 +868,6 @@
 "method": "GET",
 "path": "/api/core_hr/notices/statistics/",
 "view": "core_hr.views.notice_viewset_creator_side"
-},
-{
-"method": "GET",
-"path": "/api/core_hr/notices/test/",
-"view": "core_hr.views.test_views"
 },
 {
 "method": "POST",
@@ -1456,11 +901,6 @@
 },
 {
 "method": "GET",
-"path": "/api/dashboard/",
-"view": "rest_framework.routers"
-},
-{
-"method": "GET",
 "path": "/api/dashboard/approvals/queue/",
 "view": "dashboard.approvals.views"
 },
@@ -1468,41 +908,6 @@
 "method": "GET",
 "path": "/api/dashboard/approvals/summary/",
 "view": "dashboard.approvals.views"
-},
-{
-"method": "GET",
-"path": "/api/dashboard/employee-dashboard/employee-calendar/",
-"view": "dashboard.views.employee_dashboard_views"
-},
-{
-"method": "GET",
-"path": "/api/dashboard/employee-dashboard/employee-hierarchy-tree/",
-"view": "dashboard.views.employee_dashboard_views"
-},
-{
-"method": "GET",
-"path": "/api/dashboard/employee-dashboard/employee-summary-stats/",
-"view": "dashboard.views.employee_dashboard_views"
-},
-{
-"method": "GET",
-"path": "/api/dashboard/hr-dashboard/attendace-analytics/",
-"view": "dashboard.views.hr_dashboard_views"
-},
-{
-"method": "GET",
-"path": "/api/dashboard/hr-dashboard/employees-on-leave/",
-"view": "dashboard.views.hr_dashboard_views"
-},
-{
-"method": "GET",
-"path": "/api/dashboard/hr-dashboard/holidays-list/",
-"view": "dashboard.views.hr_dashboard_views"
-},
-{
-"method": "GET",
-"path": "/api/dashboard/hr-dashboard/pending-requests/",
-"view": "dashboard.views.hr_dashboard_views"
 },
 {
 "method": "GET",
@@ -1676,162 +1081,12 @@
 },
 {
 "method": "GET",
-"path": "/api/employee/employee-bank-info/bank-bulk-template-download/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-bank-info/bank-bulk-upload/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-bank-info/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-bank-info/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-bank-info/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-bank-info/{}/fetch-bank-info/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-bank-info/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-contact-info/contact-information-bulk-template-download/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-contact-info/contact-information-bulk-upload/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-contact-info/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-contact-info/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-contact-info/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-contact-info/{}/fetch-contact-info/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-contact-info/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-document-uploads/upload-documents/",
-"view": "employee.employee_document_file_upload_viewset"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-educational-info/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-educational-info/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-educational-info/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-educational-info/{}/fetch-educational-info/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-educational-info/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-emergency-contacts/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-emergency-contacts/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-emergency-contacts/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-emergency-contacts/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-export-data/export-csv/",
-"view": "employee.views.employee_export_data_viewset"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-export-data/export-excel/",
-"view": "employee.views.employee_export_data_viewset"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-export-data/export-formats/",
-"view": "employee.views.employee_export_data_viewset"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-export-data/export-pdf/",
-"view": "employee.views.employee_export_data_viewset"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-export-data/export-preview/",
-"view": "employee.views.employee_export_data_viewset"
-},
-{
-"method": "GET",
 "path": "/api/employee/employee-hierarchy/analytics/",
 "view": "employee.views.employee_hierarchy_viewset"
 },
 {
 "method": "POST",
 "path": "/api/employee/employee-hierarchy/bulk-assign/",
-"view": "employee.views.employee_hierarchy_viewset"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-hierarchy/bulk-update/",
 "view": "employee.views.employee_hierarchy_viewset"
 },
 {
@@ -1846,11 +1101,6 @@
 },
 {
 "method": "GET",
-"path": "/api/employee/employee-hierarchy/employees-by-level/",
-"view": "employee.views.employee_hierarchy_viewset"
-},
-{
-"method": "GET",
 "path": "/api/employee/employee-hierarchy/fetch-all/",
 "view": "employee.views.employee_hierarchy_viewset"
 },
@@ -1861,22 +1111,7 @@
 },
 {
 "method": "GET",
-"path": "/api/employee/employee-hierarchy/fetch-subordinates/",
-"view": "employee.views.employee_hierarchy_viewset"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-hierarchy/filter-hierarchy/",
-"view": "employee.views.employee_hierarchy_viewset"
-},
-{
-"method": "GET",
 "path": "/api/employee/employee-hierarchy/graph/",
-"view": "employee.views.employee_hierarchy_viewset"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-hierarchy/hierarchy-tree/",
 "view": "employee.views.employee_hierarchy_viewset"
 },
 {
@@ -1911,11 +1146,6 @@
 },
 {
 "method": "GET",
-"path": "/api/employee/employee-hierarchy/{}/fetch-hierarchy/",
-"view": "employee.views.employee_hierarchy_viewset"
-},
-{
-"method": "GET",
 "path": "/api/employee/employee-hierarchy/{}/fetch/",
 "view": "employee.views.employee_hierarchy_viewset"
 },
@@ -1938,171 +1168,6 @@
 "method": "GET",
 "path": "/api/employee/employee-information-download/download-employee-all-information/",
 "view": "core_hr.reports.employee_information_download_viewsets"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-medical-history/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-medical-history/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-medical-history/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-medical-history/{}/fetch-medical-history/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-medical-history/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-nationality-info/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-nationality-info/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-nationality-info/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-nationality-info/{}/fetch-nationality-info/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-nationality-info/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-newcomer/count/",
-"view": "employee.views.employee_newcomer_termination_count"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-personal-info/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-personal-info/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-personal-info/personal-information-bulk-template-download/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-personal-info/personal-information-bulk-upload/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-personal-info/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-personal-info/{}/fetch-personal-info/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-personal-info/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-police-case-info/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-police-case-info/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-police-case-info/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-police-case-info/{}/fetch-police-case-info/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-police-case-info/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-work-experience/create/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-work-experience/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-work-experience/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-work-experience/{}/fetch-work-experience/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-work-experience/{}/update/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-work-schedule/all-employees-schedules/",
-"view": "employee.employee_work_schedule_views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employee-work-schedule/{}/create/",
-"view": "employee.employee_work_schedule_views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employee-work-schedule/{}/current/",
-"view": "employee.employee_work_schedule_views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employee-work-schedule/{}/delete/",
-"view": "employee.employee_work_schedule_views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employee-work-schedule/{}/update/",
-"view": "employee.employee_work_schedule_views"
 },
 {
 "method": "GET",
@@ -3000,58 +2065,13 @@
 "view": "employee.views.employee_viewset"
 },
 {
-"method": "POST",
-"path": "/api/employee/employees/create-employee-user-account/",
-"view": "employee.views.views"
-},
-{
-"method": "POST",
-"path": "/api/employee/employees/create/",
-"view": "employee.views.views"
-},
-{
 "method": "GET",
 "path": "/api/employee/employees/download-attendance-report/",
 "view": "employee.views.employee_attendance_records"
 },
 {
 "method": "GET",
-"path": "/api/employee/employees/fetch-all-employees",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
 "path": "/api/employee/employees/fetch-all/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employees/my-attendance-record/",
-"view": "employee.views.employee_attendance_records"
-},
-{
-"method": "GET",
-"path": "/api/employee/employees/utils/",
-"view": "employee.views.views"
-},
-{
-"method": "DELETE",
-"path": "/api/employee/employees/{}/delete/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employees/{}/fetch-employee-detail/",
-"view": "employee.views.views"
-},
-{
-"method": "GET",
-"path": "/api/employee/employees/{}/fetch-employee/",
-"view": "employee.views.views"
-},
-{
-"method": "PUT",
-"path": "/api/employee/employees/{}/update/",
 "view": "employee.views.views"
 },
 {
@@ -3681,11 +2701,6 @@
 },
 {
 "method": "GET",
-"path": "/api/service_attendance/attendance-records/company-custom-range-report/",
-"view": "attendance.viewset.attendance_record_viewset"
-},
-{
-"method": "GET",
 "path": "/api/service_attendance/attendance-records/company-daily-excel/",
 "view": "attendance.viewset.attendance_record_viewset"
 },
@@ -3721,22 +2736,12 @@
 },
 {
 "method": "GET",
-"path": "/api/service_attendance/attendance-records/employee-bulk-attendance-report-pdf/",
-"view": "attendance.viewset.attendance_record_viewset"
-},
-{
-"method": "GET",
 "path": "/api/service_attendance/attendance-records/employee-custom-range-excel/",
 "view": "attendance.viewset.attendance_record_viewset"
 },
 {
 "method": "GET",
 "path": "/api/service_attendance/attendance-records/employee-custom-range-pdf/",
-"view": "attendance.viewset.attendance_record_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_attendance/attendance-records/employee-custom-range-report/",
 "view": "attendance.viewset.attendance_record_viewset"
 },
 {
@@ -3795,11 +2800,6 @@
 "view": "attendance.viewset.attendance_record_viewset"
 },
 {
-"method": "GET",
-"path": "/api/service_attendance/attendance-records/list-by-date/",
-"view": "attendance.viewset.attendance_record_viewset"
-},
-{
 "method": "PATCH",
 "path": "/api/service_attendance/attendance-records/lock-attendance/",
 "view": "attendance.viewset.attendance_record_viewset"
@@ -3807,21 +2807,6 @@
 {
 "method": "GET",
 "path": "/api/service_attendance/attendance-records/model-history/",
-"view": "attendance.viewset.attendance_record_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_attendance/attendance-records/my-daily-report/",
-"view": "attendance.viewset.attendance_record_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_attendance/attendance-records/my-monthly-report/",
-"view": "attendance.viewset.attendance_record_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_attendance/attendance-records/my-weekly-report/",
 "view": "attendance.viewset.attendance_record_viewset"
 },
 {
@@ -4310,11 +3295,6 @@
 "view": "attendance.reports.catalogue.views"
 },
 {
-"method": "PUT",
-"path": "/api/service_attendance/workshifts/bulk-employee-workshift/",
-"view": "attendance.viewset.workshift_views"
-},
-{
 "method": "POST",
 "path": "/api/service_attendance/workshifts/create/",
 "view": "attendance.viewset.workshift_views"
@@ -4322,11 +3302,6 @@
 {
 "method": "GET",
 "path": "/api/service_attendance/workshifts/fetch-all/",
-"view": "attendance.viewset.workshift_views"
-},
-{
-"method": "GET",
-"path": "/api/service_attendance/workshifts/fetch-employees-workschedule/",
 "view": "attendance.viewset.workshift_views"
 },
 {
@@ -5600,8 +4575,13 @@
 "view": "service_payroll.views.employee_related.employee_salary_structure"
 },
 {
-"method": "POST",
-"path": "/api/service_payroll/loan-repayments/create/",
+"method": "GET",
+"path": "/api/service_payroll/loan-repayments/browse/",
+"view": "service_payroll.views.loan.loan_repayment"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-repayments/export/",
 "view": "service_payroll.views.loan.loan_repayment"
 },
 {
@@ -5615,8 +4595,18 @@
 "view": "service_payroll.views.loan.loan_repayment"
 },
 {
-"method": "DELETE",
-"path": "/api/service_payroll/loan-repayments/{}/delete/",
+"method": "GET",
+"path": "/api/service_payroll/loan-repayments/open-loans/",
+"view": "service_payroll.views.loan.loan_repayment"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-repayments/summary/",
+"view": "service_payroll.views.loan.loan_repayment"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-repayments/utils/",
 "view": "service_payroll.views.loan.loan_repayment"
 },
 {
@@ -5625,9 +4615,99 @@
 "view": "service_payroll.views.loan.loan_repayment"
 },
 {
-"method": "PUT",
-"path": "/api/service_payroll/loan-repayments/{}/update/",
-"view": "service_payroll.views.loan.loan_repayment"
+"method": "POST",
+"path": "/api/service_payroll/loan-settlements/create/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/erp-bank-accounts/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/erp-cash-accounts/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/erp-config-status/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/erp-cost-centers/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/fetch-all/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/quote/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan-settlements/{}/attachments/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "DELETE",
+"path": "/api/service_payroll/loan-settlements/{}/attachments/{}/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/{}/attachments/{}/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan-settlements/{}/cancel/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan-settlements/{}/close-short/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "DELETE",
+"path": "/api/service_payroll/loan-settlements/{}/delete/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/{}/details/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan-settlements/{}/history/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan-settlements/{}/receipts/{}/void/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan-settlements/{}/receive/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan-settlements/{}/submit/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "PATCH",
+"path": "/api/service_payroll/loan-settlements/{}/update/",
+"view": "service_payroll.views.loan.loan_settlement"
 },
 {
 "method": "POST",
@@ -5708,6 +4788,61 @@
 "method": "GET",
 "path": "/api/service_payroll/loan/employee/my-portfolio/",
 "view": "service_payroll.views.loan.loan_requests.loan_employee_viewset"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan/employee/settlements/create/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan/employee/settlements/fetch-all/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan/employee/settlements/quote/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan/employee/settlements/{}/attachments/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "DELETE",
+"path": "/api/service_payroll/loan/employee/settlements/{}/attachments/{}/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan/employee/settlements/{}/attachments/{}/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan/employee/settlements/{}/cancel/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "DELETE",
+"path": "/api/service_payroll/loan/employee/settlements/{}/delete/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/loan/employee/settlements/{}/details/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "POST",
+"path": "/api/service_payroll/loan/employee/settlements/{}/submit/",
+"view": "service_payroll.views.loan.loan_settlement"
+},
+{
+"method": "PATCH",
+"path": "/api/service_payroll/loan/employee/settlements/{}/update/",
+"view": "service_payroll.views.loan.loan_settlement"
 },
 {
 "method": "GET",
@@ -6150,76 +5285,6 @@
 "view": "service_payroll.views.payroll.payroll_payment_collection.my_payroll_payment_collection_viewset"
 },
 {
-"method": "POST",
-"path": "/api/service_payroll/overtime-records/create/",
-"view": "service_payroll.views.overtime.overtime_record"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/overtime-records/employee-summary/",
-"view": "service_payroll.views.overtime.overtime_record"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/overtime-records/fetch-all/",
-"view": "service_payroll.views.overtime.overtime_record"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/overtime-records/pending-approvals/",
-"view": "service_payroll.views.overtime.overtime_record"
-},
-{
-"method": "PATCH",
-"path": "/api/service_payroll/overtime-records/{}/approve/",
-"view": "service_payroll.views.overtime.overtime_record"
-},
-{
-"method": "DELETE",
-"path": "/api/service_payroll/overtime-records/{}/delete/",
-"view": "service_payroll.views.overtime.overtime_record"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/overtime-records/{}/fetch-overtime-record/",
-"view": "service_payroll.views.overtime.overtime_record"
-},
-{
-"method": "PUT",
-"path": "/api/service_payroll/overtime-records/{}/update/",
-"view": "service_payroll.views.overtime.overtime_record"
-},
-{
-"method": "POST",
-"path": "/api/service_payroll/overtime-types/create/",
-"view": "service_payroll.views.overtime.overtime_type"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/overtime-types/fetch-all/",
-"view": "service_payroll.views.overtime.overtime_type"
-},
-{
-"method": "DELETE",
-"path": "/api/service_payroll/overtime-types/{}/delete/",
-"view": "service_payroll.views.overtime.overtime_type"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/overtime-types/{}/fetch-overtime-type/",
-"view": "service_payroll.views.overtime.overtime_type"
-},
-{
-"method": "PATCH",
-"path": "/api/service_payroll/overtime-types/{}/toggle-active/",
-"view": "service_payroll.views.overtime.overtime_type"
-},
-{
-"method": "PUT",
-"path": "/api/service_payroll/overtime-types/{}/update/",
-"view": "service_payroll.views.overtime.overtime_type"
-},
-{
 "method": "PATCH",
 "path": "/api/service_payroll/pay-periods/bulk-status-update/",
 "view": "service_payroll.views.payroll.pay_period"
@@ -6278,36 +5343,6 @@
 "method": "PUT",
 "path": "/api/service_payroll/pay-periods/{}/update/",
 "view": "service_payroll.views.payroll.pay_period"
-},
-{
-"method": "POST",
-"path": "/api/service_payroll/payment-methods/create/",
-"view": "service_payroll.views.payroll.payment_method"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/payment-methods/fetch-all/",
-"view": "service_payroll.views.payroll.payment_method"
-},
-{
-"method": "DELETE",
-"path": "/api/service_payroll/payment-methods/{}/delete/",
-"view": "service_payroll.views.payroll.payment_method"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/payment-methods/{}/fetch-payment-method/",
-"view": "service_payroll.views.payroll.payment_method"
-},
-{
-"method": "POST",
-"path": "/api/service_payroll/payment-methods/{}/set-primary/",
-"view": "service_payroll.views.payroll.payment_method"
-},
-{
-"method": "PUT",
-"path": "/api/service_payroll/payment-methods/{}/update/",
-"view": "service_payroll.views.payroll.payment_method"
 },
 {
 "method": "GET",
@@ -6471,6 +5506,36 @@
 },
 {
 "method": "GET",
+"path": "/api/service_payroll/payroll-records/browse/",
+"view": "service_payroll.views.payroll.payroll_record_browser"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/browse/compare/",
+"view": "service_payroll.views.payroll.payroll_record_browser"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/browse/forecast/",
+"view": "service_payroll.views.payroll.payroll_record_browser"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/browse/runs/",
+"view": "service_payroll.views.payroll.payroll_record_browser"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/browse/utils/",
+"view": "service_payroll.views.payroll.payroll_record_browser"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/browse/{}/",
+"view": "service_payroll.views.payroll.payroll_record_browser"
+},
+{
+"method": "GET",
 "path": "/api/service_payroll/payroll-records/bulk/history/",
 "view": "service_payroll.views.payroll.payroll_record"
 },
@@ -6540,9 +5605,89 @@
 "view": "service_payroll.views.payroll.payroll_record"
 },
 {
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/mine/",
+"view": "service_payroll.views.payroll.my_payroll"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/mine/reports/payroll-history/pdf/",
+"view": "service_payroll.views.payroll.my_payroll"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/mine/reports/payroll-history/preview/",
+"view": "service_payroll.views.payroll.my_payroll"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/mine/{}/",
+"view": "service_payroll.views.payroll.my_payroll"
+},
+{
 "method": "POST",
 "path": "/api/service_payroll/payroll-records/recalculate/",
 "view": "service_payroll.views.payroll.payroll_record"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-comparison/excel/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-comparison/pdf/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-comparison/preview/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-employee-history/excel/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-employee-history/pdf/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-employee-history/preview/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-pay-period/excel/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-pay-period/pdf/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-pay-period/preview/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-register/excel/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-register/pdf/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll-records/reports/payroll-register/preview/",
+"view": "service_payroll.reports.payroll_record_downloads.views"
 },
 {
 "method": "PATCH",
@@ -6647,11 +5792,6 @@
 {
 "method": "GET",
 "path": "/api/service_payroll/payroll-runs/export-payroll/",
-"view": "service_payroll.views.payroll.payroll_run"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/payroll-runs/fetch-all/",
 "view": "service_payroll.views.payroll.payroll_run"
 },
 {
@@ -6856,37 +5996,12 @@
 },
 {
 "method": "GET",
-"path": "/api/service_payroll/payroll-settings/companies-without-settings/",
-"view": "service_payroll.views.payroll.payroll_settings"
-},
-{
-"method": "GET",
 "path": "/api/service_payroll/payroll-settings/company-payroll-settings/",
 "view": "service_payroll.views.payroll.payroll_settings"
 },
 {
 "method": "POST",
 "path": "/api/service_payroll/payroll-settings/create/",
-"view": "service_payroll.views.payroll.payroll_settings"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/payroll-settings/currency-choices/",
-"view": "service_payroll.views.payroll.payroll_settings"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/payroll-settings/fetch-all/",
-"view": "service_payroll.views.payroll.payroll_settings"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/payroll-settings/fetch-by-company/",
-"view": "service_payroll.views.payroll.payroll_settings"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/payroll-settings/frequency-choices/",
 "view": "service_payroll.views.payroll.payroll_settings"
 },
 {
@@ -6900,18 +6015,8 @@
 "view": "service_payroll.views.payroll.payroll_settings"
 },
 {
-"method": "POST",
-"path": "/api/service_payroll/payroll-settings/{}/clone/",
-"view": "service_payroll.views.payroll.payroll_settings"
-},
-{
 "method": "DELETE",
 "path": "/api/service_payroll/payroll-settings/{}/delete/",
-"view": "service_payroll.views.payroll.payroll_settings"
-},
-{
-"method": "GET",
-"path": "/api/service_payroll/payroll-settings/{}/fetch-payroll-settings/",
 "view": "service_payroll.views.payroll.payroll_settings"
 },
 {
@@ -7208,6 +6313,21 @@
 "method": "GET",
 "path": "/api/service_payroll/payroll/reports/payroll-disbursement/preview/",
 "view": "service_payroll.reports.payroll_disbursement.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll/reports/payroll-employee-history/excel/",
+"view": "service_payroll.reports.payroll_employee_history.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll/reports/payroll-employee-history/pdf/",
+"view": "service_payroll.reports.payroll_employee_history.views"
+},
+{
+"method": "GET",
+"path": "/api/service_payroll/payroll/reports/payroll-employee-history/preview/",
+"view": "service_payroll.reports.payroll_employee_history.views"
 },
 {
 "method": "GET",
@@ -7890,28 +7010,8 @@
 "view": "rest_framework.routers"
 },
 {
-"method": "POST",
-"path": "/api/service_permission/action/create/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
 "method": "GET",
 "path": "/api/service_permission/action/fetch-all/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/service_permission/action/{}/delete/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/action/{}/fetch-action/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/service_permission/action/{}/update/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
@@ -7960,11 +7060,6 @@
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
-"method": "POST",
-"path": "/api/service_permission/feature/create/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
 "method": "GET",
 "path": "/api/service_permission/feature/fetch-all/",
 "view": "manage_permissions.manage_permissions_viewset"
@@ -7975,33 +7070,13 @@
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
-"method": "GET",
-"path": "/api/service_permission/feature/hierarchy/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
 "method": "POST",
 "path": "/api/service_permission/feature/sync-registry/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
-"method": "DELETE",
-"path": "/api/service_permission/feature/{}/delete/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/feature/{}/fetch-feature/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
 "method": "GET",
 "path": "/api/service_permission/feature/{}/get-history/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/service_permission/feature/{}/update/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
@@ -8081,21 +7156,6 @@
 },
 {
 "method": "GET",
-"path": "/api/service_permission/permission/by-company/{}/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/permission/by-feature/{}/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "POST",
-"path": "/api/service_permission/permission/create/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
 "path": "/api/service_permission/permission/directory/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
@@ -8106,32 +7166,12 @@
 },
 {
 "method": "GET",
-"path": "/api/service_permission/permission/fetch-all/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
 "path": "/api/service_permission/permission/matrix/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
 "method": "GET",
 "path": "/api/service_permission/permission/scope-options/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/service_permission/permission/{}/delete/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/permission/{}/fetch-permission/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/service_permission/permission/{}/update/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
@@ -8146,52 +7186,12 @@
 },
 {
 "method": "POST",
-"path": "/api/service_permission/role-extended-permission/create/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/role-extended-permission/fetch-all/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "POST",
 "path": "/api/service_permission/role-extended-permission/remove/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/service_permission/role-extended-permission/{}/delete/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/role-extended-permission/{}/fetch-role-extended-permission/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/service_permission/role-extended-permission/{}/update/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "POST",
-"path": "/api/service_permission/role-permission/assign/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/role-permission/fetch-all/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
 "method": "POST",
 "path": "/api/service_permission/role-permission/grant-all/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "POST",
-"path": "/api/service_permission/role-permission/remove/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
@@ -8231,11 +7231,6 @@
 },
 {
 "method": "GET",
-"path": "/api/service_permission/role/{}/fetch-role/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
 "path": "/api/service_permission/role/{}/get-history/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
@@ -8251,11 +7246,6 @@
 },
 {
 "method": "POST",
-"path": "/api/service_permission/user-extended-permission/assign-bulk/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "POST",
 "path": "/api/service_permission/user-extended-permission/assign/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
@@ -8266,52 +7256,12 @@
 },
 {
 "method": "POST",
-"path": "/api/service_permission/user-extended-permission/create/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/user-extended-permission/fetch-all/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "POST",
 "path": "/api/service_permission/user-extended-permission/remove/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "DELETE",
-"path": "/api/service_permission/user-extended-permission/{}/delete/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/user-extended-permission/{}/fetch-user-extended-permission/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "PUT",
-"path": "/api/service_permission/user-extended-permission/{}/update/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "POST",
-"path": "/api/service_permission/user-permission/assign/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
 "method": "POST",
 "path": "/api/service_permission/user-permission/bulk-assign/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/user-permission/by-user/{}/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "GET",
-"path": "/api/service_permission/user-permission/fetch-all/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {
@@ -8322,11 +7272,6 @@
 {
 "method": "POST",
 "path": "/api/service_permission/user-permission/grant-all/",
-"view": "manage_permissions.manage_permissions_viewset"
-},
-{
-"method": "POST",
-"path": "/api/service_permission/user-permission/remove/",
 "view": "manage_permissions.manage_permissions_viewset"
 },
 {

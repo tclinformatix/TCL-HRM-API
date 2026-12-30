@@ -61,7 +61,6 @@ bug that starts passing (remove its `xfail` mark then).
 
 | Id | Severity | Expected | Actual |
 |---|---|---|---|
-| BUG-01 | High | A company with no payroll settings gets an empty or "not found" answer | HTTP 500 |
 | BUG-02 | High | Any company can save a location | The code is longer than 20 characters for an 8-digit company id |
 | BUG-03 | Low | An interest-free loan has 0 interest | -0.01 or +0.03 (reducing balance) |
 | BUG-04 | High | Tax ignores brackets that are switched off | Payroll tax uses them |

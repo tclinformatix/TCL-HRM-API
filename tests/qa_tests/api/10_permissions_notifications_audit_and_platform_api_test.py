@@ -21,13 +21,9 @@ from api.helpers import (
 PERMISSION_ENDPOINTS = [
     ("features", "/api/service_permission/feature/fetch-all/"),
     ("actions", "/api/service_permission/action/fetch-all/"),
-    ("permissions", "/api/service_permission/permission/fetch-all/"),
+    ("permissions", "/api/service_permission/permission/directory/"),
     ("roles", "/api/service_permission/role/fetch-all/"),
-    ("role-permissions", "/api/service_permission/role-permission/fetch-all/"),
     ("user-roles", "/api/service_permission/user-role/fetch-all/"),
-    ("user-permissions", "/api/service_permission/user-permission/fetch-all/"),
-    ("role-extended-permissions", "/api/service_permission/role-extended-permission/fetch-all/"),
-    ("user-extended-permissions", "/api/service_permission/user-extended-permission/fetch-all/"),
 ]
 
 NOTIFICATION_ENDPOINTS = [

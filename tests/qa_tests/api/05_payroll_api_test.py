@@ -19,12 +19,11 @@ from api.helpers import (
 BASE = "/api/service_payroll"
 
 PAYROLL_LIST_ENDPOINTS = [
-    ("payroll-settings", f"{BASE}/payroll-settings/fetch-all/"),
+    ("payroll-settings", f"{BASE}/payroll-settings/company-payroll-settings/"),
     ("pay-periods", f"{BASE}/pay-periods/fetch-all/"),
     ("payroll-groups", f"{BASE}/payroll-groups/fetch-all/"),
-    ("payroll-runs", f"{BASE}/payroll-runs/fetch-all/"),
+    ("payroll-runs", f"{BASE}/payroll-runs/fetch/"),
     ("payroll-records", f"{BASE}/payroll-records/fetch-all/"),
-    ("payment-methods", f"{BASE}/payment-methods/fetch-all/"),
     ("tax", f"{BASE}/tax/fetch-all/"),
     ("tax-brackets", f"{BASE}/tax-brackets/fetch-all/"),
     ("manual-tax", f"{BASE}/manual-tax/fetch-all/"),
@@ -33,8 +32,6 @@ PAYROLL_LIST_ENDPOINTS = [
 
 PAYROLL_META_ENDPOINTS = [
     ("payroll-settings-utils", f"{BASE}/payroll-settings/utils/"),
-    ("payroll-frequency-choices", f"{BASE}/payroll-settings/frequency-choices/"),
-    ("payroll-currency-choices", f"{BASE}/payroll-settings/currency-choices/"),
     ("pay-periods-utils", f"{BASE}/pay-periods/utils/"),
     ("payroll-groups-utils", f"{BASE}/payroll-groups/utils/"),
     ("payroll-runs-utils", f"{BASE}/payroll-runs/utils/"),

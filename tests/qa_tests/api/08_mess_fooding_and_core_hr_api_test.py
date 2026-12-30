@@ -34,64 +34,18 @@ MESS_CREATE_ENDPOINTS = [
 ]
 
 CORE_HR_LIST_ENDPOINTS = [
-    pytest.param(
-        "document-category",
-        f"{CORE_BASE}/document-category/fetch-all-document-category/",
-        marks=pytest.mark.xfail(
-            strict=False,  # the list only fails once a category exists
-            reason=(
-                "PRODUCT BUG (TCL-HRM-API): DocumentCategorySerializer references invalid field "
-                "`document_description` on model `DocumentCategory` -> HTTP 500."
-            ),
-        ),
-        id="document-category",
-    ),
-    pytest.param(
-        "document-type",
-        f"{CORE_BASE}/document-type/fetch-all-document-type/",
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason=(
-                "PRODUCT BUG (TCL-HRM-API): DocumentTypeViewset uses invalid select_related "
-                "`request_document_type` (only `document_category` exists) -> HTTP 500."
-            ),
-        ),
-        id="document-type",
-    ),
-    ("document-request", f"{CORE_BASE}/document-request/fetch-all-document-request/"),
-    ("document-recieved", f"{CORE_BASE}/document-recieved/fetch-all-documents-recieved/"),
-    ("document-generations", f"{CORE_BASE}/document-generations/get_all_generated_documents/"),
+    ("document-templates", f"{CORE_BASE}/document-templates/"),
+    ("document-generations", f"{CORE_BASE}/document-generations/"),
     ("notices-all", f"{CORE_BASE}/notices/fetch-all/"),
     ("notices-my", f"{CORE_BASE}/notices/my-notices/"),
     ("notices-statistics", f"{CORE_BASE}/notices/statistics/"),
 ]
 
-CORE_HR_UNAUTH_ENDPOINTS = [
-    ("document-category", f"{CORE_BASE}/document-category/fetch-all-document-category/"),
-    ("document-type", f"{CORE_BASE}/document-type/fetch-all-document-type/"),
-    ("document-request", f"{CORE_BASE}/document-request/fetch-all-document-request/"),
-    ("document-recieved", f"{CORE_BASE}/document-recieved/fetch-all-documents-recieved/"),
-    ("document-generations", f"{CORE_BASE}/document-generations/get_all_generated_documents/"),
-    ("notices-all", f"{CORE_BASE}/notices/fetch-all/"),
-    ("notices-my", f"{CORE_BASE}/notices/my-notices/"),
-    ("notices-statistics", f"{CORE_BASE}/notices/statistics/"),
-]
+CORE_HR_UNAUTH_ENDPOINTS = CORE_HR_LIST_ENDPOINTS
 
 CORE_HR_CREATE_ENDPOINTS = [
-    pytest.param(
-        "document-category-create",
-        f"{CORE_BASE}/document-category/create-document-category/",
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason=(
-                "PRODUCT BUG (TCL-HRM-API): POST /api/core_hr/document-category/create-document-category/ "
-                "crashes with unhandled HTTP 500 due to broken DocumentCategorySerializer."
-            ),
-        ),
-        id="document-category-create",
-    ),
-    ("document-type-create", f"{CORE_BASE}/document-type/create-document-type/"),
-    ("document-request-create", f"{CORE_BASE}/document-request/create-document-request/"),
+    ("document-template-create", f"{CORE_BASE}/document-templates/"),
+    ("document-generation-create", f"{CORE_BASE}/document-generations/create_for_existing_employee/"),
     ("notice-create", f"{CORE_BASE}/notices/create/"),
 ]
 
@@ -158,12 +112,12 @@ def test_mess_fooding_empty_create_rejected(hr_api, name, path):
     "Core HR",
     "Documents & Notices",
     f"GET {CORE_BASE}/*",
-    "HTTP 200 valid JSON response across document categories, types, requests, generations & notices.",
+    "HTTP 200 valid JSON response across document templates, generations & notices.",
 )
 @pytest.mark.parametrize(
     "name,path",
     CORE_HR_LIST_ENDPOINTS,
-    ids=[e.id if hasattr(e, "id") else e[0] for e in CORE_HR_LIST_ENDPOINTS],
+    ids=[e[0] for e in CORE_HR_LIST_ENDPOINTS],
 )
 def test_core_hr_lists(hr_api, name, path):
     cid = company_id_of(hr_api)
@@ -186,7 +140,7 @@ def test_core_hr_lists(hr_api, name, path):
 @pytest.mark.parametrize(
     "name,path",
     CORE_HR_CREATE_ENDPOINTS,
-    ids=[e.id if hasattr(e, "id") else e[0] for e in CORE_HR_CREATE_ENDPOINTS],
+    ids=[e[0] for e in CORE_HR_CREATE_ENDPOINTS],
 )
 def test_core_hr_empty_create_rejected(hr_api, name, path):
     assert_empty_create_rejected(hr_api, path)

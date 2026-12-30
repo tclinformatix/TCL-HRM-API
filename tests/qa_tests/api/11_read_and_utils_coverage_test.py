@@ -56,6 +56,7 @@ def _params(download: bool) -> list:
 
 DOWNLOAD = re.compile(
     r"(excel|pdf|csv)/$|/template/json/|download|export-(?!formats|preview)"
+    r"|/export/$"  # an Excel file
     r"|/(loan|salary-advances)/reports/(company|employee|pay-period)/$"  # these answer with a PDF
 )
 # Called by another service with a service token; a person's login is refused by design.

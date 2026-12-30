@@ -50,7 +50,6 @@ UTILS_AND_ANALYTICS = [
 CREATE_ENDPOINTS = [
     ("loan-types-create", f"{BASE}/loan-types/create/"),
     ("loan-create", f"{BASE}/loan/create/"),
-    ("loan-repayments-create", f"{BASE}/loan-repayments/create/"),
     ("loan-calculator-calc", f"{BASE}/calculator/calculate-installment/"),
     ("salary-advances-create", f"{BASE}/salary-advances/create/"),
     ("early-payout-create", f"{BASE}/payroll-payment-collection/create/"),
