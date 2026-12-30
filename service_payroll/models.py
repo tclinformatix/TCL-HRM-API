@@ -4296,6 +4296,17 @@ class PayrollDisbursementSettings(models.Model):
             'employees within it. Turn off to force every payment through the defaults above.'
         ))
 
+    # Off is how advices always worked: whoever has an account number today can go on one.
+    # On holds them to the split frozen at approval (PayrollRecord.approved_payment_type), so
+    # an advice cannot exceed the bank total on the approved payroll statement.
+    bank_advice_follows_approval = models.BooleanField(
+        default=False,
+        help_text=(
+            'Bank advices cover only employees who were approved as bank-paid with the '
+            'payroll run. Someone approved as cash stays off, even if bank details are '
+            'added later.'
+        ))
+
     bank_advice_ref_pattern = models.CharField(
         max_length=200, blank=True, default=DEFAULT_REF_PATTERN,
         help_text=(

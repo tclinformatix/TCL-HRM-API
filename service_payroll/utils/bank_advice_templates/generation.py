@@ -182,6 +182,34 @@ def _bank_account_numbers(employee_ids):
             if entry['account_number']}
 
 
+def _follows_approval(payroll_run):
+    """Whether this company's advices keep to the bank/cash split approved with the run."""
+    return PayrollDisbursementSettings.for_company(
+        payroll_run.company_id).bank_advice_follows_approval
+
+
+def _approved_as(record, kind, follows_approval):
+    """
+    Whether the setting is on and ``record`` was approved as ``kind`` ('BANK' or 'CASH').
+
+    False for a record with no frozen split (approved before the split was recorded), which
+    therefore keeps being judged on the employee's current details.
+    """
+    return follows_approval and record.approved_payment_type == kind
+
+
+def _account_for(record, current, follows_approval):
+    """
+    The account number to credit: the ``current`` one, so a correction reaches the bank,
+    else the one approved with the run when the advice follows the approval.
+    """
+    if current or not _approved_as(record, 'BANK', follows_approval):
+        return current
+    approved = (record.approved_account_number or '').strip()
+    # The placeholder run_summary stores for a bank with no number.
+    return '' if approved == 'Not Available' else approved
+
+
 #: Why an employee cannot, or probably should not, go on this letter.
 #:
 #: Hard flags describe people :func:`generate_advice` would drop anyway, so the picker
@@ -192,7 +220,7 @@ def _bank_account_numbers(employee_ids):
 #:
 #: ``NO_ACCOUNT`` is hard: a line with no account number is an instruction the bank
 #: cannot credit, so the generator refuses it rather than printing a blank row.
-HARD_FLAGS = ('ALREADY_PAID', 'ZERO_NET', 'NO_ACCOUNT', 'ON_HOLD')
+HARD_FLAGS = ('ALREADY_PAID', 'ZERO_NET', 'NO_ACCOUNT', 'ON_HOLD', 'APPROVED_AS_CASH')
 
 #: Worth showing, but no reason to leave someone off the default selection.
 INFO_FLAGS = ('PARTIALLY_PAID',)
@@ -203,6 +231,7 @@ FLAG_LABELS = {
     'PARTIALLY_PAID': 'Part already paid — advised for the rest',
     'ZERO_NET': 'No net salary to pay',
     'NO_ACCOUNT': 'No bank account number on record',
+    'APPROVED_AS_CASH': 'Approved as cash in this run',
     'NON_BANK_METHOD': 'Paid by a method other than bank transfer',
     'ALREADY_ADVISED': 'Already on another advice for this run',
     'NO_LOCATION': 'No salary or working location',
@@ -258,13 +287,15 @@ def selection_options(payroll_run):
     methods = _primary_payment_methods([record.employee_id for record in records])
     advised = advised_employee_pks(payroll_run)
     held = _held_employee_ids(payroll_run)
+    follows_approval = _follows_approval(payroll_run)
 
     employees = []
     for record in records:
         employee = record.employee
         location = _effective_location(record)
         method = methods.get(employee.pk, {})
-        account_number = method.get('account_number', '')
+        account_number = _account_for(
+            record, method.get('account_number', ''), follows_approval)
         method_type = method.get('method_type', '')
         net_salary = to_decimal(record.net_salary).quantize(Decimal('0.01'))
         outstanding = _outstanding(record)
@@ -279,9 +310,14 @@ def selection_options(payroll_run):
             flags.append('ON_HOLD')
         if not record.is_paid and to_decimal(record.amount_paid) > ZERO:
             flags.append('PARTIALLY_PAID')
+        if _approved_as(record, 'CASH', follows_approval):
+            flags.append('APPROVED_AS_CASH')
         if not account_number:
             flags.append('NO_ACCOUNT')
-        if method_type and method_type != PaymentMethod.MethodType.BANK:
+        # Approved as bank settles it: the statement counts them in its bank total
+        # whatever their PaymentMethod says.
+        if (method_type and method_type != PaymentMethod.MethodType.BANK
+                and not _approved_as(record, 'BANK', follows_approval)):
             flags.append('NON_BANK_METHOD')
         if advised_on:
             flags.append('ALREADY_ADVISED')
@@ -505,6 +541,9 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
     bank must never be told to pay them. A part-paid employee is advised for what is
     still owed, not the whole net salary — each line carries the outstanding amount,
     so paying the advice settles exactly what is left.
+
+    And, when the company's ``bank_advice_follows_approval`` is on, for anyone approved
+    as cash with the run, whatever bank details they have gained since.
     """
     advice_date = advice_date or _default_advice_date(payroll_run)
     bank_short = bank_short or bank_short_code(bank_name)
@@ -523,13 +562,33 @@ def _generate_advice(payroll_run, *, company, template=None, location_ids=None,
             f'These employees cannot be put on a bank advice: {names}. Take them off '
             f'the selection.')
     records = [record for record in records if record not in blocked]
+
+    follows_approval = _follows_approval(payroll_run)
+    cash_approved = [record for record in records
+                     if _approved_as(record, 'CASH', follows_approval)]
+    if cash_approved and employee_ids:
+        names = ', '.join(f'{record.employee.employee_full_name()} '
+                          f'({record.employee_id})' for record in cash_approved)
+        raise ValidationError(
+            f'These employees were approved as cash in this payroll run and cannot be '
+            f'added to a bank advice: {names}. Take them off the selection.')
+    if cash_approved and len(cash_approved) == len(records):
+        raise ValidationError(
+            'Everyone selected was approved as cash in this payroll run, so there is '
+            'nothing to instruct the bank to credit.')
+    records = [record for record in records if record not in cash_approved]
+
     payable = [record for record in records if _outstanding(record) > ZERO]
     if not payable:
         raise ValidationError(
             'None of the selected employees has a net salary to pay, so there is '
             'nothing to instruct the bank to credit.')
 
-    accounts = _bank_account_numbers([record.employee_id for record in payable])
+    current = _bank_account_numbers([record.employee_id for record in payable])
+    accounts = {
+        record.employee_id: _account_for(
+            record, current.get(record.employee_id, ''), follows_approval)
+        for record in payable}
     unbanked = [record for record in payable if not accounts.get(record.employee_id)]
     if unbanked and employee_ids:
         names = ', '.join(f'{record.employee.employee_full_name()} '

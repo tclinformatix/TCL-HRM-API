@@ -5875,6 +5875,7 @@ class PayrollDisbursementSettingsSerializer(BaseModuleSettingsSerializer):
         fields = _settings_fields(
             'default_payment_method', 'default_erp_bank_account_id',
             'default_cash_account_id', 'allow_method_override',
+            'bank_advice_follows_approval',
             'bank_advice_ref_pattern', 'bank_advice_serial',
             'default_advice_template', 'default_advice_template_name',
         )
